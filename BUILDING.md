@@ -20,6 +20,7 @@ make
 | Target         | Does                                                                                                               |
 | -------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `make setup`   | hl2sdk-csgo submodule, SourceMod and Metamod:Source (`SM_BRANCH` / `MMS_BRANCH`, default `1.12-dev`)               |
+| `make update`  | SourceMod and Metamod:Source to the head of their branch (submodules stay on their pins)                           |
 | `make build`   | Linux in Docker if it runs, else natively on Linux (`output/` / `build/`); Windows with MSVC on Windows (`build/`) |
 | `make release` | `dist/bsp-peek-{linux,windows}--sm-<SourceMod version>.zip` from the builds that exist                             |
 | `make format`  | clang-format over `extension/` (`CLANG_FORMAT`, else PATH, else Visual Studio's)                                   |

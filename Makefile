@@ -2,6 +2,7 @@
 # make setup      hl2sdk-csgo submodule sparse and shallow (only what the build reads); SourceMod and Metamod:Source cloned likewise into the repo root if missing (never pulled)
 # make build      Linux in docker if it runs, else natively on a Linux host; Windows natively (MSVC) on a Windows host
 # make release    dist/bsp-peek-<platform>--sm-<SourceMod major.minor>.zip from the builds that exist, as CI's release job packs them
+# make update     SourceMod and Metamod:Source pulled to the head of their branch (the submodules stay on their pins)
 # make format     clang-format -i on extension/ (CLANG_FORMAT, else PATH, else Visual Studio's C++ Clang tools)
 # Recipes are POSIX sh and GNU make 3.81 (GnuWin32's make on Windows runs them in Git Bash's sh).
 
@@ -23,9 +24,21 @@ else
 PYTHON ?= python3
 endif
 
-.PHONY: all setup build build-linux build-windows release clean-dist format
+.PHONY: all setup update build build-linux build-windows release clean-dist format
 
 all: setup build release
+
+# The cloned dependencies (not the submodules, which follow their pins) to their branch's head.
+update:
+	@f=$$(git -C sourcemod config remote.origin.partialclonefilter); \
+	git -C sourcemod fetch -q --depth 1 $${f:+--filter=$$f} origin $(SM_BRANCH) && \
+	git -C sourcemod checkout -q --detach FETCH_HEAD && \
+	echo "update: sourcemod $$(git -C sourcemod log --oneline -1)"
+	git -C sourcemod submodule update --init --depth 1 $(SM_SUBMODULES)
+	@f=$$(git -C metamod-source config remote.origin.partialclonefilter); \
+	git -C metamod-source fetch -q --depth 1 $${f:+--filter=$$f} origin $(MMS_BRANCH) && \
+	git -C metamod-source checkout -q --detach FETCH_HEAD && \
+	echo "update: metamod-source $$(git -C metamod-source log --oneline -1)"
 
 # A submodule already checked out is left as it is (git -C <it> sparse-checkout disable gives a sparse one its whole tree).
 setup:
