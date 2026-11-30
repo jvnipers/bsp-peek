@@ -4,10 +4,6 @@
 #include "extension.h"
 #include <sp_vm_api.h>
 
-// Load this map's file data on first use (one attempt per map).
-void EnsureLumpsLoaded();
-void EnsureDispLoaded();
-
 // Caps plugin-supplied buffer sizes so a bogus value can't throw bad_alloc.
 static inline int out_len(cell_t n)
 {
@@ -42,16 +38,8 @@ static inline void float3_to_cell(IPluginContext *pCtx, cell_t addr, const float
 // Like float3_to_cell, but writes zeros when the producing call failed.
 static inline void float3_to_cell_ok(IPluginContext *pCtx, cell_t addr, const float v[3], bool ok)
 {
-	cell_t *out = nullptr;
-	pCtx->LocalToPhysAddr(addr, &out);
-	if (out == pCtx->GetNullRef(SP_NULL_VECTOR))
-	{
-		return;
-	}
-	for (int i = 0; i < 3; ++i)
-	{
-		out[i] = sp_ftoc(ok ? v[i] : 0.0f);
-	}
+	static const float zero[3] = {0.0f, 0.0f, 0.0f};
+	float3_to_cell(pCtx, addr, ok ? v : zero);
 }
 
 // Returns bytes actually written. The producers' snprintf lengths overshoot on truncation.

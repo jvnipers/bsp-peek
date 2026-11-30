@@ -4,24 +4,32 @@
 #include <cmath>
 #include <vector>
 
-// A NaN never matches a pass: each start would add one.
-static bool ValidValues(IPluginContext *pCtx, const float v[4])
+// v[0] the tick interval, then the other movement values. A NaN never matches an overlay pass: each start would add one.
+static bool ValidValues(IPluginContext *pCtx, const float *v, int n)
 {
-	if (v[0] > 0.0f && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]) && std::isfinite(v[3]))
+	bool ok = v[0] > 0.0f;
+	for (int k = 0; k < n; ++k)
 	{
-		return true;
+		ok = ok && std::isfinite(v[k]);
 	}
-	pCtx->ReportError("values %f %f %f %f: the tick interval must be above 0, all finite", v[0], v[1], v[2], v[3]);
-	return false;
+	if (!ok)
+	{
+		pCtx->ThrowNativeError("tick interval %f: it must be above 0 and the movement values finite", v[0]);
+	}
+	return ok;
 }
 
 static cell_t SeamCatch(IPluginContext *pCtx, const cell_t *params, bool head)
 {
 	float wall[3], normal[3], speed[2], start[6];
+	const float values[4] = {sp_ctof(params[4]), sp_ctof(params[5]), sp_ctof(params[6]), sp_ctof(params[7])};
+	if (!ValidValues(pCtx, values, 4))
+	{
+		return 0;
+	}
 	cell_to_float3(pCtx, params[1], wall);
 	cell_to_float3(pCtx, params[2], normal);
-	int r = BSPSeam::Catch(wall, normal, sp_ctof(params[3]), sp_ctof(params[4]), sp_ctof(params[5]), sp_ctof(params[6]), sp_ctof(params[7]), speed,
-						   start, head);
+	int r = BSPSeam::Catch(wall, normal, sp_ctof(params[3]), values[0], values[1], values[2], values[3], speed, start, head);
 	cell_t *out;
 	pCtx->LocalToPhysAddr(params[8], &out);
 	out[0] = sp_ftoc(speed[0]);
@@ -47,9 +55,14 @@ cell_t N_HeadSeamCatch(IPluginContext *pCtx, const cell_t *params)
 cell_t N_TexturebugCatch(IPluginContext *pCtx, const cell_t *params)
 {
 	float wall[3], normal[3], info[2];
+	const float values[3] = {sp_ctof(params[4]), sp_ctof(params[5]), sp_ctof(params[6])};
+	if (!ValidValues(pCtx, values, 3))
+	{
+		return 0;
+	}
 	cell_to_float3(pCtx, params[1], wall);
 	cell_to_float3(pCtx, params[2], normal);
-	int r = BSPSeam::TexturebugCatch(wall, normal, sp_ctof(params[3]), sp_ctof(params[4]), sp_ctof(params[5]), sp_ctof(params[6]), info);
+	int r = BSPSeam::TexturebugCatch(wall, normal, sp_ctof(params[3]), values[0], values[1], values[2], info);
 	cell_t *out;
 	pCtx->LocalToPhysAddr(params[7], &out);
 	out[0] = sp_ftoc(info[0]);
@@ -99,13 +112,14 @@ cell_t N_SeamCandidates(IPluginContext *pCtx, const cell_t *params)
 	{
 		return pCtx->ThrowNativeError("zMin %f to zMax %f spans over 2048 units", zMin, zMax);
 	}
-	int maxOut = out_len(params[6]);
+	int maxOut = params[6];
 	if (maxOut <= 0)
 	{
 		return 0;
 	}
-	std::vector<float> zs(maxOut);
-	int n = BSPSeam::Candidates(wall, normal, zMin, zMax, zs.data(), maxOut);
+	std::vector<float> zs;
+	BSPSeam::Candidates(wall, normal, zMin, zMax, zs);
+	int n = (std::min)(maxOut, (int)zs.size());
 	cell_t *out;
 	pCtx->LocalToPhysAddr(params[5], &out);
 	for (int i = 0; i < n; i++)
@@ -119,19 +133,23 @@ cell_t N_WallEdgePoints(IPluginContext *pCtx, const cell_t *params)
 {
 	float spacing = sp_ctof(params[1]);
 	int first = params[2];
-	int maxOut = out_len(params[4]);
+	int maxOut = params[4];
 	if (!(spacing >= 1.0f) || first < 0 || maxOut < 0)
 	{
 		return pCtx->ThrowNativeError("spacing %f must be at least 1, first %d and maxOut %d not negative", spacing, first, maxOut);
 	}
-	std::vector<float> pts((size_t)maxOut * BSPSeam::EDGE_POINT_FLOATS);
-	int total = BSPSeam::WallEdgePoints(spacing, first, pts.data(), maxOut);
+	const std::vector<float> *pts = BSPSeam::WallEdgePoints(spacing);
+	if (!pts)
+	{
+		return -1;
+	}
+	int total = (int)(pts->size() / BSPSeam::EDGE_POINT_FLOATS);
 	int n = (std::min)(maxOut, (std::max)(0, total - first));
 	cell_t *out;
 	pCtx->LocalToPhysAddr(params[3], &out);
 	for (int i = 0; i < n * BSPSeam::EDGE_POINT_FLOATS; i++)
 	{
-		out[i] = sp_ftoc(pts[i]);
+		out[i] = sp_ftoc((*pts)[(size_t)first * BSPSeam::EDGE_POINT_FLOATS + i]);
 	}
 	return total;
 }
@@ -150,7 +168,7 @@ cell_t N_OverlayStart(IPluginContext *pCtx, const cell_t *params)
 	{
 		values[k] = sp_ctof(v[k]);
 	}
-	if (!ValidValues(pCtx, values))
+	if (!ValidValues(pCtx, values, 4))
 	{
 		return 0;
 	}
@@ -164,23 +182,32 @@ cell_t N_OverlayStart(IPluginContext *pCtx, const cell_t *params)
 
 cell_t N_OverlayStep(IPluginContext *pCtx, const cell_t *params)
 {
-	return BSPOverlay::Step(sp_ctof(params[1]));
+	float seconds = sp_ctof(params[1]);
+	if (!(seconds >= 0.0f && seconds <= 60.0f))
+	{
+		return pCtx->ThrowNativeError("seconds %f must be 0 to 60", seconds);
+	}
+	return BSPOverlay::Step(seconds);
 }
 
 cell_t N_OverlayKinds(IPluginContext *pCtx, const cell_t *params)
 {
-	int first = params[1], maxOut = out_len(params[3]);
+	int first = params[1], maxOut = params[3];
 	if (first < 0 || maxOut < 0)
 	{
 		return pCtx->ThrowNativeError("first %d and maxKinds %d must not be negative", first, maxOut);
 	}
-	std::vector<int> kinds(maxOut);
-	int total = BSPOverlay::Kinds(first, kinds.data(), maxOut);
+	const std::vector<int> *kinds = BSPOverlay::Kinds();
+	if (!kinds)
+	{
+		return 0;
+	}
+	int total = (int)kinds->size();
 	cell_t *out;
 	pCtx->LocalToPhysAddr(params[2], &out);
 	for (int k = 0; k < maxOut && first + k < total; ++k)
 	{
-		out[k] = kinds[k];
+		out[k] = (*kinds)[first + k];
 	}
 	return total;
 }
@@ -198,7 +225,7 @@ cell_t N_OverlayQueue(IPluginContext *pCtx, const cell_t *params)
 	{
 		values[k] = sp_ctof(v[k]);
 	}
-	if (!ValidValues(pCtx, values))
+	if (!ValidValues(pCtx, values, 4))
 	{
 		return 0;
 	}

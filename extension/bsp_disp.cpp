@@ -867,9 +867,8 @@ namespace BSPDisp
 		}
 		// Fields print raw even if not sane. Only the pointer derefs are guarded.
 		bool sane = engine::IsTreeSane(tree);
-		Vec3 mn = {0, 0, 0}, mx = {0, 0, 0};
-		std::memcpy(&mn, tree + engine::OFF_TREE_MINS, sizeof(Vec3));
-		std::memcpy(&mx, tree + engine::OFF_TREE_MAXS, sizeof(Vec3));
+		float mn[3], mx[3];
+		engine::ReadTreeAABB(tree, mn, mx);
 		int power = ReadI32(tree, engine::OFF_TREE_POWER);
 		int vCnt = ReadI32(tree, engine::OFF_TREE_VERTS_CNT);
 		int tCnt = ReadI32(tree, engine::OFF_TREE_TRIS_CNT);
@@ -897,7 +896,7 @@ namespace BSPDisp
 							 "engine[%d] base=%p power=%d verts=%d tris=%d "
 							 "bbox=(%.3f,%.3f,%.3f)..(%.3f,%.3f,%.3f) vp=%p tp=%p\n"
 							 "    tri0[%s]\n    vp0[%s]",
-							 idx, (const void *)tree, power, vCnt, tCnt, mn.x, mn.y, mn.z, mx.x, mx.y, mx.z, vp, tp, triHex, vertHex);
+							 idx, (const void *)tree, power, vCnt, tCnt, mn[0], mn[1], mn[2], mx[0], mx[1], mx[2], vp, tp, triHex, vertHex);
 	}
 
 	int EngineDiagnoseQuery(float x, float y, char *buf, size_t bufLen)
@@ -1067,15 +1066,7 @@ namespace BSPDisp
 		{
 			return false;
 		}
-		Vec3 mn, mx;
-		std::memcpy(&mn, tree + engine::OFF_TREE_MINS, sizeof(Vec3));
-		std::memcpy(&mx, tree + engine::OFF_TREE_MAXS, sizeof(Vec3));
-		mins[0] = mn.x;
-		mins[1] = mn.y;
-		mins[2] = mn.z;
-		maxs[0] = mx.x;
-		maxs[1] = mx.y;
-		maxs[2] = mx.z;
+		engine::ReadTreeAABB(tree, mins, maxs);
 		return true;
 	}
 

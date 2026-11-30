@@ -2,6 +2,7 @@
 #define _INCLUDE_BSPPEEK_BSP_OVERLAY_H_
 
 #include "smsdk_ext.h"
+#include <vector>
 
 // The seam tests at every BSPSeam::WallEdgePoints point, for a set of movement values (tick interval, gravity, airaccelerate, maxspeed):
 // in steps from the natives, and from the engine's Think while its game server hibernates (no game frame runs then).
@@ -25,8 +26,8 @@ namespace BSPOverlay
 	void Nearest(const float origin[3]);
 	// Runs the pass for up to seconds; returns the points left, -1 without a pass.
 	int Step(float seconds);
-	// The pass's kinds per point (KIND_*, -1 untested); returns the total.
-	int Kinds(int first, int *out, int maxOut);
+	// The started pass's kinds per point (KIND_*, -1 untested), nullptr without one.
+	const std::vector<int> *Kinds();
 	// Values also tested on every map while the server hibernates, saved for later.
 	void Queue(const float values[4], float spacing);
 

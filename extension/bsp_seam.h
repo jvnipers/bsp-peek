@@ -59,13 +59,14 @@ namespace BSPSeam
 		EDGE_ROW = 128,     // a row inside a displacement wall (a pixelwalk test too), its height where the point is
 	};
 
-	// EDGE_POINT_FLOATS a point: x, y, z, flat normal x, y, edge index, EDGE_* bits, then the ends (x, y) of the stretch of edge
-	// it stands for, so touching stretches can be drawn as one line. Edges of world brushes, static brush entities, displacements and
-	// props (bsppeek/seam.inc has which). The first call per map and spacing starts a build that EdgeBuildStep runs in steps;
-	// until it's done, -1. Returns the total.
+	// EDGE_POINT_FLOATS a point: x, y, z, flat normal x, y, edge index, EDGE_* bits,
+	// then the ends (x, y) of the stretch of edge it stands for, so touching stretches can be drawn as one line.
+	// Edges of world brushes, static brush entities, displacements and props (bsppeek/seam.inc has which).
+	// The first call per map and spacing starts a build that EdgeBuildStep runs in steps (a spacing asked for during another's build waits its turn);
+	// until it's done, nullptr. The points stay, at that address, until OnMapEnd.
 	constexpr int EDGE_POINT_FLOATS = 11;
-	int WallEdgePoints(float spacing, int first, float *out, int maxOut);
-	// Runs the edge build for up to `seconds`; false when none is left.
+	const std::vector<float> *WallEdgePoints(float spacing);
+	// Runs the edge builds for up to `seconds`; false when none is left.
 	bool EdgeBuildStep(double seconds);
 	// The brushes of brush model `model` (0 the world), in their model's space.
 	void ModelBrushes(int model, std::vector<int> &out);
@@ -74,7 +75,7 @@ namespace BSPSeam
 	// Sorted heights where the wall column changes:
 	// brush edges, tops of faces leaning back the wall's way, displacement vertices, prop and entity bounds and collision mesh corners,
 	// brush entities' brush edges, and where a ray into the wall meets another surface, entity or depth.
-	int Candidates(const float wallPos[3], const float normal[3], float zMin, float zMax, float *out, int maxOut);
+	void Candidates(const float wallPos[3], const float normal[3], float zMin, float zMax, std::vector<float> &out);
 } // namespace BSPSeam
 
 #endif

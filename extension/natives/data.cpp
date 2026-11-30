@@ -373,6 +373,10 @@ cell_t N_SeamOrder(IPluginContext *pCtx, const cell_t *params)
 		return pCtx->ThrowNativeError("frametime %f must be above 0, speedMax %f not negative, alongMin %f not above alongMax %f, all finite",
 									  q.frametime, q.speedMax, q.alongMin, q.alongMax);
 	}
+	if (!std::isfinite(q.origin[0] + q.origin[1] + q.origin[2] + q.along[0] + q.along[1] + q.along[2]))
+	{
+		return pCtx->ThrowNativeError("origin and along must be finite");
+	}
 	std::vector<collide::SeamOrderCell> cells;
 	collide::SeamOrders(*bsp, q, cells);
 

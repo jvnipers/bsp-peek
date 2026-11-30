@@ -867,7 +867,7 @@ namespace BSPLumps
 			return 0;
 		}
 		int nameStringTableID = ReadI32(g.texdataLump.data() + (size_t)texdataIdx * kSizeofTexData, kTexData_NameStringTableID);
-		if (nameStringTableID < 0 || (size_t)(nameStringTableID + 1) * 4 > g.texdataStringTable.size())
+		if (nameStringTableID < 0 || (size_t)nameStringTableID >= g.texdataStringTable.size() / 4)
 		{
 			return 0;
 		}
@@ -1360,7 +1360,7 @@ namespace BSPLumps
 	static const uint8_t *LeafPtr(int leafIdx)
 	{
 		size_t stride = (g.lumps[LUMP_LEAFS].version == 0) ? kSizeofLeafV0 : kSizeofLeaf;
-		if (!g.loaded || leafIdx < 0 || (size_t)(leafIdx + 1) * stride > g.leafsLump.size())
+		if (!g.loaded || leafIdx < 0 || (size_t)leafIdx >= g.leafsLump.size() / stride)
 		{
 			return nullptr;
 		}

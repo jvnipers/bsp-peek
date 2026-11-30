@@ -198,7 +198,7 @@ namespace BSPProps
 
 	void Shutdown()
 	{
-		g_vcollideCache.clear();
+		OnMapClear();
 	}
 
 	bool SurfacePropsReady()

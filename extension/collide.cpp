@@ -334,21 +334,17 @@ namespace collide
 		tr.fraction = lastIn;
 		tr.plane.normal[0] = tr.plane.normal[1] = tr.plane.normal[2] = 0.0f;
 		SetSurface(tr, surfaces[face]);
-		static const uint8_t signbits[3] = {1, 2, 4};
 		if (face > 2)
 		{
 			face -= 3;
 			tr.plane.dist = maxs[face];
 			tr.plane.normal[face] = 1.0f;
-			tr.plane.signbits = 0;
 		}
 		else
 		{
 			tr.plane.dist = -mins[face];
 			tr.plane.normal[face] = -1.0f;
-			tr.plane.signbits = signbits[face];
 		}
-		tr.plane.type = (uint8_t)face;
 		tr.contents = contents;
 		return true;
 	}

@@ -88,7 +88,8 @@ native int BSP_PixelwalkEnd(const float endPos[3], const float wallNorm[3], cons
 // Per point BSPP_EDGE_FLOATS floats:
 // x, y, z on the face, flat normal x, y, edge index (points of one edge are consecutive, its END points after all edges),
 // BSPP_EDGE_* bits, then the ends (x, y, x, y) of the stretch of edge the point stands for: touching stretches make one line.
-// The first call per map and spacing starts building them, a little each server frame (the engine's Think, hibernating too):
+// The first call per map and spacing starts building them, a little each server frame (the engine's Think, hibernating too;
+// a spacing asked for while another's build runs is built after it), and they stay for the map:
 // until they're built it returns -1, call again later. Copies up to maxOut points from `first`:
 // `out` must hold maxOut * BSPP_EDGE_FLOATS floats (maxOut 0 returns only the total). Returns the total.
 // Throws for spacing under 1 or a negative first or maxOut.
@@ -103,7 +104,8 @@ native int BSP_WallEdgePoints(float spacing, int first, float[] out, int maxOut)
 // the edge. A pass runs in BSP_OverlayStep calls, and while the game server hibernates (the engine's flag) in the engine's Think,
 // which runs once per frame, hibernating too.
 // Finished passes stay for the map and are saved under data/bsppeek/overlay per map, BSP-Peek build, spacing and values.
-// BSP_OverlayStart and BSP_OverlayQueue raise a native error unless the values are finite and the tick interval is above 0.
+// BSP_OverlayStart and BSP_OverlayQueue raise a native error unless the values are finite and the tick interval is above 0,
+// as do BSP_SeamCatch, BSP_HeadSeamCatch and BSP_TexturebugCatch for theirs.
 #define BSPP_OVERLAY_PIXELSURF         1
 #define BSPP_OVERLAY_HEADSEAM          2
 #define BSPP_OVERLAY_TEXTUREBUG        4
@@ -119,7 +121,7 @@ native int  BSP_OverlayStart(const float values[4], float spacing, const float[]
 // The started pass's untested points nearest origin first.
 native void BSP_OverlayNearest(const float origin[3]);
 
-// Runs the pass for up to seconds. Returns the points left, -1 without a pass.
+// Runs the pass for up to seconds (0 to 60, else a native error). Returns the points left, -1 without a pass.
 native int  BSP_OverlayStep(float seconds);
 
 // The pass's kinds per point (BSPP_OVERLAY_* bits, -1 untested), from `first`. Returns the total.

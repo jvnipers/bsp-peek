@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <vector>
@@ -268,7 +269,7 @@ namespace BSPSeam
 			for (int b : brushes)
 			{
 				float mn[3], mx[3];
-				if (BSPData::BrushNumSides(b) > 0 || !BSPData::GetBrushBounds(b, mn, mx) || std::fabs(mn[2] - z) > 0.01f
+				if (!BSPData::BrushIsBoxAuth(b) || !BSPData::GetBrushBounds(b, mn, mx) || std::fabs(mn[2] - z) > 0.01f
 					|| std::fabs((sign > 0.0f ? mx[axis] : mn[axis]) - face) > 0.01f || mn[o] >= wallPos[o] + 16.0f || mx[o] <= wallPos[o] - 16.0f)
 				{
 					continue;
@@ -781,13 +782,14 @@ namespace BSPSeam
 			et->SetupLeafAndEntityListBox(lo + mt.mins - ht.pad, hi + mt.maxs + ht.pad, mt.list);
 			CGameTrace hit;
 			mt.Run(from, to, hit);
+			bool own = false;
+			float dist = hit.startsolid || hit.fraction >= 1.0f ? 0.0f : HitDist(hit, mt.mins, mt.maxs, &own);
 			if (hit.startsolid || hit.fraction >= 1.0f || hit.plane.normal[axis] * sign <= 0.999f
-				|| std::fabs((endPos[axis] - HitDist(hit, mt.mins, mt.maxs) * sign) * sign) > 0.1f)
+				|| std::fabs((endPos[axis] - dist * sign) * sign) > 0.1f)
 			{
 				continue;
 			}
-			bool own;
-			float onFace = HitDist(hit, mt.mins, mt.maxs, &own) * sign + 16.0f * sign;
+			float onFace = dist * sign + 16.0f * sign;
 			if (!own)
 			{
 				continue;
@@ -857,7 +859,7 @@ namespace BSPSeam
 		return flags ? flags | CATCH_EXACT : 0;
 	}
 
-	int Candidates(const float wallPos[3], const float normal[3], float zMin, float zMax, float *out, int maxOut)
+	void Candidates(const float wallPos[3], const float normal[3], float zMin, float zMax, std::vector<float> &out)
 	{
 		// Past the map the 1-unit scan below runs for ever (z + 1 == z from 2^24).
 		zMin = (std::max)(zMin, -32768.0f);
@@ -993,19 +995,14 @@ namespace BSPSeam
 		}
 
 		std::sort(zs.begin(), zs.end());
-		int n = 0;
+		out.clear();
 		for (float z : zs)
 		{
-			if (z < zMin || z > zMax || (n > 0 && z - out[n - 1] < 0.01f))
+			if (z < zMin || z > zMax || (!out.empty() && z - out.back() < 0.01f))
 			{
 				continue;
 			}
-			if (n == maxOut)
-			{
-				break;
-			}
-			out[n++] = z;
+			out.push_back(z);
 		}
-		return n;
 	}
 } // namespace BSPSeam

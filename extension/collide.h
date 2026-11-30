@@ -14,9 +14,6 @@ namespace collide
 	{
 		float normal[3];
 		float dist;
-		uint8_t type;
-		uint8_t signbits;
-		uint8_t pad[2];
 	};
 
 	struct Side
@@ -24,7 +21,6 @@ namespace collide
 		const Plane *plane;
 		uint16_t surfaceIndex;
 		uint8_t bevel;
-		uint8_t thin;
 	};
 
 	// invDelta is 1.0f / delta, FLT_MAX for a zero component.

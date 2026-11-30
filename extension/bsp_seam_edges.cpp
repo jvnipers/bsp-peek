@@ -31,10 +31,10 @@ namespace BSPSeam
 {
 	namespace
 	{
-		std::vector<float> s_edgePoints;
-		// End points, after every edge's cells: in among them they'd split neighbouring cells of one edge.
-		std::vector<float> s_edgeEnds;
-		float s_edgeSpacing = 0.0f;
+		// Finished builds by spacing, for the map.
+		std::map<float, std::vector<float>> s_edgePoints;
+		// Spacings asked for while another's build runs, built next in turn.
+		std::vector<float> s_waiting;
 
 		class NothingFilter : public ITraceFilter
 		{
@@ -124,20 +124,46 @@ namespace BSPSeam
 		}
 
 		// A wall face, for cutting the edges of other faces on its plane where it crosses their height.
+		// fn, d: its flat normal and its plane's distance at z 0.
 		struct WallFace
 		{
 			float zMin, zMax;
+			float fn[2], d;
 			std::vector<Vector> w;
 		};
 
-		std::map<std::tuple<int, int, int>, std::vector<WallFace>> s_wallFaces;
-
-		// A plane's key at z 0: flat normal to 1/1000, distance to 1/64u.
-		std::tuple<int, int, int> FaceKey(const float fn[2], float lean, float x, float y, float z)
+		// The plane's distance at z 0, and its key: flat normal to 1/1000, distance to 1/64u.
+		float FaceDist(const float fn[2], float lean, float x, float y, float z)
 		{
-			float d = fn[0] * x + fn[1] * y + lean * z;
+			return fn[0] * x + fn[1] * y + lean * z;
+		}
+
+		std::tuple<int, int, int> FaceKey(const float fn[2], float d)
+		{
 			return std::make_tuple((int)std::lround(fn[0] * 1000.0f), (int)std::lround(fn[1] * 1000.0f), (int)std::lround(d * 64.0f));
 		}
+
+		// The build as steps: brushes, entities, displacements, static props, dynamic props, indexes, then each edge's points.
+		struct EdgeBuild
+		{
+			bool active = false;
+			float spacing = 0.0f;
+			int phase = 0;
+			int next = 0;
+			std::vector<int> world;
+			std::vector<WallEdge> edges;
+			std::map<std::tuple<int, int, int>, std::vector<WallFace>> wallFaces;
+			std::map<std::tuple<int, int, int>, std::vector<int>> onPlane;
+			// Faces meeting at an edge with normals a little apart can be far apart in distance: an unshrunk edge's by height and normal.
+			std::map<std::array<int, 3>, std::vector<int>> nearBy;
+			// Top edge ends by corner, 1/16u: where another top edge on the same line goes on, the top doesn't end.
+			std::map<std::array<int, 3>, std::vector<int>> topEnds;
+			std::vector<float> points;
+			// End points, after every edge's cells: in among them they'd split neighbouring cells of one edge.
+			std::vector<float> ends;
+		};
+
+		EdgeBuild s_build;
 
 		// Nothing flush above the top edge: a hull over it, closing the last 1u to the face's plane,
 		// can still meet something that holds it (the plane starting again higher up, an overhang), as a pixelsurf's wall.
@@ -274,7 +300,7 @@ namespace BSPSeam
 																	  q[1],
 																	  q[0] + dir[0] * in,
 																	  q[1] + dir[1] * in};
-								s_edgeEnds.insert(s_edgeEnds.end(), ept, ept + EDGE_POINT_FLOATS);
+								s_build.ends.insert(s_build.ends.end(), ept, ept + EDGE_POINT_FLOATS);
 							}
 						}
 						// A wall leaning back holds like a ramp, whatever is above (a brush on its own bevel).
@@ -318,7 +344,7 @@ namespace BSPSeam
 														 e.a[1] + dir[1] * c0,
 														 e.a[0] + dir[0] * c1,
 														 e.a[1] + dir[1] * c1};
-					s_edgePoints.insert(s_edgePoints.end(), pt, pt + EDGE_POINT_FLOATS);
+					s_build.points.insert(s_build.points.end(), pt, pt + EDGE_POINT_FLOATS);
 				}
 			}
 		}
@@ -440,7 +466,8 @@ namespace BSPSeam
 				const float fn[2] = {n.x / len, n.y / len};
 				if (!ramp)
 				{
-					s_wallFaces[FaceKey(fn, n.z / len, w[0].x, w[0].y, w[0].z)].push_back({zMin, zMax, w});
+					float d = FaceDist(fn, n.z / len, w[0].x, w[0].y, w[0].z);
+					s_build.wallFaces[FaceKey(fn, d)].push_back({zMin, zMax, {fn[0], fn[1]}, d, w});
 				}
 				for (size_t i = 0; i < w.size(); ++i)
 				{
@@ -969,24 +996,6 @@ namespace BSPSeam
 			}
 		}
 
-		// The build as steps: brushes, entities, displacements, static props, dynamic props, indexes, then each edge's points.
-		struct EdgeBuild
-		{
-			bool active = false;
-			float spacing = 0.0f;
-			int phase = 0;
-			int next = 0;
-			std::vector<int> world;
-			std::vector<WallEdge> edges;
-			std::map<std::tuple<int, int, int>, std::vector<int>> onPlane;
-			// Faces meeting at an edge with normals a little apart can be far apart in distance: an unshrunk edge's by height and normal.
-			std::map<std::array<int, 3>, std::vector<int>> nearBy;
-			// Top edge ends by corner, 1/16u: where another top edge on the same line goes on, the top doesn't end.
-			std::map<std::array<int, 3>, std::vector<int>> topEnds;
-		};
-
-		EdgeBuild s_build;
-
 		std::array<int, 3> EndKey(const float q[2], float z)
 		{
 			return {(int)std::lround(q[0] * 16.0f), (int)std::lround(q[1] * 16.0f), (int)std::lround(z * 16.0f)};
@@ -1112,12 +1121,21 @@ namespace BSPSeam
 					}
 				}
 				// So does a face on the plane that crosses the edge's height: a pillar through a trim.
-				auto crossing = s_wallFaces.find(FaceKey(e.fn, e.lean, e.a[0], e.a[1], e.z));
-				if (crossing != s_wallFaces.end())
+				// A key's neighbours too: a normal or distance on a bucket boundary splits on vertex noise.
+				float de = FaceDist(e.fn, e.lean, e.a[0], e.a[1], e.z);
+				auto key = FaceKey(e.fn, de);
+				for (int nb = 0; nb < 27; ++nb)
 				{
+					auto crossing =
+						s_build.wallFaces.find({std::get<0>(key) + nb % 3 - 1, std::get<1>(key) + nb / 3 % 3 - 1, std::get<2>(key) + nb / 9 - 1});
+					if (crossing == s_build.wallFaces.end())
+					{
+						continue;
+					}
 					for (const WallFace &f : crossing->second)
 					{
-						if (f.zMin > e.z - 0.01f || f.zMax < e.z + 0.01f)
+						if (f.zMin > e.z - 0.01f || f.zMax < e.z + 0.01f || std::fabs(f.fn[0] - e.fn[0]) >= 0.001f
+							|| std::fabs(f.fn[1] - e.fn[1]) >= 0.001f || std::fabs(f.d - de) >= 1.0f / 64.0f)
 						{
 							continue;
 						}
@@ -1166,8 +1184,6 @@ namespace BSPSeam
 			switch (b.phase)
 			{
 				case 0:
-					s_wallFaces.clear();
-					s_edgeEnds.clear();
 					ModelBrushes(0, b.world);
 					break;
 				case 1:
@@ -1224,44 +1240,62 @@ namespace BSPSeam
 					}
 					break;
 				default:
-					s_wallFaces.clear();
-					s_edgePoints.insert(s_edgePoints.end(), s_edgeEnds.begin(), s_edgeEnds.end());
-					s_edgeEnds.clear();
-					s_edgeSpacing = b.spacing;
+				{
+					std::vector<float> &points = s_edgePoints[b.spacing];
+					points.swap(b.points);
+					points.insert(points.end(), b.ends.begin(), b.ends.end());
 					s_build = EdgeBuild();
 					return false;
+				}
 			}
 			++b.phase;
 			b.next = 0;
 			return true;
 		}
-	} // namespace
 
-	int WallEdgePoints(float spacing, int first, float *out, int maxOut)
-	{
-		if (s_edgeSpacing != spacing)
+		// Without the engine's trace or tables a spacing gets no points.
+		void StartBuild(float spacing)
 		{
-			if (!s_build.active || s_build.spacing != spacing)
+			s_build = EdgeBuild();
+			s_build.spacing = spacing;
+			s_build.active = EngineIfaces::EngineTrace() && (BSPData::SelfTest() & 0x3) == 0x3;
+			if (!s_build.active)
 			{
-				s_edgePoints.clear();
-				s_edgeSpacing = 0.0f;
-				s_build = EdgeBuild();
-				s_build.active = EngineIfaces::EngineTrace() && (BSPData::SelfTest() & 0x3) == 0x3;
-				s_build.spacing = spacing;
-				if (!s_build.active)
+				s_edgePoints[spacing];
+			}
+		}
+
+		void StartWaiting()
+		{
+			while (!s_build.active && !s_waiting.empty())
+			{
+				float spacing = s_waiting.front();
+				s_waiting.erase(s_waiting.begin());
+				if (!s_edgePoints.count(spacing))
 				{
-					s_edgeSpacing = spacing;
-					return 0;
+					StartBuild(spacing);
 				}
 			}
-			return -1;
 		}
-		int total = (int)(s_edgePoints.size() / EDGE_POINT_FLOATS);
-		for (int i = 0; i < maxOut && first + i < total; ++i)
+	} // namespace
+
+	const std::vector<float> *WallEdgePoints(float spacing)
+	{
+		auto it = s_edgePoints.find(spacing);
+		if (it != s_edgePoints.end())
 		{
-			std::memcpy(out + EDGE_POINT_FLOATS * i, &s_edgePoints[EDGE_POINT_FLOATS * (first + i)], EDGE_POINT_FLOATS * sizeof(float));
+			return &it->second;
 		}
-		return total;
+		if (!s_build.active)
+		{
+			StartBuild(spacing);
+		}
+		else if (s_build.spacing != spacing && std::find(s_waiting.begin(), s_waiting.end(), spacing) == s_waiting.end())
+		{
+			s_waiting.push_back(spacing);
+		}
+		it = s_edgePoints.find(spacing);
+		return it != s_edgePoints.end() ? &it->second : nullptr;
 	}
 
 	void ModelBrushes(int model, std::vector<int> &out)
@@ -1308,22 +1342,24 @@ namespace BSPSeam
 		}
 		auto until = std::chrono::steady_clock::now()
 					 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
-		while (BuildUnit(et))
+		while (s_build.active)
 		{
+			if (!BuildUnit(et))
+			{
+				StartWaiting();
+			}
 			if (std::chrono::steady_clock::now() >= until)
 			{
-				return true;
+				break;
 			}
 		}
-		return false;
+		return s_build.active;
 	}
 
 	void OnMapEnd()
 	{
 		s_edgePoints.clear();
-		s_edgeEnds.clear();
-		s_wallFaces.clear();
-		s_edgeSpacing = 0.0f;
+		s_waiting.clear();
 		s_build = EdgeBuild();
 	}
 } // namespace BSPSeam

@@ -3,61 +3,8 @@
 #include "bsp_disp.h"
 #include "bsp_lumps.h"
 #include "bsp_props.h"
-#include <IGameHelpers.h>
 #include <cstdio>
 #include <cstring>
-
-namespace
-{
-	// One load attempt per map and loader: natives can run every tick. The map name when this call loaded it, else nullptr.
-	const char *LoadOncePerMap(const char *what, char (&failedMap)[128], bool (*isLoaded)(const char *),
-							   bool (*load)(const char *, const char *, char *, size_t))
-	{
-		// By name: a load between map end and the next map's OnMapInit holds the previous map.
-		const char *mapname = gamehelpers->GetCurrentMap();
-		if (!mapname || !mapname[0] || isLoaded(mapname))
-		{
-			return nullptr;
-		}
-		if (std::strcmp(failedMap, mapname) == 0)
-		{
-			return nullptr;
-		}
-		char bspPath[260];
-		smutils->BuildPath(Path_Game, bspPath, sizeof(bspPath), "maps/%s.bsp", mapname);
-		char err[256] = {0};
-		if (!load(mapname, bspPath, err, sizeof(err)))
-		{
-			smutils->LogError(myself, "%s load failed for '%s': %s", what, mapname, err);
-			std::strncpy(failedMap, mapname, sizeof(failedMap) - 1);
-			return nullptr;
-		}
-		return mapname;
-	}
-
-	char g_failedLumps[128] = {0};
-	char g_failedDisp[128] = {0};
-} // namespace
-
-void ResetLoadFailures()
-{
-	g_failedLumps[0] = '\0';
-	g_failedDisp[0] = '\0';
-}
-
-void EnsureLumpsLoaded()
-{
-	LoadOncePerMap("Lump", g_failedLumps, BSPLumps::IsLoaded, BSPLumps::LoadFromMap);
-}
-
-void EnsureDispLoaded()
-{
-	const char *mapname = LoadOncePerMap("Displacement", g_failedDisp, BSPDisp::IsLoaded, BSPDisp::EnsureLoaded);
-	if (mapname && BSPDisp::DiskCount() > 0)
-	{
-		smutils->LogMessage(myself, "Loaded %d displacements for map '%s'", BSPDisp::DiskCount(), mapname);
-	}
-}
 
 // Aggregate health check across all subsystems.
 // Distinguishes "map has no data" from "a signature broke after an update".

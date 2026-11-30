@@ -4,7 +4,6 @@
 #include "bspflags.h"
 #include <atomic>
 #include <cfloat>
-#include <climits>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -13,6 +12,7 @@
 
 using BSPUtil::GetKeyInt;
 using BSPUtil::ReadF32;
+using BSPUtil::ReadI16;
 using BSPUtil::ReadI32;
 using BSPUtil::ReadPtr;
 using BSPUtil::ReadU16;
@@ -23,36 +23,36 @@ namespace BSPData
 	static uint8_t *g_pBSPData = nullptr;
 
 	// CCollisionBSPData field offsets
-	static int OFF_NUMPLANES = 0;
-	static int OFF_MAP_PLANES = 0;
-	static int OFF_NUMBRUSHSIDES = 0;
-	static int OFF_MAP_BRUSHSIDES = 0;
-	static int OFF_NUMBRUSHES = 0;
-	static int OFF_MAP_BRUSHES = 0;
-	static int OFF_NUMLEAFBRUSHES = 0;
-	static int OFF_MAP_LEAFBRUSHES = 0;
-	static int OFF_NUMLEAFS = 0;
-	static int OFF_MAP_LEAFS = 0;
-	static int OFF_NUMNODES = 0;
-	static int OFF_MAP_NODES = 0;
+	static int OFF_NUMPLANES = -1;
+	static int OFF_MAP_PLANES = -1;
+	static int OFF_NUMBRUSHSIDES = -1;
+	static int OFF_MAP_BRUSHSIDES = -1;
+	static int OFF_NUMBRUSHES = -1;
+	static int OFF_MAP_BRUSHES = -1;
+	static int OFF_NUMLEAFBRUSHES = -1;
+	static int OFF_MAP_LEAFBRUSHES = -1;
+	static int OFF_NUMLEAFS = -1;
+	static int OFF_MAP_LEAFS = -1;
+	static int OFF_NUMNODES = -1;
+	static int OFF_MAP_NODES = -1;
 	static int OFF_MAP_ROOTNODE = -1;
-	static int OFF_NUMBOXBRUSHES = 0;
-	static int OFF_MAP_BOXBRUSHES = 0;
+	static int OFF_NUMBOXBRUSHES = -1;
+	static int OFF_MAP_BOXBRUSHES = -1;
 	static int SZ_CBOXBRUSH = 48;
 	static int OFF_CBOXBRUSH_MINS = 0;
 	static int OFF_CBOXBRUSH_MAXS = 16;
 	static int OFF_CBOXBRUSH_SURFIDX = 32;
-	static int OFF_NUMCMODELS = 0;
-	static int OFF_MAP_CMODELS = 0;
+	static int OFF_NUMCMODELS = -1;
+	static int OFF_MAP_CMODELS = -1;
 	static int OFF_MAP_PATHNAME = 4;
 	static int OFF_EMPTYLEAF = 160;
 	static int OFF_SOLIDLEAF = 164;
-	static int OFF_NUMVISIBILITY = 0;
-	static int OFF_MAP_VISIBILITY = 0;
-	static int OFF_NUMAREAS = 0;
-	static int OFF_MAP_AREAS = 0;
-	static int OFF_NUMAREAPORTALS = 0;
-	static int OFF_MAP_AREAPORTALS = 0;
+	static int OFF_NUMVISIBILITY = -1;
+	static int OFF_MAP_VISIBILITY = -1;
+	static int OFF_NUMAREAS = -1;
+	static int OFF_MAP_AREAS = -1;
+	static int OFF_NUMAREAPORTALS = -1;
+	static int OFF_MAP_AREAPORTALS = -1;
 
 	// darea_t layout
 	static int OFF_DAREA_NUMPORTALS = 0;
@@ -184,32 +184,32 @@ namespace BSPData
 		OFF_MAP_BRUSHSIDES = GetKeyInt(gameconf, "off_map_brushsides", -1);
 		OFF_NUMBRUSHES = GetKeyInt(gameconf, "off_numbrushes", -1);
 		OFF_MAP_BRUSHES = GetKeyInt(gameconf, "off_map_brushes", -1);
-		OFF_NUMLEAFBRUSHES = GetKeyInt(gameconf, "off_numleafbrushes", 0);
-		OFF_MAP_LEAFBRUSHES = GetKeyInt(gameconf, "off_map_leafbrushes", 0);
-		OFF_NUMLEAFS = GetKeyInt(gameconf, "off_numleafs", 0);
-		OFF_MAP_LEAFS = GetKeyInt(gameconf, "off_map_leafs", 0);
-		OFF_NUMNODES = GetKeyInt(gameconf, "off_numnodes", 0);
-		OFF_MAP_NODES = GetKeyInt(gameconf, "off_map_nodes", 0);
+		OFF_NUMLEAFBRUSHES = GetKeyInt(gameconf, "off_numleafbrushes", -1);
+		OFF_MAP_LEAFBRUSHES = GetKeyInt(gameconf, "off_map_leafbrushes", -1);
+		OFF_NUMLEAFS = GetKeyInt(gameconf, "off_numleafs", -1);
+		OFF_MAP_LEAFS = GetKeyInt(gameconf, "off_map_leafs", -1);
+		OFF_NUMNODES = GetKeyInt(gameconf, "off_numnodes", -1);
+		OFF_MAP_NODES = GetKeyInt(gameconf, "off_map_nodes", -1);
 		OFF_MAP_ROOTNODE = GetKeyInt(gameconf, "off_map_rootnode", -1);
-		OFF_NUMBOXBRUSHES = GetKeyInt(gameconf, "off_numboxbrushes", 0);
-		OFF_MAP_BOXBRUSHES = GetKeyInt(gameconf, "off_map_boxbrushes", 0);
+		OFF_NUMBOXBRUSHES = GetKeyInt(gameconf, "off_numboxbrushes", -1);
+		OFF_MAP_BOXBRUSHES = GetKeyInt(gameconf, "off_map_boxbrushes", -1);
 		SZ_CBOXBRUSH = GetKeyInt(gameconf, "cboxbrush_sizeof", 48);
 		OFF_CBOXBRUSH_MINS = GetKeyInt(gameconf, "cboxbrush_mins", 0);
 		OFF_CBOXBRUSH_MAXS = GetKeyInt(gameconf, "cboxbrush_maxs", 16);
 		OFF_CBOXBRUSH_SURFIDX = GetKeyInt(gameconf, "cboxbrush_surfidx", 32);
-		OFF_NUMCMODELS = GetKeyInt(gameconf, "off_numcmodels", 0);
-		OFF_MAP_CMODELS = GetKeyInt(gameconf, "off_map_cmodels", 0);
+		OFF_NUMCMODELS = GetKeyInt(gameconf, "off_numcmodels", -1);
+		OFF_MAP_CMODELS = GetKeyInt(gameconf, "off_map_cmodels", -1);
 		OFF_MAP_PATHNAME = GetKeyInt(gameconf, "off_map_pathname", 4);
 		OFF_EMPTYLEAF = GetKeyInt(gameconf, "off_emptyleaf", 160);
 		OFF_SOLIDLEAF = GetKeyInt(gameconf, "off_solidleaf", 164);
 
 		// Visibility / areas / area portals
-		OFF_NUMVISIBILITY = GetKeyInt(gameconf, "off_numvisibility", 0);
-		OFF_MAP_VISIBILITY = GetKeyInt(gameconf, "off_map_visibility", 0);
-		OFF_NUMAREAS = GetKeyInt(gameconf, "off_numareas", 0);
-		OFF_MAP_AREAS = GetKeyInt(gameconf, "off_map_areas", 0);
-		OFF_NUMAREAPORTALS = GetKeyInt(gameconf, "off_numareaportals", 0);
-		OFF_MAP_AREAPORTALS = GetKeyInt(gameconf, "off_map_areaportals", 0);
+		OFF_NUMVISIBILITY = GetKeyInt(gameconf, "off_numvisibility", -1);
+		OFF_MAP_VISIBILITY = GetKeyInt(gameconf, "off_map_visibility", -1);
+		OFF_NUMAREAS = GetKeyInt(gameconf, "off_numareas", -1);
+		OFF_MAP_AREAS = GetKeyInt(gameconf, "off_map_areas", -1);
+		OFF_NUMAREAPORTALS = GetKeyInt(gameconf, "off_numareaportals", -1);
+		OFF_MAP_AREAPORTALS = GetKeyInt(gameconf, "off_map_areaportals", -1);
 
 		// darea_t / dareaportal_t
 		OFF_DAREA_NUMPORTALS = GetKeyInt(gameconf, "darea_numportals", 0);
@@ -379,7 +379,7 @@ namespace BSPData
 	// Gates null base, unconfigured offset, bad stride, and [0,count).
 	static const uint8_t *TableEntry(int tableOff, int idx, int count, int stride)
 	{
-		if (!g_pBSPData || tableOff == 0 || stride <= 0 || idx < 0 || idx >= count)
+		if (!g_pBSPData || tableOff < 0 || stride <= 0 || idx < 0 || idx >= count)
 		{
 			return nullptr;
 		}
@@ -477,7 +477,7 @@ namespace BSPData
 
 	int GetNumLeafBrushes()
 	{
-		if (!g_pBSPData || OFF_NUMLEAFBRUSHES == 0)
+		if (!g_pBSPData || OFF_NUMLEAFBRUSHES < 0)
 		{
 			return 0;
 		}
@@ -486,7 +486,7 @@ namespace BSPData
 
 	int GetNumLeaves()
 	{
-		if (!g_pBSPData || OFF_NUMLEAFS == 0)
+		if (!g_pBSPData || OFF_NUMLEAFS < 0)
 		{
 			return 0;
 		}
@@ -495,7 +495,7 @@ namespace BSPData
 
 	int GetNumNodes()
 	{
-		if (!g_pBSPData || OFF_NUMNODES == 0)
+		if (!g_pBSPData || OFF_NUMNODES < 0)
 		{
 			return 0;
 		}
@@ -504,7 +504,7 @@ namespace BSPData
 
 	int GetNumBoxBrushes()
 	{
-		if (!g_pBSPData || OFF_NUMBOXBRUSHES == 0)
+		if (!g_pBSPData || OFF_NUMBOXBRUSHES < 0)
 		{
 			return 0;
 		}
@@ -513,7 +513,7 @@ namespace BSPData
 
 	int GetNumCModels()
 	{
-		if (!g_pBSPData || OFF_NUMCMODELS == 0)
+		if (!g_pBSPData || OFF_NUMCMODELS < 0)
 		{
 			return 0;
 		}
@@ -522,7 +522,7 @@ namespace BSPData
 
 	int GetNumAreas()
 	{
-		if (!g_pBSPData || OFF_NUMAREAS == 0)
+		if (!g_pBSPData || OFF_NUMAREAS < 0)
 		{
 			return 0;
 		}
@@ -531,7 +531,7 @@ namespace BSPData
 
 	int GetNumAreaPortals()
 	{
-		if (!g_pBSPData || OFF_NUMAREAPORTALS == 0)
+		if (!g_pBSPData || OFF_NUMAREAPORTALS < 0)
 		{
 			return 0;
 		}
@@ -540,7 +540,7 @@ namespace BSPData
 
 	int GetNumClusters()
 	{
-		if (!g_pBSPData || OFF_MAP_VISIBILITY == 0)
+		if (!g_pBSPData || OFF_MAP_VISIBILITY < 0)
 		{
 			return 0;
 		}
@@ -593,7 +593,7 @@ namespace BSPData
 	// Visibility (PVS)
 	int VisRowDecompress(int cluster, uint8_t *outBuf, int maxBytes)
 	{
-		if (cluster < 0 || !outBuf || maxBytes <= 0 || !g_pBSPData || OFF_MAP_VISIBILITY == 0)
+		if (cluster < 0 || !outBuf || maxBytes <= 0 || !g_pBSPData || OFF_MAP_VISIBILITY < 0)
 		{
 			return 0;
 		}
@@ -602,7 +602,11 @@ namespace BSPData
 		{
 			return 0;
 		}
-		int visBytes = (OFF_NUMVISIBILITY != 0) ? ReadI32(g_pBSPData, OFF_NUMVISIBILITY) : INT_MAX;
+		if (OFF_NUMVISIBILITY < 0)
+		{
+			return 0; // the blob's size bounds every read
+		}
+		int visBytes = ReadI32(g_pBSPData, OFF_NUMVISIBILITY);
 		int nc = ReadI32(vis, 0);
 		if (cluster >= nc || nc > 65536 || 4 + nc * 8 > visBytes) // MAX_MAP_CLUSTERS
 		{
@@ -681,18 +685,18 @@ namespace BSPData
 		}
 		// Bit 0: base resolved + brush count + table look sane.
 		int nb = GetNumBrushes();
-		if (nb > 0 && nb <= 1000000 && OFF_MAP_BRUSHES != 0 && ReadPtr(g_pBSPData, OFF_MAP_BRUSHES) != nullptr)
+		if (nb > 0 && nb <= 1000000 && OFF_MAP_BRUSHES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_BRUSHES) != nullptr)
 		{
 			mask |= 0x1;
 		}
 		// Bit 1: leaf + node tables present.
-		if (GetNumLeaves() > 0 && GetNumNodes() > 0 && OFF_MAP_LEAFS != 0 && OFF_MAP_NODES != 0 && ReadPtr(g_pBSPData, OFF_MAP_LEAFS) != nullptr
+		if (GetNumLeaves() > 0 && GetNumNodes() > 0 && OFF_MAP_LEAFS >= 0 && OFF_MAP_NODES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_LEAFS) != nullptr
 			&& ReadPtr(g_pBSPData, OFF_MAP_NODES) != nullptr)
 		{
 			mask |= 0x2;
 		}
 		// Bit 2: cboxbrush_t SIMD table present.
-		if (GetNumBoxBrushes() > 0 && OFF_MAP_BOXBRUSHES != 0 && ReadPtr(g_pBSPData, OFF_MAP_BOXBRUSHES) != nullptr)
+		if (GetNumBoxBrushes() > 0 && OFF_MAP_BOXBRUSHES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_BOXBRUSHES) != nullptr)
 		{
 			mask |= 0x4;
 		}
@@ -709,11 +713,11 @@ namespace BSPData
 	{
 		// Walk from root: descend children[0] if dist-to-plane >= 0 else children[1].
 		// Negative child = leaf via Source convention: leafIdx = -1 - child.
-		if (!g_pBSPData || OFF_MAP_NODES == 0 || SZ_CNODE == 0)
+		if (!g_pBSPData || OFF_MAP_NODES < 0 || SZ_CNODE == 0)
 		{
 			return -1;
 		}
-		int numnodes = (OFF_NUMNODES != 0) ? ReadI32(g_pBSPData, OFF_NUMNODES) : 0;
+		int numnodes = (OFF_NUMNODES >= 0) ? ReadI32(g_pBSPData, OFF_NUMNODES) : 0;
 		if (numnodes <= 0)
 		{
 			return -1;
@@ -993,7 +997,7 @@ namespace BSPData
 	int BrushSidePlaneIndex(int brushIdx, int sideIdx)
 	{
 		const uint8_t *side = brushside_for(brushIdx, sideIdx);
-		if (!side || !g_pBSPData || OFF_MAP_PLANES == 0 || SZ_CPLANE <= 0)
+		if (!side || !g_pBSPData || OFF_MAP_PLANES < 0 || SZ_CPLANE <= 0)
 		{
 			return -1;
 		}
@@ -1020,7 +1024,7 @@ namespace BSPData
 	int LeafBrushes(int leafIdx, int *outBuf, int maxOut)
 	{
 		const uint8_t *leaf = leaf_at(leafIdx);
-		if (!leaf || OFF_MAP_LEAFBRUSHES == 0)
+		if (!leaf || OFF_MAP_LEAFBRUSHES < 0)
 		{
 			return -1;
 		}
@@ -1064,9 +1068,7 @@ namespace BSPData
 		{
 			return -1;
 		}
-		int16_t v;
-		memcpy(&v, leaf + OFF_CLEAF_CLUSTER, 2);
-		return (int)v;
+		return (int)ReadI16(leaf, OFF_CLEAF_CLUSTER);
 	}
 
 	int LeafArea(int leafIdx)
@@ -1335,13 +1337,9 @@ namespace BSPData
 	static void EnsureBoxBrushAuthSet()
 	{
 		int nbox = GetNumBoxBrushes();
-		if (g_boxBrushAuthBuiltFor == nbox && !g_boxBrushAuth.empty())
+		if (g_boxBrushAuthBuiltFor == nbox)
 		{
 			return;
-		}
-		if (g_boxBrushAuthBuiltFor == nbox && nbox == 0)
-		{
-			return; // built, legitimately empty
 		}
 		int nbrush = GetNumBrushes();
 		g_boxBrushAuth.assign(nbrush > 0 ? nbrush : 0, false);
@@ -1756,7 +1754,6 @@ namespace BSPData
 				sides[i].plane = &planes[i];
 				sides[i].surfaceIndex = collide::NULL_SURFACE;
 				sides[i].bevel = BrushSideBevel(brushIdx, i) == 1;
-				sides[i].thin = 0;
 			}
 			if (ray.isPoint)
 			{
@@ -1804,7 +1801,7 @@ namespace BSPData
 	static const collide::Bsp *BuildCollideBsp()
 	{
 		int numNodes = GetNumNodes(), numLeafs = GetNumLeaves();
-		if (!g_pBSPData || numNodes <= 0 || numLeafs <= 0 || OFF_MAP_ROOTNODE < 0)
+		if (!g_pBSPData || numNodes <= 0 || numLeafs <= 0 || OFF_MAP_ROOTNODE < 0 || OFF_MAP_NODES < 0)
 		{
 			return nullptr;
 		}
@@ -1942,6 +1939,27 @@ namespace BSPData
 	}
 
 	// "High-level" pixelsurf
+	// A box whose XY holds the sample (0.1u slack) and whose top (bottom) is at seamZ is the lower (upper) one, the first of each.
+	// True once both are found.
+	static bool SeamPairMatch(const float mn[3], const float mx[3], const float samplePos[3], float seamZ, int i, int &outLower, int &outUpper)
+	{
+		if (samplePos[0] < mn[0] - 0.1f || samplePos[0] > mx[0] + 0.1f || samplePos[1] < mn[1] - 0.1f || samplePos[1] > mx[1] + 0.1f)
+		{
+			return false;
+		}
+		float top_diff = mx[2] - seamZ;
+		if (top_diff > -0.1f && top_diff < 0.1f && outLower < 0)
+		{
+			outLower = i;
+		}
+		float bot_diff = mn[2] - seamZ;
+		if (bot_diff > -0.1f && bot_diff < 0.1f && outUpper < 0)
+		{
+			outUpper = i;
+		}
+		return outLower >= 0 && outUpper >= 0;
+	}
+
 	bool FindBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper)
 	{
 		outLower = -1;
@@ -1986,35 +2004,12 @@ namespace BSPData
 		{
 			const BrushCacheEntry &e = g_brushCache[i];
 			// A non-solid brush flush with a solid one would hide it: the first match wins.
-			if (!e.valid || !(e.contents & MASK_PLAYERSOLID))
-			{
-				continue;
-			}
-			// XY AABB containment test (cheapest first).
-			if (samplePos[0] < e.mins[0] - 0.1f || samplePos[0] > e.maxs[0] + 0.1f)
-			{
-				continue;
-			}
-			if (samplePos[1] < e.mins[1] - 0.1f || samplePos[1] > e.maxs[1] + 0.1f)
-			{
-				continue;
-			}
-			float top_diff = e.maxs[2] - seamZ;
-			if (top_diff > -0.1f && top_diff < 0.1f && outLower < 0)
-			{
-				outLower = i;
-			}
-			float bot_diff = e.mins[2] - seamZ;
-			if (bot_diff > -0.1f && bot_diff < 0.1f && outUpper < 0)
-			{
-				outUpper = i;
-			}
-			if (outLower >= 0 && outUpper >= 0)
+			if (e.valid && (e.contents & MASK_PLAYERSOLID) && SeamPairMatch(e.mins, e.maxs, samplePos, seamZ, i, outLower, outUpper))
 			{
 				return true;
 			}
 		}
-		return (outLower >= 0 && outUpper >= 0);
+		return false;
 	}
 
 	// Box-table analog of FindBrushPairAtSeam (see header).
@@ -2035,35 +2030,12 @@ namespace BSPData
 		for (int i = 0; i < nb; ++i)
 		{
 			float mn[3], mx[3];
-			if (!BoxBrushBounds(i, mn, mx))
-			{
-				continue;
-			}
-			// XY AABB containment (0.1u slack mirrors FindBrushPairAtSeam).
-			if (samplePos[0] < mn[0] - 0.1f || samplePos[0] > mx[0] + 0.1f)
-			{
-				continue;
-			}
-			if (samplePos[1] < mn[1] - 0.1f || samplePos[1] > mx[1] + 0.1f)
-			{
-				continue;
-			}
-			float top_diff = mx[2] - seamZ;
-			if (top_diff > -0.1f && top_diff < 0.1f && outLower < 0)
-			{
-				outLower = i;
-			}
-			float bot_diff = mn[2] - seamZ;
-			if (bot_diff > -0.1f && bot_diff < 0.1f && outUpper < 0)
-			{
-				outUpper = i;
-			}
-			if (outLower >= 0 && outUpper >= 0)
+			if (BoxBrushBounds(i, mn, mx) && SeamPairMatch(mn, mx, samplePos, seamZ, i, outLower, outUpper))
 			{
 				return true;
 			}
 		}
-		return (outLower >= 0 && outUpper >= 0);
+		return false;
 	}
 
 	bool LeafBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper, int &outLeaf, int &outLowerPos, int &outUpperPos)
@@ -2304,7 +2276,6 @@ namespace BSPData
 			[]
 			{
 				// Build into a local vector first so readers see no partial state.
-				// Same path as the sync build, incl. the cboxbrush_t gap-fill.
 				std::vector<BrushCacheEntry> local;
 				PopulateBrushCache(local);
 				{

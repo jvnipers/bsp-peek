@@ -88,11 +88,11 @@
             // read = byte offset of imm32 operand of `mov [global], reg`
             // write inside CMod_LoadDispInfo, measured from anchor sig start.
             //   Linux  count:   0x1F2 (mov ds:0x74A4D8, eax @ 0x1F3291)
-            //   Linux  trees:   0x29E (mov ds:0x74A4D0, edi @ 0x1F333C)
-            //   Linux  bounds:  0x1FC (mov ds:0x74A4D4, eax @ 0x1F329B)
+            //   Linux  trees:   0x1FC (mov ds:0x74A4D4, eax @ 0x1F329B)
+            //   Linux  bounds:  0x29E (mov ds:0x74A4D0, edi @ 0x1F333C)
             //   Win    count:   0x17B (mov 0x1391CBE4, esi @ 0x101E67C9)
-            //   Win    trees:   0x185 (mov 0x1391CBDC, eax @ 0x101E67D4)
-            //   Win    bounds:  0x1D8 (mov 0x1391CBE0, eax @ 0x101E6827)
+            //   Win    trees:   0x1D8 (mov 0x1391CBE0, eax @ 0x101E6827)
+            //   Win    bounds:  0x185 (mov 0x1391CBDC, eax @ 0x101E67D4)
             "g_DispCollTreeCount"
             {
                 "signature" "DispCollTrees_Globals"
@@ -105,11 +105,9 @@
                     "read"  "379"
                 }
             }
-            // NOTE: Both Windows + Linux had g_pDispCollTrees / g_pDispBounds initially swapped;
-            // probe data on both showed VectorAligned alignedbbox_t pattern at the "trees" address 
-            // (Win 0x1391CBDC, Linux 0x74A4D0).
-            // source declares bounds before trees in CSGO engine;
-            // both compilers laid bounds at the lower address.
+            // Trees and bounds were first swapped on both:
+			// probe data shows the VectorAligned alignedbbox_t pattern at the lower address (Win 0x1391CBDC, Linux 0x74A4D0),
+            // as the engine source declares bounds before trees.
             "g_pDispCollTrees"
             {
                 "signature" "DispCollTrees_Globals"

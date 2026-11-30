@@ -46,19 +46,20 @@ namespace BSPOverlay
 		// Awake: well under a 128-tick frame (7.8 ms).
 		constexpr double kBuildSeconds = 0.002;
 
+		// BSPSeam's points for a spacing, which stay until map end.
 		struct Points
 		{
-			std::vector<float> rows;
+			const std::vector<float> *rows = nullptr;
 			uint32_t crc = 0;
 
 			int Count() const
 			{
-				return (int)(rows.size() / kFloats);
+				return (int)(rows->size() / kFloats);
 			}
 
 			const float *Row(int i) const
 			{
-				return &rows[(size_t)i * kFloats];
+				return &(*rows)[(size_t)i * kFloats];
 			}
 		};
 
@@ -92,7 +93,8 @@ namespace BSPOverlay
 		std::string g_map, g_cacheDir;
 		uint32_t g_bspKey = 0, g_buildKey = 0;
 		bool g_cacheOk = false;
-		bool g_warnedSave = false;
+		// Each warning once per process: they'd repeat every map.
+		bool g_warnedSave = false, g_warnedKey = false;
 
 		// This map's points per spacing and passes per (values, spacing); g_active is the one the natives step and read.
 		std::map<float, Points> g_points;
@@ -283,19 +285,15 @@ namespace BSPOverlay
 			{
 				return &it->second;
 			}
-			int total = BSPSeam::WallEdgePoints(spacing, 0, nullptr, 0);
-			if (total < 0)
+			const std::vector<float> *rows = BSPSeam::WallEdgePoints(spacing);
+			if (!rows)
 			{
 				return nullptr;
 			}
 			Points &pts = g_points[spacing];
-			pts.rows.assign((size_t)total * kFloats, 0.0f);
-			if (total > 0)
-			{
-				BSPSeam::WallEdgePoints(spacing, 0, pts.rows.data(), total);
-			}
+			pts.rows = rows;
 			Crc crc;
-			crc.Add(pts.rows.data(), pts.rows.size() * sizeof(float));
+			crc.Add(rows->data(), rows->size() * sizeof(float));
 			pts.crc = crc.Done();
 			return &pts;
 		}
@@ -674,18 +672,9 @@ namespace BSPOverlay
 		return (int)(g_active->order.size() - g_active->next);
 	}
 
-	int Kinds(int first, int *out, int maxOut)
+	const std::vector<int> *Kinds()
 	{
-		if (!g_active)
-		{
-			return 0;
-		}
-		int total = (int)g_active->kinds.size();
-		for (int k = 0; k < maxOut && first + k < total; ++k)
-		{
-			out[k] = g_active->kinds[first + k];
-		}
-		return total;
+		return g_active ? &g_active->kinds : nullptr;
 	}
 
 	void Queue(const float values[4], float spacing)
@@ -723,9 +712,9 @@ namespace BSPOverlay
 		g_cacheDir = cacheDir;
 		MakeDirs(g_cacheDir);
 		g_cacheOk = g_buildKey != 0 && BspKey(bspPath, g_bspKey);
-		if (!g_cacheOk && !g_warnedSave)
+		if (!g_cacheOk && !g_warnedKey)
 		{
-			g_warnedSave = true;
+			g_warnedKey = true;
 			smutils->LogError(myself, "Seam overlay passes of %s not saved: no BSP at %s, or no extension build key", mapname, bspPath);
 		}
 		for (QueueEntry &q : g_queue)

@@ -8,8 +8,6 @@ class BSPPeek : public SDKExtension
 public:
 	bool SDK_OnLoad(char *error, size_t maxlen, bool late) override;
 	void SDK_OnUnload() override;
-	void SDK_OnAllLoaded() override;
-	bool QueryRunning(char *error, size_t maxlen) override;
 
 	// Notified when a new map's BSP collision data is ready to query.
 	void OnCoreMapStart(edict_t *pEdictList, int edictCount, int clientMax) override;
@@ -23,7 +21,8 @@ extern const sp_nativeinfo_t g_DispNatives[];
 extern const sp_nativeinfo_t g_LumpNatives[];
 extern const sp_nativeinfo_t g_PropNatives[];
 extern const sp_nativeinfo_t g_SeamNatives[];
-// At map end, so a map that failed to load is tried again.
-void ResetLoadFailures();
+// Load this map's file data, once per map: at map start, else on first use by a native.
+void EnsureLumpsLoaded();
+void EnsureDispLoaded();
 
 #endif
