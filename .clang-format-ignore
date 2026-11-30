@@ -1,4 +1,5 @@
 ./sourcemod/**
+./metamod-source/**
 ./hl2sdk*/**
 ./build*/**
 ./.git*/**
