@@ -1,5 +1,5 @@
 # make            setup, build, release
-# make setup      hl2sdk-csgo submodule; SourceMod and Metamod:Source cloned into the repo root if missing (never pulled)
+# make setup      hl2sdk-csgo submodule sparse and shallow (only what the build reads); SourceMod and Metamod:Source cloned likewise into the repo root if missing (never pulled)
 # make build      Linux in docker if it runs, else natively on a Linux host; Windows natively (MSVC) on a Windows host
 # make release    dist/bsp-peek-<platform>--sm-<SourceMod major.minor>.zip from the builds that exist, as CI's release job packs them
 # make format     clang-format -i on extension/ (CLANG_FORMAT, else PATH, else Visual Studio's C++ Clang tools)
@@ -7,8 +7,11 @@
 
 SM_BRANCH ?= 1.12-dev
 MMS_BRANCH ?= 1.12-dev
-# The SourceMod submodules the build reads, as CI inits them.
+# What the build reads of SourceMod, Metamod:Source and each submodule (submodule:path,path), as CI checks them out: only that is fetched.
+SM_PATHS := '/*' '!/*/' /public/ /sourcepawn /hl2sdk-manifests
+MMS_PATHS := '/*' '!/*/' /core/
 SM_SUBMODULES := public/amtl sourcepawn hl2sdk-manifests
+SPARSE_SUBMODULES := hl2sdk-csgo:/public/,/lib/linux/,/lib/public/tier0.lib,/lib/public/tier1.lib,/lib/public/mathlib.lib
 
 LINUX_DOCKER_SO := output/extension/bsppeek.ext/linux-x86/bsppeek.ext.so
 LINUX_NATIVE_SO := build/extension/bsppeek.ext/linux-x86/bsppeek.ext.so
@@ -24,11 +27,29 @@ endif
 
 all: setup build release
 
+# A submodule already checked out is left as it is (git -C <it> sparse-checkout disable gives a sparse one its whole tree).
 setup:
-	git submodule update --init hl2sdk-csgo
-	[ -d sourcemod ] || git clone --depth 1 --branch $(SM_BRANCH) https://github.com/alliedmodders/sourcemod
+	@for spec in $(SPARSE_SUBMODULES); do \
+		sub=$${spec%%:*}; \
+		[ -e $$sub/.git ] && continue; \
+		echo "setup: $$sub (sparse, at the pinned commit)"; \
+		git submodule init $$sub && \
+		git init -q $$sub && \
+		git -C $$sub remote add origin "$$(git config submodule.$$sub.url)" && \
+		MSYS_NO_PATHCONV=1 git -C $$sub sparse-checkout set --no-cone $$(echo "$${spec#*:}" | tr , ' ') && \
+		git -C $$sub fetch -q --depth 1 --filter=blob:none origin "$$(git rev-parse HEAD:$$sub)" && \
+		git -C $$sub checkout -q --detach FETCH_HEAD && \
+		git submodule absorbgitdirs $$sub || exit 1; \
+	done
+	@if [ ! -e sourcemod/.git ]; then \
+		git clone -q --depth 1 --filter=blob:none --sparse --branch $(SM_BRANCH) https://github.com/alliedmodders/sourcemod && \
+		MSYS_NO_PATHCONV=1 git -C sourcemod sparse-checkout set --no-cone $(SM_PATHS) || exit 1; \
+	fi
 	git -C sourcemod submodule update --init --depth 1 $(SM_SUBMODULES)
-	[ -d metamod-source ] || git clone --depth 1 --branch $(MMS_BRANCH) https://github.com/alliedmodders/metamod-source
+	@if [ ! -e metamod-source/.git ]; then \
+		git clone -q --depth 1 --filter=blob:none --sparse --branch $(MMS_BRANCH) https://github.com/alliedmodders/metamod-source && \
+		MSYS_NO_PATHCONV=1 git -C metamod-source sparse-checkout set --no-cone $(MMS_PATHS) || exit 1; \
+	fi
 
 build: build-linux build-windows
 

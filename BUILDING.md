@@ -10,7 +10,9 @@ make
 
 `make` runs, in order:
 
-- `make setup`: the hl2sdk-csgo submodule, and SourceMod and Metamod:Source cloned at the repo root if missing (`SM_BRANCH` / `MMS_BRANCH`, default `1.12-dev`; never pulled)
+- `make setup`: the hl2sdk-csgo submodule shallow and sparse at its pinned commit (`public/` and the libraries the build links),
+  and SourceMod and Metamod:Source cloned the same way at the repo root if missing (`SM_BRANCH` / `MMS_BRANCH`, default `1.12-dev`; never pulled).
+  A submodule already checked out is left as it is; `git -C <submodule> sparse-checkout disable` gives a sparse one its whole tree.
 - `make build`: Linux in Docker if it runs, else natively on a Linux host (`output/` / `build/`); Windows with MSVC on a Windows host (`build/`, `build-windows.cmd`)
 - `make release`: `dist/bsp-peek-linux--sm-<major.minor>.zip` and `bsp-peek-windows--sm-<major.minor>.zip` (the SourceMod checkout's version), in the `addons/sourcemod` layout, from the builds that exist.
 
