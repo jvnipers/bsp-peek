@@ -186,7 +186,7 @@ namespace BSPSeam
 			float up = head ? -1.0f : 1.0f;
 			float vel[3] = {-normal[0] * vin, -normal[1] * vin, vz};
 			float origin[3] = {start.x, start.y, start.z}, mn[3], mx[3];
-			collide::MovementListBox(origin, vel, maxspeed, frametime, 18.0f, mn, mx);
+			collide::MovementListBox(origin, vel, maxspeed, frametime, collide::STEP_SIZE, mn, mx);
 			EngineIfaces::EngineTrace()->SetupLeafAndEntityListBox(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), mt.list);
 
 			float halfG = gravity * 0.5f * frametime;
@@ -224,7 +224,7 @@ namespace BSPSeam
 			{
 				const Vector &o = c->GetCollisionOrigin();
 				std::vector<int> brushes;
-				ModelBrushes(std::atoi(name + 1), brushes);
+				BSPData::ModelBrushes(std::atoi(name + 1), brushes);
 				for (int b : brushes)
 				{
 					float bmn[3], bmx[3];
@@ -251,7 +251,70 @@ namespace BSPSeam
 			}
 		}
 
-		// A world box brush with its bottom at z and a side on the face (axis, sign) that a hull at wallPos reaches along it.
+		// A brush entity's brushes are in model space: placed at its collision origin.
+		struct PlacedBrush
+		{
+			int brush;
+			Vector origin;
+		};
+
+		class SolidBrushEntities : public IEntityEnumerator
+		{
+		public:
+			std::vector<ICollideable *> found;
+
+			bool EnumEntity(IHandleEntity *ent) override
+			{
+				ICollideable *c = EngineIfaces::EngineTrace()->GetCollideable(ent);
+				if (c && c->GetSolid() == SOLID_BSP && !(c->GetSolidFlags() & FSOLID_NOT_SOLID))
+				{
+					found.push_back(c);
+				}
+				return true;
+			}
+		};
+
+		// Player-solid brushes touching mn..mx: the world's and unturned solid brush entities' (AddBounds covers turned ones).
+		void SolidBrushesInBox(const float mn[3], const float mx[3], std::vector<PlacedBrush> &out)
+		{
+			out.clear();
+			std::vector<int> brushes;
+			BSPData::WorldBrushesInBox(mn, mx, MASK_PLAYERSOLID, brushes);
+			for (int b : brushes)
+			{
+				out.push_back({b, Vector(0.0f, 0.0f, 0.0f)});
+			}
+			if (!EngineIfaces::EngineTrace() || !EngineIfaces::ModelInfo())
+			{
+				return;
+			}
+			SolidBrushEntities ents;
+			EngineIfaces::EngineTrace()->EnumerateEntities(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), &ents);
+			for (ICollideable *c : ents.found)
+			{
+				const model_t *m = c->GetCollisionModel();
+				const char *name = m ? EngineIfaces::ModelInfo()->GetModelName(m) : nullptr;
+				const QAngle &a = c->GetCollisionAngles();
+				if (!name || name[0] != '*' || a.x != 0.0f || a.y != 0.0f || a.z != 0.0f)
+				{
+					continue;
+				}
+				const Vector &o = c->GetCollisionOrigin();
+				brushes.clear();
+				BSPData::ModelBrushes(std::atoi(name + 1), brushes);
+				for (int b : brushes)
+				{
+					float bmn[3], bmx[3];
+					if ((BSPData::GetBrushContents(b) & MASK_PLAYERSOLID) && BSPData::GetBrushBounds(b, bmn, bmx) && bmn[0] + o.x <= mx[0]
+						&& bmx[0] + o.x >= mn[0] && bmn[1] + o.y <= mx[1] && bmx[1] + o.y >= mn[1] && bmn[2] + o.z <= mx[2] && bmx[2] + o.z >= mn[2])
+					{
+						out.push_back({b, o});
+					}
+				}
+			}
+		}
+
+		// A box brush with its bottom at z and a side on the face (axis, sign) that a hull at wallPos reaches along it.
 		// A fall crossing that bottom in a tick that started higher, or past the box's top too, stops the same way:
 		// only the bottom's own height is the seam.
 		bool BoxBottomAt(int axis, float sign, float face, const float wallPos[3], float z)
@@ -264,13 +327,22 @@ namespace BSPSeam
 			qmx[o] = wallPos[o] + 16.0f;
 			qmn[2] = z - 0.01f;
 			qmx[2] = z + 0.01f;
-			std::vector<int> brushes;
-			BSPData::BrushesInBox(qmn, qmx, MASK_PLAYERSOLID, brushes);
-			for (int b : brushes)
+			std::vector<PlacedBrush> brushes;
+			SolidBrushesInBox(qmn, qmx, brushes);
+			for (const PlacedBrush &pb : brushes)
 			{
 				float mn[3], mx[3];
-				if (!BSPData::BrushIsBoxAuth(b) || !BSPData::GetBrushBounds(b, mn, mx) || std::fabs(mn[2] - z) > 0.01f
-					|| std::fabs((sign > 0.0f ? mx[axis] : mn[axis]) - face) > 0.01f || mn[o] >= wallPos[o] + 16.0f || mx[o] <= wallPos[o] - 16.0f)
+				if (!BSPData::IsBoxBrush(pb.brush) || !BSPData::GetBrushBounds(pb.brush, mn, mx))
+				{
+					continue;
+				}
+				for (int k = 0; k < 3; ++k)
+				{
+					mn[k] += pb.origin[k];
+					mx[k] += pb.origin[k];
+				}
+				if (std::fabs(mn[2] - z) > 0.01f || std::fabs((sign > 0.0f ? mx[axis] : mn[axis]) - face) > 0.01f || mn[o] >= wallPos[o] + 16.0f
+					|| mx[o] <= wallPos[o] - 16.0f)
 				{
 					continue;
 				}
@@ -502,7 +574,7 @@ namespace BSPSeam
 					// Ground within 2u: CategorizePosition would have landed the player at the end of the tick before.
 					{
 						float fall[3] = {0.0f, 0.0f, -vz}, origin[3] = {start.x, start.y, start.z}, mn[3], mx[3];
-						collide::MovementListBox(origin, fall, maxspeed, frametime, 18.0f, mn, mx);
+						collide::MovementListBox(origin, fall, maxspeed, frametime, collide::STEP_SIZE, mn, mx);
 						EngineIfaces::EngineTrace()->SetupLeafAndEntityListBox(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), mt.list);
 						mt.Run(start, start - Vector(0.0f, 0.0f, 2.0f), at);
 					}
@@ -526,7 +598,7 @@ namespace BSPSeam
 						// Movement builds its list box before gravity.
 						float vel[3] = {-normal[0] * push, -normal[1] * push, -vm}, start0[3] = {vel[0], vel[1], -vz};
 						float origin[3] = {start.x, start.y, start.z}, mn[3], mx[3];
-						collide::MovementListBox(origin, start0, maxspeed, frametime, 18.0f, mn, mx);
+						collide::MovementListBox(origin, start0, maxspeed, frametime, collide::STEP_SIZE, mn, mx);
 						EngineIfaces::EngineTrace()->SetupLeafAndEntityListBox(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), mt.list);
 						CGameTrace tr;
 						mt.Run(start, start + Vector(vel[0], vel[1], vel[2]) * frametime, tr);
@@ -569,12 +641,7 @@ namespace BSPSeam
 		{
 			return -1;
 		}
-		float len = std::hypot(normal[0], normal[1]);
-		if (len < 0.001f)
-		{
-			return 0;
-		}
-		Vector n(normal[0] / len, normal[1] / len, 0.0f);
+		Vector n(normal[0], normal[1], 0.0f);
 		ITraceListData *list = et->AllocTraceListData();
 		if (!list)
 		{
@@ -870,20 +937,21 @@ namespace BSPSeam
 		float mx[3] = {wallPos[0] + 24.0f, wallPos[1] + 24.0f, zMax};
 		if (BSPData::SelfTest() & 0x1)
 		{
-			// Not the world tree: a brush entity's brushes are in its own.
-			std::vector<int> brushes;
-			BSPData::BrushesInBox(mn, mx, MASK_PLAYERSOLID, brushes);
-			for (int b : brushes)
+			std::vector<PlacedBrush> brushes;
+			SolidBrushesInBox(mn, mx, brushes);
+			for (const PlacedBrush &pb : brushes)
 			{
+				int b = pb.brush;
+				const Vector &o = pb.origin;
 				for (float off : {0.0f, -8.0f, 8.0f, -15.0f, 15.0f})
 				{
 					float top, bottom;
 					float x = wallPos[0] - normal[0] * 0.25f + along[0] * off;
 					float y = wallPos[1] - normal[1] * 0.25f + along[1] * off;
-					if (BSPData::BrushColumnSpan(b, x, y, bottom, top))
+					if (BSPData::BrushColumnSpan(b, x - o.x, y - o.y, bottom, top))
 					{
-						zs.push_back(top);
-						zs.push_back(bottom);
+						zs.push_back(top + o.z);
+						zs.push_back(bottom + o.z);
 					}
 				}
 				for (int s = 0, sides = BSPData::BrushNumSides(b); s < sides; ++s)
@@ -894,6 +962,13 @@ namespace BSPSeam
 						continue;
 					}
 					int nv = BSPData::BrushSideWinding(b, s, v, 64);
+					for (int i = 0; i < nv; ++i)
+					{
+						for (int k = 0; k < 3; ++k)
+						{
+							v[3 * i + k] += o[k];
+						}
+					}
 					// Its corners in the box: a thin or sloped brush's edges the column misses.
 					for (int i = 0; i < nv; ++i)
 					{
@@ -918,8 +993,8 @@ namespace BSPSeam
 					}
 				}
 			}
-			BSPDisp::EngineVertexZsInBox(mn, mx, zs);
 		}
+		BSPDisp::EngineVertexZsInBox(mn, mx, zs);
 
 		if (EngineIfaces::EngineTrace())
 		{

@@ -3,17 +3,21 @@
 #endif
 #define _bsppeek_seam_included
 
-// Seam, texturebug and pixelwalk tests through movement's trace list, the wall edges to run them on, and overlay passes.
+// Seam, texturebug and pixelwalk tests through movement's trace list, the wall edges to run them on, overlay passes, and brush order.
+// The tests take sv_stepsize as 18. wallNorm and BSP_PixelwalkEnd's along are used flat and normalized:
+// a native error unless finite and at least 0.001 long in x, y.
 
-// Bits returned by BSP_SeamCatch.
+// Bits returned by BSP_SeamCatch, BSP_HeadSeamCatch, BSP_TexturebugCatch, BSP_PixelwalkCatch and BSP_PixelwalkEnd.
 #define BSPP_CATCH_STANDING       1
 #define BSPP_CATCH_DUCKED         2
 #define BSPP_CATCH_WALL_NON_AXIAL 4     // the wall stopping the hull has plane type >= PLANE_Z
-#define BSPP_CATCH_EXACT          8     // for a setpos or teleport: BSP_PixelwalkCatch's hull stands only closer than a creep gets, BSP_PixelwalkEnd tests only exactly on the face
-#define BSPP_CATCH_WALK_IN        16    // BSP_SeamCatch: holds only with the feet exactly 1/32u up and the hull 1/32u off the wall, a state no fall's tick starts in (a flat displacement's row); a walk-in at that height reaches it
+#define BSPP_CATCH_EXACT          8     // for a setpos or teleport: BSP_PixelwalkCatch's hull stands only closer than a creep gets,
+                                        // BSP_PixelwalkEnd tests only exactly on the face
+#define BSPP_CATCH_WALK_IN        16    // BSP_SeamCatch: holds only with the feet exactly 1/32u up and the hull 1/32u off the wall,
+                                        // a state no fall's tick starts in (a flat displacement's row); a walk-in at that height reaches it
 
 // Whether a seam at seamZ catches a player against the wall, by movement's own traces over a grid of arrivals.
-// wallPos: on the face. wallNorm: horizontal unit normal. speed: the range of the catching samples' vertical speeds.
+// wallPos: on the face. wallNorm: the face's normal. speed: the range of the catching samples' vertical speeds.
 // start: origin and velocity of the first catch. Returns 0, BSPP_CATCH_* bits, or -1 unavailable.
 native int BSP_SeamCatch(const float wallPos[3], const float wallNorm[3], float seamZ, float frametime, float gravity,
                          float airaccelerate, float maxspeed, float speed[2], float start[6]);
@@ -47,7 +51,7 @@ native int BSP_PixelwalkCatch(const float wallPos[3], const float wallNorm[3], f
 // Pixelwalk at the end of a covered top edge on an axial wall (a BSPP_EDGE_END point):
 // a hull exactly on the face, slid from 17u off the end along the edge, held from one point and inside the cover from a later one,
 // standing in between (landing from 2u up, a 2u rise moving) where the top isn't a floor 1u into the wall or 1u out.
-// A prop's face gives none. along: unit, from the end into the edge.
+// A prop's face gives none. along: from the end into the edge.
 // Returns BSPP_CATCH_STANDING / BSPP_CATCH_DUCKED | BSPP_CATCH_EXACT, 0 none, -1 unavailable.
 // out: the strip's middle (origin x, y) and its width, the standing hull's (the ducked one's if only it stands).
 native int BSP_PixelwalkEnd(const float endPos[3], const float wallNorm[3], const float along[3], float edgeZ, float out[3]);
@@ -124,8 +128,24 @@ native void BSP_OverlayNearest(const float origin[3]);
 // Runs the pass for up to seconds (0 to 60, else a native error). Returns the points left, -1 without a pass.
 native int  BSP_OverlayStep(float seconds);
 
-// The pass's kinds per point (BSPP_OVERLAY_* bits, -1 untested), from `first`. Returns the total.
+// The pass's kinds per point (BSPP_OVERLAY_* bits, -1 untested), from `first`. Returns the total, -1 without a pass.
 native int  BSP_OverlayKinds(int first, int[] kinds, int maxKinds);
 
 // Values tested too on every map, after the started pass, while the server hibernates; saved for a later start.
 native void BSP_OverlayQueue(const float values[4], float spacing);
+
+// Order bits returned by BSP_SeamOrder (1 << value).
+#define BSPP_SEAM_LOWER_FIRST   0
+#define BSPP_SEAM_UPPER_FIRST   1
+#define BSPP_SEAM_LOWER_MISSING 2
+#define BSPP_SEAM_UPPER_MISSING 3
+#define BSPP_SEAM_BOTH_MISSING  4
+
+// Every order player movement can test lowerBrush and upperBrush in (the first one wins a fraction-0 tie),
+// for a standing-hull origin on origin + t * along, t in [alongMin, alongMax], at any speed up to speedMax.
+// lowerFirst / upperFirst: speed range where that order occurs, -1.0 if never.
+// Returns a mask of 1 << BSPP_SEAM_*, -1 when the collision tree is unreadable.
+// A native error unless frametime > 0, speedMax >= 0 and alongMin <= alongMax, all finite, and origin and along finite.
+native int  BSP_SeamOrder(int lowerBrush, int upperBrush, const float origin[3], const float along[3],
+                          float alongMin, float alongMax, float speedMax, float maxspeed, float frametime,
+                          float lowerFirst[2], float upperFirst[2]);

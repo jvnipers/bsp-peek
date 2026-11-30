@@ -69,7 +69,7 @@ cell_t N_EngineBuild(IPluginContext *pCtx, const cell_t *params)
 		char buf[256];
 		snprintf(buf, sizeof(buf), "ServerVersion=%d PatchVersion=%s ProductName=%s", serverVersion, patch[0] ? patch : "?",
 				 product[0] ? product : "?");
-		pCtx->StringToLocal(params[1], maxlen, buf);
+		string_to_cell(pCtx, params[1], maxlen, buf);
 	}
 	return serverVersion;
 }

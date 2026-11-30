@@ -218,8 +218,6 @@ void Section_Info()
     // Visibility
     P("Clusters Vis(0,0)  : %d   ClustersVisible(0,1)=%d", BSP_ClustersVisible(0, 0), BSP_ClustersVisible(0, 1));
     P("LeavesVisible(0,0) : %d", BSP_LeavesVisible(0, 0));
-    P("VisClusterCount    : %d   ClusterVisible(0,0)=%d LeafVisible(0,0)=%d",
-      BSP_VisClusterCount(), BSP_ClusterVisible(0, 0), BSP_LeafVisible(0, 0));
     int vrow[64];
     P("VisRowDecompress(0): %d bytes", BSP_VisRowDecompress(0, vrow, sizeof vrow));
 
@@ -425,8 +423,8 @@ void Section_Brush(int b)
     float mins[3], maxs[3];
     BSP_BrushBounds(b, mins, maxs);
     int sides = BSP_BrushNumSides(b);
-    P("Brush %d           : contents=0x%X sides=%d isBox(heur)=%d isBox(auth)=%d",
-      b, BSP_BrushContents(b), sides, BSP_IsBoxBrush(b), BSP_BrushIsBoxAuth(b));
+    P("Brush %d           : contents=0x%X sides=%d isBox=%d",
+      b, BSP_BrushContents(b), sides, BSP_IsBoxBrush(b));
     P("Bounds             : (%.1f %.1f %.1f)-(%.1f %.1f %.1f)", mins[0], mins[1], mins[2], maxs[0], maxs[1], maxs[2]);
 
     // Side 0 details
@@ -577,14 +575,14 @@ void Section_Props()
           ro[0], ro[1], ro[2], BSP_RtStaticPropSolid(0), BSP_RtStaticPropSolidFlags(0), rmodel);
 
         char probe[256];
-        BSP_StaticPropProbe(0, probe, sizeof probe);
+        BSP_RtStaticPropProbe(0, probe, sizeof probe);
         P("Probe[0]           : %s", probe);
-        int tc = BSP_StaticPropTriCount(0);
+        int tc = BSP_RtStaticPropTriCount(0);
         P("Prop[0] triCount   : %d", tc);
         if (tc > 0)
         {
             float a[3], bb[3], cc[3];
-            if (BSP_StaticPropTri(0, 0, a, bb, cc))
+            if (BSP_RtStaticPropTri(0, 0, a, bb, cc))
                 P("Prop[0] tri0       : (%.1f %.1f %.1f)", a[0], a[1], a[2]);
         }
 
@@ -598,13 +596,13 @@ void Section_Props()
         hmin = view_as<float>({ -16.0, -16.0, 0.0 });
         hmax = view_as<float>({ 16.0, 16.0, 72.0 });
         P("StaticPropTraceHull: %d", BSP_StaticPropTraceHull(0, st, en, hmin, hmax, frac, ep, hn, ss));
-        P("StaticPropHullSweep: %d", BSP_StaticPropHullSweep(st, en, hmin, hmax, ro[2], frac, ep, hn, ss));
+        P("StaticPropHullSweep: %d", BSP_RtStaticPropHullSweep(st, en, hmin, hmax, ro[2], frac, ep, hn, ss));
     }
 
     // Nearest tri across all props near the query point
     float tn[3], v0[3], v1[3], v2[3];
     int   pidx;
-    float d = BSP_StaticPropNearestTri(pos, 512.0, pidx, tn, v0, v1, v2);
+    float d = BSP_RtStaticPropNearestTri(pos, 512.0, pidx, tn, v0, v1, v2);
     P("PropNearestTri     : dist=%.2f prop=%d", d, pidx);
 
     // Ray hit
@@ -619,7 +617,7 @@ void Section_Props()
         end = pos;
         end[2] -= 64.0;
     }
-    P("StaticPropAtRay    : %d", BSP_StaticPropAtRay(eye, end));
+    P("StaticPropAtRay    : %d", BSP_RtStaticPropAtRay(eye, end));
 }
 
 void Section_Trace()

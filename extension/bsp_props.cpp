@@ -411,10 +411,9 @@ namespace BSPProps
 		return haveHit ? 1 : 0;
 	}
 
-	int WorldTraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], int mask, bool hitEntities,
-					   float &outFraction, float outEndPos[3], float outNormal[3], bool &outStartSolid, bool &outAllSolid, int &outContents,
-					   int &outDispFlags, float &outPlaneDist, int &outSurfaceProps, int &outSurfaceFlags, int &outHitType, char *outSurfName,
-					   int surfNameLen)
+	int TraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], int mask, bool hitEntities, float &outFraction,
+				  float outEndPos[3], float outNormal[3], bool &outStartSolid, bool &outAllSolid, int &outContents, int &outDispFlags,
+				  float &outPlaneDist, int &outSurfaceProps, int &outSurfaceFlags, int &outHitType, char *outSurfName, int surfNameLen)
 	{
 		SetMiss(end, outFraction, outEndPos, outNormal);
 		outStartSolid = false;
@@ -491,8 +490,8 @@ namespace BSPProps
 		return hit ? 1 : 0;
 	}
 
-	int TraceHull(int propIdx, const float start[3], const float end[3], const float mins[3], const float maxs[3], float &outFraction,
-				  float outEndPos[3], float outNormal[3], bool &outStartSolid)
+	int StaticPropTraceHull(int propIdx, const float start[3], const float end[3], const float mins[3], const float maxs[3], float &outFraction,
+							float outEndPos[3], float outNormal[3], bool &outStartSolid)
 	{
 		SetMiss(end, outFraction, outEndPos, outNormal);
 		outStartSolid = false;
@@ -527,7 +526,7 @@ namespace BSPProps
 			return -1;
 		}
 		vcollide_t *vc = GetPropVCollide(propIdx);
-		if (!vc || vc->solidCount == 0 || !vc->solids)
+		if (!vc)
 		{
 			return -1;
 		}
@@ -580,17 +579,17 @@ namespace BSPProps
 		return g_rtPropCount;
 	}
 
+	ICollideable *StaticProp(int idx)
+	{
+		if (!EngineIfaces::StaticPropMgr() || idx < 0 || idx >= RtCount())
+		{
+			return nullptr;
+		}
+		return EngineIfaces::StaticPropMgr()->GetStaticPropByIndex(idx);
+	}
+
 	namespace
 	{
-		ICollideable *RtProp(int idx)
-		{
-			if (!EngineIfaces::StaticPropMgr() || idx < 0 || idx >= RtCount())
-			{
-				return nullptr;
-			}
-			return EngineIfaces::StaticPropMgr()->GetStaticPropByIndex(idx);
-		}
-
 		void EnsureCollMap()
 		{
 			if (g_collMapBuilt)
@@ -613,7 +612,7 @@ namespace BSPProps
 
 	bool RtBounds(int idx, float outMins[3], float outMaxs[3])
 	{
-		ICollideable *c = RtProp(idx);
+		ICollideable *c = StaticProp(idx);
 		if (!c)
 		{
 			return false;
@@ -631,7 +630,7 @@ namespace BSPProps
 
 	bool RtOrigin(int idx, float out[3])
 	{
-		ICollideable *c = RtProp(idx);
+		ICollideable *c = StaticProp(idx);
 		if (!c)
 		{
 			return false;
@@ -645,7 +644,7 @@ namespace BSPProps
 
 	bool RtAngles(int idx, float out[3])
 	{
-		ICollideable *c = RtProp(idx);
+		ICollideable *c = StaticProp(idx);
 		if (!c)
 		{
 			return false;
@@ -659,13 +658,13 @@ namespace BSPProps
 
 	int RtSolid(int idx)
 	{
-		ICollideable *c = RtProp(idx);
+		ICollideable *c = StaticProp(idx);
 		return c ? (int)c->GetSolid() : -1;
 	}
 
 	int RtSolidFlags(int idx)
 	{
-		ICollideable *c = RtProp(idx);
+		ICollideable *c = StaticProp(idx);
 		return c ? c->GetSolidFlags() : -1;
 	}
 
@@ -676,7 +675,7 @@ namespace BSPProps
 			return 0;
 		}
 		buf[0] = '\0';
-		ICollideable *c = RtProp(idx);
+		ICollideable *c = StaticProp(idx);
 		if (!c || !EngineIfaces::ModelInfo())
 		{
 			return 0;
@@ -757,7 +756,7 @@ namespace BSPProps
 			return 0;
 		}
 		buf[0] = '\0';
-		ICollideable *c = RtProp(idx);
+		ICollideable *c = StaticProp(idx);
 		if (!c)
 		{
 			return std::snprintf(buf, buflen, "prop %d: no collideable (rtCount=%d)", idx, RtCount());
@@ -789,7 +788,6 @@ namespace BSPProps
 
 	namespace
 	{
-
 		void AppendTri(std::vector<float> &out, const Vector &a, const Vector &b, const Vector &c)
 		{
 			out.push_back(a.x);
@@ -802,71 +800,74 @@ namespace BSPProps
 			out.push_back(c.y);
 			out.push_back(c.z);
 		}
+	} // namespace
 
-		void BuildMesh(ICollideable *c, std::vector<float> &mesh)
+	void CollisionMesh(ICollideable *c, std::vector<float> &mesh)
+	{
+		mesh.clear();
+		const matrix3x4_t &xform = c->CollisionToWorldTransform();
+		SolidType_t solid = c->GetSolid();
+		const Vector &mn = c->OBBMins();
+		const Vector &mx = c->OBBMaxs();
+		Vector w[8];
+		if (solid == SOLID_BBOX)
 		{
-			mesh.clear();
-			const matrix3x4_t &xform = c->CollisionToWorldTransform();
-			SolidType_t solid = c->GetSolid();
-			const Vector &mn = c->OBBMins();
-			const Vector &mx = c->OBBMaxs();
-			Vector w[8];
-			if (solid == SOLID_BBOX)
+			// An axis-aligned box at the origin, whatever the angles.
+			const Vector &o = c->GetCollisionOrigin();
+			for (int i = 0; i < 8; ++i)
 			{
-				// An axis-aligned box at the origin, whatever the angles.
-				const Vector &o = c->GetCollisionOrigin();
-				for (int i = 0; i < 8; ++i)
-				{
-					w[i].Init(o.x + ((i & 1) ? mx.x : mn.x), o.y + ((i & 2) ? mx.y : mn.y), o.z + ((i & 4) ? mx.z : mn.z));
-				}
-			}
-			else
-			{
-				const model_t *model = c->GetCollisionModel();
-				vcollide_t *vc = (model && EngineIfaces::ModelInfo()) ? EngineIfaces::ModelInfo()->GetVCollide(model) : nullptr;
-				if (vc && vc->solidCount > 0 && vc->solids && vc->solids[0] && EngineIfaces::PhysCollision())
-				{
-					// The engine traces the first solid only; a scale of 0 or less means unscaled.
-					float scale = EngineIfaces::CollisionScale(c);
-					if (scale <= 0.0f)
-					{
-						scale = 1.0f;
-					}
-					Vector *verts = nullptr;
-					int n = EngineIfaces::PhysCollision()->CreateDebugMesh(vc->solids[0], &verts);
-					for (int i = 0; verts && i + 2 < n; i += 3)
-					{
-						Vector a, b, cc;
-						VectorTransform(verts[i] * scale, xform, a);
-						VectorTransform(verts[i + 1] * scale, xform, b);
-						VectorTransform(verts[i + 2] * scale, xform, cc);
-						AppendTri(mesh, a, b, cc);
-					}
-					if (verts)
-					{
-						EngineIfaces::PhysCollision()->DestroyDebugMesh(n, verts);
-					}
-					return;
-				}
-				if (solid == SOLID_VPHYSICS)
-				{
-					return;
-				}
-				for (int i = 0; i < 8; ++i)
-				{
-					Vector l((i & 1) ? mx.x : mn.x, (i & 2) ? mx.y : mn.y, (i & 4) ? mx.z : mn.z);
-					VectorTransform(l, xform, w[i]);
-				}
-			}
-			// Corner i has bit 0 = max x, bit 1 = max y, bit 2 = max z; wound outward.
-			static const int f[12][3] = {{0, 3, 1}, {0, 2, 3}, {4, 5, 7}, {4, 7, 6}, {0, 1, 5}, {0, 5, 4},
-										 {1, 3, 7}, {1, 7, 5}, {3, 2, 6}, {3, 6, 7}, {2, 0, 4}, {2, 4, 6}};
-			for (int i = 0; i < 12; ++i)
-			{
-				AppendTri(mesh, w[f[i][0]], w[f[i][1]], w[f[i][2]]);
+				w[i].Init(o.x + ((i & 1) ? mx.x : mn.x), o.y + ((i & 2) ? mx.y : mn.y), o.z + ((i & 4) ? mx.z : mn.z));
 			}
 		}
+		else
+		{
+			const model_t *model = c->GetCollisionModel();
+			vcollide_t *vc = (model && EngineIfaces::ModelInfo()) ? EngineIfaces::ModelInfo()->GetVCollide(model) : nullptr;
+			if (vc && vc->solidCount > 0 && vc->solids && vc->solids[0] && EngineIfaces::PhysCollision())
+			{
+				// The engine traces the first solid only; a scale of 0 or less means unscaled.
+				float scale = EngineIfaces::CollisionScale(c);
+				if (scale <= 0.0f)
+				{
+					scale = 1.0f;
+				}
+				Vector *verts = nullptr;
+				int n = EngineIfaces::PhysCollision()->CreateDebugMesh(vc->solids[0], &verts);
+				for (int i = 0; verts && i + 2 < n; i += 3)
+				{
+					Vector a, b, cc;
+					VectorTransform(verts[i] * scale, xform, a);
+					VectorTransform(verts[i + 1] * scale, xform, b);
+					VectorTransform(verts[i + 2] * scale, xform, cc);
+					AppendTri(mesh, a, b, cc);
+				}
+				if (verts)
+				{
+					EngineIfaces::PhysCollision()->DestroyDebugMesh(n, verts);
+				}
+				return;
+			}
+			if (solid == SOLID_VPHYSICS)
+			{
+				return;
+			}
+			for (int i = 0; i < 8; ++i)
+			{
+				Vector l((i & 1) ? mx.x : mn.x, (i & 2) ? mx.y : mn.y, (i & 4) ? mx.z : mn.z);
+				VectorTransform(l, xform, w[i]);
+			}
+		}
+		// Corner i has bit 0 = max x, bit 1 = max y, bit 2 = max z; wound outward.
+		static const int f[12][3] = {{0, 3, 1}, {0, 2, 3}, {4, 5, 7}, {4, 7, 6}, {0, 1, 5}, {0, 5, 4},
+									 {1, 3, 7}, {1, 7, 5}, {3, 2, 6}, {3, 6, 7}, {2, 0, 4}, {2, 4, 6}};
+		for (int i = 0; i < 12; ++i)
+		{
+			AppendTri(mesh, w[f[i][0]], w[f[i][1]], w[f[i][2]]);
+		}
+	}
 
+	namespace
+	{
 		// Build (and cache) prop idx's world-space collision triangles.
 		// Returns nullptr only if the prop index is invalid, a prop with no geometry caches an empty list.
 		const std::vector<float> *GetPropMesh(int idx)
@@ -876,27 +877,17 @@ namespace BSPProps
 			{
 				return &it->second;
 			}
-			ICollideable *c = RtProp(idx);
+			ICollideable *c = StaticProp(idx);
 			if (!c)
 			{
 				return nullptr;
 			}
 			auto &stored = g_meshCache[idx];
-			BuildMesh(c, stored);
+			CollisionMesh(c, stored);
 			return &stored;
 		}
 
 	} // namespace
-
-	void CollisionMesh(ICollideable *c, std::vector<float> &out)
-	{
-		BuildMesh(c, out);
-	}
-
-	ICollideable *StaticProp(int idx)
-	{
-		return RtProp(idx);
-	}
 
 	int TriCount(int idx)
 	{

@@ -3,7 +3,7 @@
 
 #include <vector>
 
-// Main thread only.
+// Main thread only. Wall normals and `along` are unit horizontal vectors (the natives normalize what plugins pass).
 namespace BSPSeam
 {
 	enum
@@ -63,14 +63,13 @@ namespace BSPSeam
 	// then the ends (x, y) of the stretch of edge it stands for, so touching stretches can be drawn as one line.
 	// Edges of world brushes, static brush entities, displacements and props (bsppeek/seam.inc has which).
 	// The first call per map and spacing starts a build that EdgeBuildStep runs in steps (a spacing asked for during another's build waits its turn);
-	// until it's done, nullptr. The points stay, at that address, until OnMapEnd.
+	// until it's done, nullptr. The points stay, at that address, until Clear.
 	constexpr int EDGE_POINT_FLOATS = 11;
 	const std::vector<float> *WallEdgePoints(float spacing);
 	// Runs the edge builds for up to `seconds`; false when none is left.
 	bool EdgeBuildStep(double seconds);
-	// The brushes of brush model `model` (0 the world), in their model's space.
-	void ModelBrushes(int model, std::vector<int> &out);
-	void OnMapEnd();
+	// At map end and again at LevelInit: a native can start a build in between.
+	void Clear();
 
 	// Sorted heights where the wall column changes:
 	// brush edges, tops of faces leaning back the wall's way, displacement vertices, prop and entity bounds and collision mesh corners,

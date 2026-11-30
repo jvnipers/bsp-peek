@@ -1,7 +1,5 @@
 #include "natives.h"
-#include "bsp_data.h"
 #include "bsp_lumps.h"
-#include "mathlib/mathlib.h"
 #include <cstdio>
 #include <vector>
 
@@ -54,9 +52,8 @@ cell_t N_EntityRawCopy(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	std::vector<char> tmp(maxlen);
-	int n = BSPLumps::EntityRawCopy(tmp.data(), maxlen);
-	pCtx->StringToLocal(params[1], maxlen, tmp.data());
-	return n;
+	BSPLumps::EntityRawCopy(tmp.data(), maxlen);
+	return string_to_cell(pCtx, params[1], maxlen, tmp.data());
 }
 
 cell_t N_EntityCount(IPluginContext *, const cell_t *)
@@ -74,9 +71,8 @@ cell_t N_EntityClassname(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	std::vector<char> tmp(maxlen);
-	int n = BSPLumps::EntityClassname(params[1], tmp.data(), maxlen);
-	pCtx->StringToLocal(params[2], maxlen, tmp.data());
-	return n;
+	BSPLumps::EntityClassname(params[1], tmp.data(), maxlen);
+	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
 }
 
 cell_t N_EntityOrigin(IPluginContext *pCtx, const cell_t *params)
@@ -99,10 +95,8 @@ cell_t N_EntityKeyValue(IPluginContext *pCtx, const cell_t *params)
 	char *key = nullptr;
 	pCtx->LocalToString(params[2], &key);
 	std::vector<char> tmp(maxlen);
-	int nth = params[0] >= 5 ? params[5] : 0; // absent in plugins built against the 4-argument form
-	int n = BSPLumps::EntityKeyValue(params[1], key, tmp.data(), maxlen, nth);
-	pCtx->StringToLocal(params[3], maxlen, tmp.data());
-	return n;
+	BSPLumps::EntityKeyValue(params[1], key, tmp.data(), maxlen, params[5]);
+	return string_to_cell(pCtx, params[3], maxlen, tmp.data());
 }
 
 cell_t N_EntityModelIndex(IPluginContext *, const cell_t *params)
@@ -144,9 +138,8 @@ cell_t N_TexDataMaterialName(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	std::vector<char> tmp(maxlen);
-	int n = BSPLumps::TexDataMaterialName(params[1], tmp.data(), maxlen);
-	pCtx->StringToLocal(params[2], maxlen, tmp.data());
-	return n;
+	BSPLumps::TexDataMaterialName(params[1], tmp.data(), maxlen);
+	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
 }
 
 cell_t N_TexDataReflectivity(IPluginContext *pCtx, const cell_t *params)
@@ -185,21 +178,8 @@ cell_t N_FaceMaterialName(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	std::vector<char> tmp(maxlen);
-	int n = BSPLumps::FaceMaterialName(params[1], tmp.data(), maxlen);
-	pCtx->StringToLocal(params[2], maxlen, tmp.data());
-	return n;
-}
-
-cell_t N_LeafVisible(IPluginContext *, const cell_t *params)
-{
-	EnsureLumpsLoaded();
-	int ca = BSPLumps::LeafCluster(params[1]);
-	int cb = BSPLumps::LeafCluster(params[2]);
-	if (ca < 0 || cb < 0)
-	{
-		return 0;
-	}
-	return BSPLumps::ClusterVisible(ca, cb) ? 1 : 0;
+	BSPLumps::FaceMaterialName(params[1], tmp.data(), maxlen);
+	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
 }
 
 cell_t N_NearestCubemap(IPluginContext *pCtx, const cell_t *params)
@@ -217,18 +197,6 @@ cell_t N_FindEntityByKeyValue(IPluginContext *pCtx, const cell_t *params)
 	pCtx->LocalToString(params[1], &key);
 	pCtx->LocalToString(params[2], &value);
 	return BSPLumps::FindEntityByKeyValue(key, value, params[3]);
-}
-
-cell_t N_VisClusterCount(IPluginContext *, const cell_t *)
-{
-	EnsureLumpsLoaded();
-	return BSPLumps::VisClusterCount();
-}
-
-cell_t N_ClusterVisible(IPluginContext *, const cell_t *params)
-{
-	EnsureLumpsLoaded();
-	return BSPLumps::ClusterVisible(params[1], params[2]) ? 1 : 0;
 }
 
 cell_t N_CubemapCount(IPluginContext *, const cell_t *)
@@ -569,9 +537,8 @@ cell_t N_StaticPropModelName(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	std::vector<char> tmp(maxlen);
-	int n = BSPLumps::StaticPropModelName(params[1], tmp.data(), maxlen);
-	pCtx->StringToLocal(params[2], maxlen, tmp.data());
-	return n;
+	BSPLumps::StaticPropModelName(params[1], tmp.data(), maxlen);
+	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
 }
 
 cell_t N_StaticPropSkin(IPluginContext *, const cell_t *params)
@@ -638,7 +605,7 @@ cell_t N_NearestStaticProp(IPluginContext *pCtx, const cell_t *params)
 	EnsureLumpsLoaded();
 	float pos[3];
 	cell_to_float3(pCtx, params[1], pos);
-	return BSPLumps::NearestStaticProp(pos, sp_ctof(params[2]));
+	return BSPLumps::NearestStaticProp(pos, max_dist(params[2]));
 }
 
 // Leaf water data
@@ -672,50 +639,15 @@ cell_t N_WaterSurfaceZAt(IPluginContext *pCtx, const cell_t *params)
 	return sp_ftoc(BSPLumps::WaterSurfaceZAt(pos));
 }
 
-// Brush-entity / trigger helpers (composition over entity + cmodel data)
+// Brush-entity / trigger helpers
 
-// World AABB of a brush entity: its cmodel bounds turned by its angles, at its origin.
 cell_t N_EntityBrushBounds(IPluginContext *pCtx, const cell_t *params)
 {
 	EnsureLumpsLoaded();
-	int modelIdx = BSPLumps::EntityModelIndex(params[1]);
-	float mins[3] = {0, 0, 0}, maxs[3] = {0, 0, 0};
-	bool ok = modelIdx >= 0 && BSPData::CModelBounds(modelIdx, mins, maxs);
-	if (ok)
-	{
-		float org[3] = {0, 0, 0};
-		BSPLumps::EntityOrigin(params[1], org); // 0 if no "origin" key
-		QAngle ang(0.0f, 0.0f, 0.0f);
-		char buf[64];
-		if (BSPLumps::EntityKeyValue(params[1], "angles", buf, sizeof(buf)) > 0)
-		{
-			std::sscanf(buf, "%f %f %f", &ang.x, &ang.y, &ang.z);
-		}
-		if (ang.x != 0.0f || ang.y != 0.0f || ang.z != 0.0f)
-		{
-			// Undo the engine's 1-unit cmodel padding.
-			matrix3x4_t xf;
-			AngleMatrix(ang, Vector(org[0], org[1], org[2]), xf);
-			Vector lo, hi;
-			TransformAABB(xf, Vector(mins[0] + 1.0f, mins[1] + 1.0f, mins[2] + 1.0f), Vector(maxs[0] - 1.0f, maxs[1] - 1.0f, maxs[2] - 1.0f), lo, hi);
-			for (int i = 0; i < 3; ++i)
-			{
-				mins[i] = lo[i];
-				maxs[i] = hi[i];
-			}
-		}
-		else
-		{
-			for (int i = 0; i < 3; ++i)
-			{
-				// Undo the engine's 1-unit cmodel padding.
-				mins[i] += org[i] + 1.0f;
-				maxs[i] += org[i] - 1.0f;
-			}
-		}
-	}
-	float3_to_cell(pCtx, params[2], mins);
-	float3_to_cell(pCtx, params[3], maxs);
+	float mins[3], maxs[3];
+	bool ok = BSPLumps::EntityBrushBounds(params[1], mins, maxs);
+	float3_to_cell_ok(pCtx, params[2], mins, ok);
+	float3_to_cell_ok(pCtx, params[3], maxs, ok);
 	return ok ? 1 : 0;
 }
 
@@ -759,10 +691,6 @@ extern const sp_nativeinfo_t g_LumpNatives[] = {
 	{"BSP_TexDataCount", N_TexDataCount},
 	{"BSP_TexDataMaterialName", N_TexDataMaterialName},
 	{"BSP_TexDataReflectivity", N_TexDataReflectivity},
-
-	{"BSP_VisClusterCount", N_VisClusterCount},
-	{"BSP_ClusterVisible", N_ClusterVisible},
-	{"BSP_LeafVisible", N_LeafVisible},
 
 	{"BSP_CubemapCount", N_CubemapCount},
 	{"BSP_CubemapOrigin", N_CubemapOrigin},

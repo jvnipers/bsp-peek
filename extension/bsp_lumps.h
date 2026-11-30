@@ -40,6 +40,8 @@ namespace BSPLumps
 	// parses its "model" key, and if it is a "*N" brush-model reference returns N (the cmodel/submodel index usable with BSPData::CModel*).
 	// Returns -1 if the entity has no "model" key, the value is a studio/.mdl path rather than a "*N" reference, or idx is OOB.
 	int EntityModelIndex(int idx);
+	// World AABB of a "*N" brush entity: LUMP_MODELS bounds (unpadded) turned by "angles", at "origin". false if none.
+	bool EntityBrushBounds(int idx, float mins[3], float maxs[3]);
 
 	// Texinfo (LUMP_TEXINFO = 6) + Texdata (LUMP_TEXDATA = 2)
 	int TexInfoCount();
@@ -49,20 +51,13 @@ namespace BSPLumps
 	int TexDataMaterialName(int texdataIdx, char *buf, int maxlen);
 	bool TexDataReflectivity(int texdataIdx, float out[3]);
 
-	// Visibility (LUMP_VISIBILITY = 4)
-	// Number of PVS clusters in this map (= numclusters in the vis header).
-	int VisClusterCount();
-	// PVS test: is cluster 'other' visible from cluster 'cluster'?
-	// Decompresses RLE on-the-fly. false on invalid input or no vis data.
-	bool ClusterVisible(int cluster, int other);
-
 	// Leaf water data (LUMP_LEAFWATERDATA = 36, dleafwaterdata_t) One entry per distinct body of water.
 	// Gives the water surface plane.
 	int LeafWaterCount();
 	// surfaceZ = water surface height, minZ = bottom, surfaceTexInfo = texinfo idx. false if OOB.
 	bool LeafWaterData(int idx, float &surfaceZ, float &minZ, int &surfaceTexInfo);
 	// Z-band heuristic: surface Z of the water body whose [minZ,surfaceZ] contains pos.z (lowest qualifying surface).
-	// Returns -1e30 if pos is in no water band.
+	// BSPUtil::kNoHit if pos is in no water band.
 	float WaterSurfaceZAt(const float pos[3]);
 
 	// Cubemaps (LUMP_CUBEMAPS = 42, dcubemapsample_t = 16B)
@@ -125,8 +120,6 @@ namespace BSPLumps
 
 	// LeafFaces (LUMP_LEAFFACES = 16, uint16 array)
 	int LeafFacesCount();
-	// From the disk leaf lump (BSPData's leaf index). -1 if invalid.
-	int LeafCluster(int leafIdx);
 	// Face indices of one leaf via on-disk dleaf_t (LUMP_LEAFS = 10). Same leaf index as BSPData. Returns count written.
 	int LeafFaces(int leafIdx, int *outBuf, int maxOut);
 
@@ -173,7 +166,7 @@ namespace BSPLumps
 	float StaticPropScale(int idx);
 	// BSP leaf indices the prop touches. Returns count written (clamped to maxOut).
 	int StaticPropLeaves(int idx, int *outBuf, int maxOut);
-	// Nearest prop by origin within maxDist (<=0 = unlimited). -1 if none.
+	// Nearest prop by origin within maxDist. -1 if none.
 	int NearestStaticProp(const float pos[3], float maxDist);
 
 } // namespace BSPLumps

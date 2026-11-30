@@ -9,6 +9,8 @@ namespace collide
 {
 	constexpr float DIST_EPSILON = 0.03125f;
 	constexpr uint16_t NULL_SURFACE = 0xFFFF;
+	// sv_stepsize's default: the seam tests and BSP_SeamOrder assume it.
+	constexpr float STEP_SIZE = 18.0f;
 
 	struct Plane
 	{

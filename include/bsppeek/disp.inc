@@ -10,12 +10,10 @@
 // Fallback: parses BSP lumps (DISPINFO/DISP_VERTS/FACES) at map load.
 // Unified queries use the engine reader when BSP_DispReady(), else fall back to disk automatically
 
-#define BSP_DISP_NO_HIT -1.0e30    // sentinel returned by BSP_DispHeightAt for no XY match
-
 // - Unified queries (engine-first, disk fallback) -
 
 // Highest world-space Z at (x, y) across all displacements that contain the XY query point.
-// Returns BSP_DISP_NO_HIT (-1e30) if none.
+// Returns BSPP_NO_HEIGHT if none.
 native float BSP_DispHeightAt(float x, float y);
 
 // Same as BSP_DispHeightAt + returns the matching disp/tree index (-1 if none).
@@ -23,7 +21,7 @@ native float BSP_DispHeightAtDebug(float x, float y, int &outIdx);
 
 // Returns surface Z + populates normal[3] with the tri's plane normal at (x,y).
 // The normal points out of the surface (down on a ceiling displacement).
-// Returns BSP_DISP_NO_HIT if no match.
+// Returns BSPP_NO_HEIGHT if no match.
 native float BSP_DispSurfaceNormalAt(float x, float y, float normal[3]);
 
 // True if any disp tri actually contains (x,y).
@@ -33,17 +31,17 @@ native bool  BSP_DispIsPointOnDisp(float x, float y);
 // Returns count written.
 native int   BSP_DispHeightAtMulti(float x, float y, float[] results, int maxResults);
 
-// Min 3D distance from pos to any displacement collision surface, searching up to maxDist units.
-// Returns BSP_DISP_NO_HIT if no disp data / nothing in range. Works on near-vertical disp WALLS.
+// Min 3D distance from pos to any displacement collision surface, searching up to maxDist units (<= 0: no limit).
+// Returns -1.0 if no disp data / nothing in range. Works on near-vertical disp WALLS.
 native float BSP_DispDistToSurface(const float pos[3], float maxDist = 64.0);
 
-// Nearest disp triangle to pos within maxDist.
-// Returns the distance (BSP_DISP_NO_HIT if none) and fills the tri's plane normal + 3 world-space verts.
+// Nearest disp triangle to pos within maxDist (<= 0: no limit).
+// Returns the distance (-1.0 if none) and fills the tri's plane normal + 3 world-space verts.
 // Reveals the true collision-mesh orientation at a seam (the hull-contact normal is coarse).
 native float BSP_DispNearestTri(const float pos[3], float maxDist,
                                 float normal[3], float v0[3], float v1[3], float v2[3]);
 
-// Nearest disp tree/face index (per displacement) within maxDist. -1 if none.
+// Nearest disp tree/face index (per displacement) within maxDist (<= 0: no limit). -1 if none.
 native int   BSP_DispTreeIndexAt(const float pos[3], float maxDist);
 
 // - Engine accessors (no fallback, check BSP_DispReady first) -

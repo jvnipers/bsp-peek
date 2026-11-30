@@ -10,10 +10,10 @@ cell_t N_RtStaticPropCount(IPluginContext *, const cell_t *)
 
 cell_t N_RtStaticPropBounds(IPluginContext *pCtx, const cell_t *params)
 {
-	float mins[3] = {0, 0, 0}, maxs[3] = {0, 0, 0};
+	float mins[3], maxs[3];
 	bool ok = BSPProps::RtBounds(params[1], mins, maxs);
-	float3_to_cell(pCtx, params[2], mins);
-	float3_to_cell(pCtx, params[3], maxs);
+	float3_to_cell_ok(pCtx, params[2], mins, ok);
+	float3_to_cell_ok(pCtx, params[3], maxs, ok);
 	return ok ? 1 : 0;
 }
 
@@ -51,12 +51,11 @@ cell_t N_RtStaticPropModelName(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	std::vector<char> tmp(maxlen);
-	int n = BSPProps::RtModelName(params[1], tmp.data(), maxlen);
-	pCtx->StringToLocal(params[2], maxlen, tmp.data());
-	return n;
+	BSPProps::RtModelName(params[1], tmp.data(), maxlen);
+	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
 }
 
-cell_t N_StaticPropAtRay(IPluginContext *pCtx, const cell_t *params)
+cell_t N_RtStaticPropAtRay(IPluginContext *pCtx, const cell_t *params)
 {
 	float start[3], end[3];
 	cell_to_float3(pCtx, params[1], start);
@@ -64,7 +63,7 @@ cell_t N_StaticPropAtRay(IPluginContext *pCtx, const cell_t *params)
 	return BSPProps::PropAtRay(start, end);
 }
 
-cell_t N_StaticPropProbe(IPluginContext *pCtx, const cell_t *params)
+cell_t N_RtStaticPropProbe(IPluginContext *pCtx, const cell_t *params)
 {
 	int maxlen = out_len(params[3]);
 	if (maxlen <= 0)
@@ -76,12 +75,12 @@ cell_t N_StaticPropProbe(IPluginContext *pCtx, const cell_t *params)
 	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
 }
 
-cell_t N_StaticPropTriCount(IPluginContext *, const cell_t *params)
+cell_t N_RtStaticPropTriCount(IPluginContext *, const cell_t *params)
 {
 	return BSPProps::TriCount(params[1]);
 }
 
-cell_t N_StaticPropTri(IPluginContext *pCtx, const cell_t *params)
+cell_t N_RtStaticPropTri(IPluginContext *pCtx, const cell_t *params)
 {
 	float v0[3] = {0, 0, 0}, v1[3] = {0, 0, 0}, v2[3] = {0, 0, 0};
 	bool ok = BSPProps::Triangle(params[1], params[2], v0, v1, v2);
@@ -91,13 +90,13 @@ cell_t N_StaticPropTri(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_StaticPropNearestTri(IPluginContext *pCtx, const cell_t *params)
+cell_t N_RtStaticPropNearestTri(IPluginContext *pCtx, const cell_t *params)
 {
 	float pos[3];
 	cell_to_float3(pCtx, params[1], pos);
 	int propIdx = -1;
 	float normal[3] = {0, 0, 0}, v0[3] = {0, 0, 0}, v1[3] = {0, 0, 0}, v2[3] = {0, 0, 0};
-	float dist = BSPProps::NearestTri(pos, sp_ctof(params[2]), propIdx, normal, v0, v1, v2);
+	float dist = BSPProps::NearestTri(pos, max_dist(params[2]), propIdx, normal, v0, v1, v2);
 	cell_t *pProp;
 	pCtx->LocalToPhysAddr(params[3], &pProp);
 	*pProp = propIdx;
@@ -108,9 +107,8 @@ cell_t N_StaticPropNearestTri(IPluginContext *pCtx, const cell_t *params)
 	return sp_ftoc(dist);
 }
 
-cell_t N_StaticPropHullSweep(IPluginContext *pCtx, const cell_t *params)
+cell_t N_RtStaticPropHullSweep(IPluginContext *pCtx, const cell_t *params)
 {
-	EnsureLumpsLoaded();
 	float start[3], end[3], mins[3], maxs[3];
 	cell_to_float3(pCtx, params[1], start);
 	cell_to_float3(pCtx, params[2], end);
@@ -153,7 +151,7 @@ cell_t N_StaticPropTraceHull(IPluginContext *pCtx, const cell_t *params)
 	cell_to_float3(pCtx, params[5], maxs);
 	float frac = 1.0f, endpos[3] = {0, 0, 0}, normal[3] = {0, 0, 0};
 	bool startSolid = false;
-	int rc = BSPProps::TraceHull(params[1], start, end, mins, maxs, frac, endpos, normal, startSolid);
+	int rc = BSPProps::StaticPropTraceHull(params[1], start, end, mins, maxs, frac, endpos, normal, startSolid);
 	cell_t *pFrac, *pSS;
 	pCtx->LocalToPhysAddr(params[6], &pFrac);
 	pCtx->LocalToPhysAddr(params[9], &pSS);
@@ -164,7 +162,7 @@ cell_t N_StaticPropTraceHull(IPluginContext *pCtx, const cell_t *params)
 	return rc;
 }
 
-cell_t N_WorldTraceHull(IPluginContext *pCtx, const cell_t *params)
+cell_t N_TraceHull(IPluginContext *pCtx, const cell_t *params)
 {
 	float start[3], end[3], mins[3], maxs[3];
 	cell_to_float3(pCtx, params[1], start);
@@ -183,8 +181,8 @@ cell_t N_WorldTraceHull(IPluginContext *pCtx, const cell_t *params)
 	std::vector<char> nameBuf(nameLen > 0 ? nameLen : 1);
 	nameBuf[0] = '\0';
 
-	int rc = BSPProps::WorldTraceHull(start, end, mins, maxs, mask, hitEntities, frac, endpos, normal, startSolid, allSolid, contents, dispFlags,
-									  planeDist, surfProps, surfFlags, hitType, nameBuf.data(), nameLen);
+	int rc = BSPProps::TraceHull(start, end, mins, maxs, mask, hitEntities, frac, endpos, normal, startSolid, allSolid, contents, dispFlags,
+								 planeDist, surfProps, surfFlags, hitType, nameBuf.data(), nameLen);
 
 	cell_t *pFrac, *pStartSolid, *pAllSolid, *pContents, *pDispFlags, *pPlaneDist, *pSurfProps, *pSurfFlags, *pHitType;
 	pCtx->LocalToPhysAddr(params[7], &pFrac);
@@ -210,7 +208,7 @@ cell_t N_WorldTraceHull(IPluginContext *pCtx, const cell_t *params)
 	*pHitType = hitType;
 	if (nameLen > 0)
 	{
-		pCtx->StringToLocal(params[18], nameLen, nameBuf.data());
+		string_to_cell(pCtx, params[18], nameLen, nameBuf.data());
 	}
 
 	return rc;
@@ -234,9 +232,8 @@ cell_t N_SurfacePropName(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	std::vector<char> tmp(maxlen);
-	int n = BSPProps::SurfacePropName(params[1], tmp.data(), maxlen);
-	pCtx->StringToLocal(params[2], maxlen, tmp.data());
-	return n;
+	BSPProps::SurfacePropName(params[1], tmp.data(), maxlen);
+	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
 }
 
 cell_t N_SurfacePropIndex(IPluginContext *pCtx, const cell_t *params)
@@ -300,19 +297,19 @@ extern const sp_nativeinfo_t g_PropNatives[] = {
 	{"BSP_RtStaticPropSolid", N_RtStaticPropSolid},
 	{"BSP_RtStaticPropSolidFlags", N_RtStaticPropSolidFlags},
 	{"BSP_RtStaticPropModelName", N_RtStaticPropModelName},
-	{"BSP_StaticPropAtRay", N_StaticPropAtRay},
-	{"BSP_StaticPropProbe", N_StaticPropProbe},
-	{"BSP_StaticPropTriCount", N_StaticPropTriCount},
-	{"BSP_StaticPropTri", N_StaticPropTri},
-	{"BSP_StaticPropNearestTri", N_StaticPropNearestTri},
+	{"BSP_RtStaticPropAtRay", N_RtStaticPropAtRay},
+	{"BSP_RtStaticPropProbe", N_RtStaticPropProbe},
+	{"BSP_RtStaticPropTriCount", N_RtStaticPropTriCount},
+	{"BSP_RtStaticPropTri", N_RtStaticPropTri},
+	{"BSP_RtStaticPropNearestTri", N_RtStaticPropNearestTri},
 
 	// Prop collision queries (engine)
 	{"BSP_StaticPropTraceHull", N_StaticPropTraceHull},
-	{"BSP_StaticPropHullSweep", N_StaticPropHullSweep},
+	{"BSP_RtStaticPropHullSweep", N_RtStaticPropHullSweep},
 	{"BSP_StaticPropDebug", N_StaticPropDebug},
 
-	// Unified world trace
-	{"BSP_TraceHull", N_WorldTraceHull},
+	// World trace
+	{"BSP_TraceHull", N_TraceHull},
 
 	// Surface physics properties (friction / surfaceprop)
 	{"BSP_SurfacePropsReady", N_SurfacePropsReady},

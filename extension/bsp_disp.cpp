@@ -608,7 +608,7 @@ namespace BSPDisp
 			std::memcpy(&dispVertStart, di + disk::kDispOfs_dispVertStart, 4);
 			std::memcpy(&power, di + disk::kDispOfs_power, 4);
 			std::memcpy(&mapFace, di + disk::kDispOfs_mapFace, 2);
-			if (power < 1 || power > 4)
+			if (power < 2 || power > 4)
 			{
 				continue;
 			}
@@ -724,12 +724,12 @@ namespace BSPDisp
 	} // namespace disk
 
 	// Min 3D distance from pos to any engine displacement collision triangle within maxDist.
-	// Returns kNoHit if no engine disp data or nothing within maxDist.
+	// Returns -1 if no engine disp data or nothing within maxDist.
 	float EngineDistToSurface(const float pos[3], float maxDist)
 	{
 		if (!EngineReady())
 		{
-			return kNoHit;
+			return -1.0f;
 		}
 		float bestSq = maxDist * maxDist;
 		bool found = false;
@@ -742,7 +742,7 @@ namespace BSPDisp
 									   found = true;
 								   }
 							   });
-		return found ? std::sqrt(bestSq) : kNoHit;
+		return found ? std::sqrt(bestSq) : -1.0f;
 	}
 
 	void EngineVertexZsInBox(const float mins[3], const float maxs[3], std::vector<float> &out)
@@ -786,7 +786,7 @@ namespace BSPDisp
 	}
 
 	// EngineDistToSurface + the nearest tri's stored normal (CDispCollTri::m_vecNormal) and 3 world-space verts.
-	// kNoHit if none in range.
+	// -1 if none in range.
 	float EngineNearestTri(const float pos[3], float maxDist, float outNormal[3], float outV0[3], float outV1[3], float outV2[3])
 	{
 		outNormal[0] = outNormal[1] = outNormal[2] = 0.0f;
@@ -795,7 +795,7 @@ namespace BSPDisp
 		outV2[0] = outV2[1] = outV2[2] = 0.0f;
 		if (!EngineReady())
 		{
-			return kNoHit;
+			return -1.0f;
 		}
 		float bestSq = maxDist * maxDist;
 		bool found = false;
@@ -815,7 +815,7 @@ namespace BSPDisp
 							   });
 		if (!found)
 		{
-			return kNoHit;
+			return -1.0f;
 		}
 		outNormal[0] = bN.x;
 		outNormal[1] = bN.y;
@@ -1292,7 +1292,7 @@ namespace BSPDisp
 		return count;
 	}
 
-	// Unified 3D nearest-displacement-surface distance, Returns kNoHit if no disp data or nothing within maxDist.
+	// Unified 3D nearest-displacement-surface distance, -1 if no disp data or nothing within maxDist.
 	float DistToSurface(const float pos[3], float maxDist)
 	{
 		if (EngineReady())
@@ -1312,12 +1312,12 @@ namespace BSPDisp
 									 found = true;
 								 }
 							 });
-		return found ? std::sqrt(bestSq) : kNoHit;
+		return found ? std::sqrt(bestSq) : -1.0f;
 	}
 
 	// Unified nearest-disp-triangle. Fills the tri's normal + 3 verts.
 	// Disk fallback computes the normal from the verts.
-	// kNoHit if nothing within maxDist.
+	// -1 if nothing within maxDist.
 	float DistNearestTri(const float pos[3], float maxDist, float normal[3], float v0[3], float v1[3], float v2[3])
 	{
 		if (EngineReady())
@@ -1346,7 +1346,7 @@ namespace BSPDisp
 							 });
 		if (!found)
 		{
-			return kNoHit;
+			return -1.0f;
 		}
 		Vec3 n = disk::TriNormal(bV0, bV1, bV2);
 		normal[0] = n.x;

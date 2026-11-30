@@ -24,7 +24,7 @@ Disk-parsed BSP file lumps:
 - leaf water
 - worldlights
 - static props
-- vis
+- brush models (bounds)
 - vertexes
 - faces
 - edges, surfedges

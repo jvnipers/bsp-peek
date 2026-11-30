@@ -33,8 +33,8 @@ namespace BSPProps
 	//   return: -1 = unavailable (no interfaces / prop has no collide), 0 = no hit, 1 = hit (fraction < 1).
 	// outStartSolid is set when the box began inside the prop's collision.
 	// NOTE: by-name vcollide path. Does NOT work on prop-combine (autocombine) maps; scaled props use the runtime prop.
-	int TraceHull(int propIdx, const float start[3], const float end[3], const float mins[3], const float maxs[3], float &outFraction,
-				  float outEndPos[3], float outNormal[3], bool &outStartSolid);
+	int StaticPropTraceHull(int propIdx, const float start[3], const float end[3], const float mins[3], const float maxs[3], float &outFraction,
+							float outEndPos[3], float outNormal[3], bool &outStartSolid);
 
 	// Sweep an AABB [mins,maxs] from start to end against the runtime static props in the swept-hull AABB
 	// (engine collideables, works on autocombine maps).
@@ -51,10 +51,9 @@ namespace BSPProps
 	//   outHitType: 0 = nothing, 1 = world/brush (incl. brush entity), 2 = displacement, 3 = static prop.
 	//   outSurfName: impact surface material name ("**studio**" for props, "**displacement**" for disps). May be null to skip.
 	//   return: -1 = unavailable (enginetrace not resolved), 0 = no hit, 1 = hit (or startsolid).
-	int WorldTraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], int mask, bool hitEntities,
-					   float &outFraction, float outEndPos[3], float outNormal[3], bool &outStartSolid, bool &outAllSolid, int &outContents,
-					   int &outDispFlags, float &outPlaneDist, int &outSurfaceProps, int &outSurfaceFlags, int &outHitType, char *outSurfName,
-					   int surfNameLen);
+	int TraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], int mask, bool hitEntities, float &outFraction,
+				  float outEndPos[3], float outNormal[3], bool &outStartSolid, bool &outAllSolid, int &outContents, int &outDispFlags,
+				  float &outPlaneDist, int &outSurfaceProps, int &outSurfaceFlags, int &outHitType, char *outSurfName, int surfNameLen);
 
 	// Surface physics properties (friction / elasticity / movement modifiers).
 	// Resolved from the live IPhysicsSurfaceProps singleton in the already-loaded vphysics module.
@@ -82,7 +81,7 @@ namespace BSPProps
 	// Used to RE the runtime field layout. (friction=+0 is the known anchor). Returns length written.
 	int SurfacePropDump(int idx, char *buf, size_t buflen);
 
-	// Runtime (post-combine) static props, via IStaticPropMgr + ICollideable.
+	// Runtime (post-combine) static props, via IStaticPropMgr + ICollideable (the BSP_RtStaticProp* natives).
 	// These are the actual props the engine collides, indexed by the static-prop-manager index (same index PropAtRay returns).
 	// All return 0/false/-1 when unavailable or idx is out of range.
 	int RtCount();

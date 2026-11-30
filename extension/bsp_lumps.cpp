@@ -2,6 +2,8 @@
 #include "bsp_file.h"
 #include "bsp_util.h"
 
+#include "mathlib/mathlib.h"
+
 #include <cctype>
 #include <climits>
 #include <cmath>
@@ -28,13 +30,13 @@ namespace BSPLumps
 		// BSP file format constants (CSGO).
 		constexpr int LUMP_ENTITIES = 0;
 		constexpr int LUMP_VERTEXES = 3;
-		constexpr int LUMP_VISIBILITY = 4;
 		constexpr int LUMP_FACES = 7;
 		constexpr int LUMP_TEXDATA = 2;
 		constexpr int LUMP_EDGES = 12;
 		constexpr int LUMP_SURFEDGES = 13;
 		constexpr int LUMP_LIGHTING = 8;
 		constexpr int LUMP_LEAFS = 10;
+		constexpr int LUMP_MODELS = 14;
 		constexpr int LUMP_WORLDLIGHTS_LDR = 15;
 		constexpr int LUMP_LEAFFACES = 16;
 		constexpr int LUMP_TEXINFO = 6;
@@ -97,7 +99,6 @@ namespace BSPLumps
 		// dleaf_t = 32B (lump v1) or 56B (v0). The fields read here share offsets.
 		constexpr int kSizeofLeaf = 32;
 		constexpr int kSizeofLeafV0 = 56;
-		constexpr int kLeaf_Cluster = 4;        // int16
 		constexpr int kLeaf_FirstLeafFace = 20; // uint16
 		constexpr int kLeaf_NumLeafFaces = 22;  // uint16
 
@@ -107,8 +108,11 @@ namespace BSPLumps
 		constexpr int kLeafWater_SurfaceZ = 0; // float
 		constexpr int kLeafWater_MinZ = 4;     // float
 		constexpr int kLeafWater_TexInfo = 8;  // short
-		// Sentinel returned by WaterSurfaceZAt when no water body contains pos.z.
-		constexpr float kWaterNoSurface = -1.0e30f;
+
+		// dmodel_t = 48B. Unpadded: the engine's cmodel_t adds 1.
+		constexpr int kSizeofModel = 48;
+		constexpr int kModel_Mins = 0;
+		constexpr int kModel_Maxs = 12;
 
 		// dcubemapsample_t = 16B: int origin[3] + unsigned char size + 3B padding
 		constexpr int kSizeofCubemap = 16;
@@ -197,7 +201,7 @@ namespace BSPLumps
 			std::string entityRaw;
 			std::vector<Entity> entities;
 
-			std::vector<uint8_t> visLump;       // LUMP_VISIBILITY raw bytes
+			std::vector<uint8_t> modelsLump;    // array of dmodel_t
 			std::vector<uint8_t> leafWaterLump; // array of dleafwaterdata_t
 			std::vector<uint8_t> cubemapsLump;  // array of dcubemapsample_t (16B each)
 			std::vector<uint8_t> vertexesLump;  // array of Vector (12B each)
@@ -518,7 +522,7 @@ namespace BSPLumps
 		std::memset(g.lumps, 0, sizeof(g.lumps));
 		g.entityRaw.clear();
 		g.entities.clear();
-		g.visLump.clear();
+		g.modelsLump.clear();
 		g.leafWaterLump.clear();
 		g.cubemapsLump.clear();
 		g.vertexesLump.clear();
@@ -588,7 +592,7 @@ namespace BSPLumps
 		// LZMA-compressed lumps would parse as garbage. Only the lumps read below matter, keep this list in sync with them.
 		static const int kReadLumps[] = {
 			LUMP_ENTITIES,
-			LUMP_VISIBILITY,
+			LUMP_MODELS,
 			LUMP_LEAFWATERDATA,
 			LUMP_CUBEMAPS,
 			LUMP_VERTEXES,
@@ -631,8 +635,8 @@ namespace BSPLumps
 			ParseEntities(g.entityRaw, g.entities);
 		}
 
-		// Visibility
-		BSPFile::Read(f, g.lumps[LUMP_VISIBILITY].fileofs, g.lumps[LUMP_VISIBILITY].filelen, g.visLump);
+		// Brush models
+		BSPFile::Read(f, g.lumps[LUMP_MODELS].fileofs, g.lumps[LUMP_MODELS].filelen, g.modelsLump);
 		// Leaf water data
 		BSPFile::Read(f, g.lumps[LUMP_LEAFWATERDATA].fileofs, g.lumps[LUMP_LEAFWATERDATA].filelen, g.leafWaterLump);
 		// Cubemaps
@@ -826,6 +830,39 @@ namespace BSPLumps
 		return (int)n;
 	}
 
+	bool EntityBrushBounds(int idx, float mins[3], float maxs[3])
+	{
+		int model = EntityModelIndex(idx);
+		if (model < 0 || (size_t)model >= g.modelsLump.size() / kSizeofModel)
+		{
+			return false;
+		}
+		const uint8_t *m = g.modelsLump.data() + (size_t)model * kSizeofModel;
+		Vector lo(ReadF32(m, kModel_Mins), ReadF32(m, kModel_Mins + 4), ReadF32(m, kModel_Mins + 8));
+		Vector hi(ReadF32(m, kModel_Maxs), ReadF32(m, kModel_Maxs + 4), ReadF32(m, kModel_Maxs + 8));
+		float org[3] = {0.0f, 0.0f, 0.0f};
+		EntityOrigin(idx, org);
+		QAngle ang(0.0f, 0.0f, 0.0f);
+		char buf[64];
+		if (EntityKeyValue(idx, "angles", buf, sizeof(buf)) > 0)
+		{
+			std::sscanf(buf, "%f %f %f", &ang.x, &ang.y, &ang.z);
+		}
+		if (ang.x != 0.0f || ang.y != 0.0f || ang.z != 0.0f)
+		{
+			matrix3x4_t xf;
+			AngleMatrix(ang, Vector(org[0], org[1], org[2]), xf);
+			TransformAABB(xf, Vector(lo), Vector(hi), lo, hi);
+			org[0] = org[1] = org[2] = 0.0f;
+		}
+		for (int k = 0; k < 3; ++k)
+		{
+			mins[k] = lo[k] + org[k];
+			maxs[k] = hi[k] + org[k];
+		}
+		return true;
+	}
+
 	// Texinfo + Texdata
 	int TexInfoCount()
 	{
@@ -893,49 +930,6 @@ namespace BSPLumps
 		return true;
 	}
 
-	// Visibility
-	int VisClusterCount()
-	{
-		if (!g.loaded || g.visLump.size() < 4)
-		{
-			return 0;
-		}
-		return ReadI32(g.visLump.data(), 0);
-	}
-
-	bool ClusterVisible(int cluster, int other)
-	{
-		if (!g.loaded || g.visLump.size() < 4)
-		{
-			return false;
-		}
-		int numclusters = ReadI32(g.visLump.data(), 0);
-		if (cluster < 0 || other < 0 || cluster >= numclusters || other >= numclusters)
-		{
-			return false;
-		}
-		// pvs offset for this cluster: 4 + cluster*8 + 0 (pas is at +4)
-		size_t ofs_table = 4 + (size_t)cluster * 8;
-		if (ofs_table + 4 > g.visLump.size())
-		{
-			return false;
-		}
-		int pvs_ofs = ReadI32(g.visLump.data(), (int)ofs_table);
-		if (pvs_ofs < 0 || (size_t)pvs_ofs >= g.visLump.size())
-		{
-			return false;
-		}
-		// MAX_MAP_CLUSTERS 65536: 8192 bytes.
-		uint8_t row[8192];
-		int targetByte = other >> 3;
-		if (targetByte >= (int)sizeof(row))
-		{
-			return false;
-		}
-		int got = BSPUtil::DecodeVisRow(g.visLump.data(), (int)g.visLump.size(), pvs_ofs, row, targetByte + 1);
-		return got > targetByte && ((row[targetByte] >> (other & 7)) & 1);
-	}
-
 	// Leaf water data
 	int LeafWaterCount()
 	{
@@ -965,9 +959,9 @@ namespace BSPLumps
 	{
 		// Z-band heuristic (the lump has no XY bounds):
 		// of the water bodies whose [minZ, surfaceZ] contains pos.z, return the lowest surface.
-		// kWaterNoSurface if none.
+		// BSPUtil::kNoHit if none.
 		int n = LeafWaterCount();
-		float best = kWaterNoSurface;
+		float best = BSPUtil::kNoHit;
 		for (int i = 0; i < n; ++i)
 		{
 			float surfaceZ, minZ;
@@ -980,7 +974,7 @@ namespace BSPLumps
 			{
 				continue;
 			}
-			if (best == kWaterNoSurface || surfaceZ < best)
+			if (best == BSPUtil::kNoHit || surfaceZ < best)
 			{
 				best = surfaceZ;
 			}
@@ -1367,12 +1361,6 @@ namespace BSPLumps
 		return g.leafsLump.data() + (size_t)leafIdx * stride;
 	}
 
-	int LeafCluster(int leafIdx)
-	{
-		const uint8_t *leaf = LeafPtr(leafIdx);
-		return leaf ? ReadI16(leaf, kLeaf_Cluster) : -1;
-	}
-
 	int LeafFaces(int leafIdx, int *outBuf, int maxOut)
 	{
 		const uint8_t *leaf = LeafPtr(leafIdx);
@@ -1708,7 +1696,7 @@ namespace BSPLumps
 	int NearestStaticProp(const float pos[3], float maxDist)
 	{
 		int best = -1;
-		float bestSq = (maxDist > 0.0f) ? maxDist * maxDist : 3.4e38f;
+		float bestSq = maxDist * maxDist;
 		int count = StaticPropCount();
 		for (int i = 0; i < count; ++i)
 		{

@@ -42,12 +42,20 @@ static inline void float3_to_cell_ok(IPluginContext *pCtx, cell_t addr, const fl
 	float3_to_cell(pCtx, addr, ok ? v : zero);
 }
 
-// Returns bytes actually written. The producers' snprintf lengths overshoot on truncation.
-static cell_t string_to_cell(IPluginContext *pCtx, cell_t addr, int maxlen, const char *src)
+// Every string native: cuts on a UTF-8 boundary, returns bytes written (producers' lengths overshoot on truncation).
+static inline cell_t string_to_cell(IPluginContext *pCtx, cell_t addr, int maxlen, const char *src)
 {
 	size_t written = 0;
 	pCtx->StringToLocalUTF8(addr, maxlen, src, &written);
 	return (cell_t)written;
+}
+
+// <= 0, NaN or past any map's diagonal (~113512): no limit.
+static inline float max_dist(cell_t c)
+{
+	const float kUnlimited = 131072.0f;
+	float d = sp_ctof(c);
+	return d > 0.0f && d < kUnlimited ? d : kUnlimited;
 }
 
 #endif

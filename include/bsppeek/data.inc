@@ -50,7 +50,7 @@ native int  BSP_PointContents(const float pos[3]);
 native int  BSP_BrushContents(int brushIdx);
 // false (zeroed outputs) if brushIdx is invalid.
 native bool BSP_BrushBounds(int brushIdx, float mins[3], float maxs[3]);
-// Heuristic only - CSGO splits box brushes into a parallel `cboxbrush_t` table so the result can false-negative.
+// Box-optimized brush (numsides 0xFFFF): its solid a cboxbrush_t, its sides stripped.
 native bool BSP_IsBoxBrush(int brushIdx);
 native int  BSP_BrushNumSides(int brushIdx);
 // Raw cbrush_t header, UNCLAMPED (diagnostic). rawNumSides==0xFFFF (65535) => box-optimized brush (solid in cboxbrush_t).
@@ -70,11 +70,6 @@ native int  BSP_BrushSideTexData(int brushIdx, int sideIdx);
 native int  BSP_BrushSidePlaneIndex(int brushIdx, int sideIdx);
 // Material name for this side. Returns length, 0 if none or invalid.
 native int  BSP_BrushSideMaterial(int brushIdx, int sideIdx, char[] buf, int maxlen);
-
-// Exact box-brush test: true iff brushIdx is a box-optimized cbrush
-// (numsides == 0xFFFF, its solid living in the cboxbrush_t table. its firstbrushside field holds the cboxbrush index).
-// Unlike BSP_IsBoxBrush (a numsides==6 heuristic), this can't false-negative. O(1), backed by a per-map set built on first call.
-native bool BSP_BrushIsBoxAuth(int brushIdx);
 
 // Exact brush geometry / collision (plane-accurate).
 // A cbrush_t is a convex polytope = intersection of its sides' half-spaces.
@@ -114,30 +109,15 @@ native int  BSP_BrushClipBox(int brushIdx, const float start[3], const float end
 // per side, plane normal/dist, PLANE_* type, axis class, bevel/thin. Returns length.
 native int  BSP_BrushSideOrder(int brushIdx, char[] buf, int maxlen);
 
-// Order bits returned by BSP_SeamOrder (1 << value).
-#define BSPP_SEAM_LOWER_FIRST   0
-#define BSPP_SEAM_UPPER_FIRST   1
-#define BSPP_SEAM_LOWER_MISSING 2
-#define BSPP_SEAM_UPPER_MISSING 3
-#define BSPP_SEAM_BOTH_MISSING  4
-
-// Every order player movement can test lowerBrush and upperBrush in (the first one wins a fraction-0 tie),
-// for a standing-hull origin on origin + t * along, t in [alongMin, alongMax], at any speed up to speedMax.
-// lowerFirst / upperFirst: speed range where that order occurs, -1.0 if never.
-// Returns a mask of 1 << BSPP_SEAM_*, -1 when the collision tree is unreadable.
-// A native error unless frametime > 0, speedMax >= 0 and alongMin <= alongMax, all finite, and origin and along finite.
-native int BSP_SeamOrder(int lowerBrush, int upperBrush, const float origin[3], const float along[3],
-                         float alongMin, float alongMax, float speedMax, float maxspeed, float frametime,
-                         float lowerFirst[2], float upperFirst[2]);
-
 // True if the brush-accurate contents at pos include CONTENTS_LADDER.
-stock bool BSP_IsLadder(const float pos[3])
+stock bool  BSP_IsLadder(const float pos[3])
 {
     return (BSP_PointContentsBrushes(pos) & BSPP_CONTENTS_LADDER) != 0;
 }
 
 // Leaf accessors
 // Brushes belonging to a leaf in BSP visit order (first SOLID hit wins).
+// Copies up to max; returns the leaf's brush count (above max when cut), -1 for an invalid leaf; max < 0 is a native error.
 native int  BSP_LeafBrushes(int leaf, int[] buf, int max);
 
 native int  BSP_LeafContents(int leafIdx);
@@ -174,7 +154,8 @@ native int  BSP_PlaneType(int planeIdx);
 native bool BSP_BoxBrushBounds(int idx, float mins[3], float maxs[3]);
 // Original cbrush_t index this box brush was derived from. -1 if invalid.
 native int  BSP_BoxBrushOriginalBrush(int idx);
-// Per-face TEXDATA indices: surf[6] = {-X,-Y,-Z,+X,+Y,+Z}. Not a physics surfaceprop index.
+// Per-face TEXDATA indices: surf[6] = {-X,-Y,-Z,+X,+Y,+Z}, -1 for a face without one (as BSP_BrushSideTexData).
+// Not a physics surfaceprop index.
 native bool BSP_BoxBrushSurfaceIndex(int idx, int surf[6]);
 // Contents flags via originalBrush lookup. 0 if invalid.
 native int  BSP_BoxBrushContents(int idx);
@@ -209,6 +190,10 @@ native bool BSP_LeafBrushPairAtSeam(const float samplePos[3], float seamZ,
                                     int &outLowerBrush, int &outUpperBrush,
                                     int &outLeaf, int &outLowerPos, int &outUpperPos);
 
+// Next brush index >= startIdx with CONTENTS_LADDER, -1 when none remain: call again with result + 1 to iterate.
+// (func_ladder entities: BSP_FindEntityByKeyValue + BSP_EntityBrushBounds.)
+native int  BSP_FindLadderBrush(int startIdx = 0);
+
 // Brush AABB cache
 // Force a fresh build of the per-map brush AABB cache (synchronous, blocks).
 // Returns the brush count after rebuild (0 = ext unable to read BSP data).
@@ -222,3 +207,7 @@ native int  BSP_RebuildCacheAsync();
 
 // True between BSP_RebuildCacheAsync() and the worker's swap-in.
 native bool BSP_CacheIsBuilding();
+
+// Debug: hex-dump CCollisionBSPData bytes from [startOff, endOff) to SourceMod log.
+// Used to RE field offsets. Range clamped server-side.
+native void BSP_DebugDumpCBSP(int startOff, int endOff);

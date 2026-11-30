@@ -110,11 +110,16 @@ namespace BSPSeam
 			return (std::max)(1e-4f, 4.0f * (std::nextafter(extent, 2.0f * extent + 1.0f) - extent));
 		}
 
-		// Faces on one plane share it: flat normal to 1/1000, distance to 1/64u, up units above e (a leaning face moves in going up).
+		// A plane's key: flat normal to 1/1000, distance to 1/64u.
+		std::tuple<int, int, int> FaceKey(const float fn[2], float d)
+		{
+			return std::make_tuple((int)std::lround(fn[0] * 1000.0f), (int)std::lround(fn[1] * 1000.0f), (int)std::lround(d * 64.0f));
+		}
+
+		// Faces on one plane share it: up units above e (a leaning face moves in going up).
 		std::tuple<int, int, int> PlaneKey(const WallEdge &e, float up = 0.0f)
 		{
-			float d = e.fn[0] * e.a[0] + e.fn[1] * e.a[1] - e.lean * up;
-			return std::make_tuple((int)std::lround(e.fn[0] * 1000.0f), (int)std::lround(e.fn[1] * 1000.0f), (int)std::lround(d * 64.0f));
+			return FaceKey(e.fn, e.fn[0] * e.a[0] + e.fn[1] * e.a[1] - e.lean * up);
 		}
 
 		// Height to 1/2u, flat normal to 1/250.
@@ -132,15 +137,10 @@ namespace BSPSeam
 			std::vector<Vector> w;
 		};
 
-		// The plane's distance at z 0, and its key: flat normal to 1/1000, distance to 1/64u.
+		// The plane's distance at z 0.
 		float FaceDist(const float fn[2], float lean, float x, float y, float z)
 		{
 			return fn[0] * x + fn[1] * y + lean * z;
-		}
-
-		std::tuple<int, int, int> FaceKey(const float fn[2], float d)
-		{
-			return std::make_tuple((int)std::lround(fn[0] * 1000.0f), (int)std::lround(fn[1] * 1000.0f), (int)std::lround(d * 64.0f));
 		}
 
 		// The build as steps: brushes, entities, displacements, static props, dynamic props, indexes, then each edge's points.
@@ -584,7 +584,7 @@ namespace BSPSeam
 				matrix3x4_t xf;
 				AngleMatrix(c->GetCollisionAngles(), c->GetCollisionOrigin(), xf);
 				std::vector<int> brushes;
-				ModelBrushes(std::atoi(name + 1), brushes);
+				BSPData::ModelBrushes(std::atoi(name + 1), brushes);
 				size_t first = edges.size();
 				for (int b : brushes)
 				{
@@ -1004,14 +1004,19 @@ namespace BSPSeam
 		int EndsAt(int i)
 		{
 			const std::vector<WallEdge> &edges = s_build.edges;
-			auto &topEnds = s_build.topEnds;
+			const auto &topEnds = s_build.topEnds;
 			const WallEdge &e = edges[i];
 			float span = std::hypot(e.c[0] - e.a[0], e.c[1] - e.a[1]);
 			float dir[2] = {(e.c[0] - e.a[0]) / span, (e.c[1] - e.a[1]) / span};
 			int ends = 3;
 			for (int end = 0; end < 2 && e.top; ++end)
 			{
-				for (int j : topEnds[EndKey(end ? e.c : e.a, e.z)])
+				auto at = topEnds.find(EndKey(end ? e.c : e.a, e.z));
+				if (at == topEnds.end())
+				{
+					continue;
+				}
+				for (int j : at->second)
 				{
 					const WallEdge &t = edges[j];
 					if (j == i || t.fn[0] * e.fn[0] + t.fn[1] * e.fn[1] <= 0.999f)
@@ -1184,7 +1189,7 @@ namespace BSPSeam
 			switch (b.phase)
 			{
 				case 0:
-					ModelBrushes(0, b.world);
+					BSPData::ModelBrushes(0, b.world);
 					break;
 				case 1:
 					if (b.next < (int)b.world.size())
@@ -1298,41 +1303,6 @@ namespace BSPSeam
 		return it != s_edgePoints.end() ? &it->second : nullptr;
 	}
 
-	void ModelBrushes(int model, std::vector<int> &out)
-	{
-		if (model < 0 || model >= BSPData::GetNumCModels())
-		{
-			return;
-		}
-		std::vector<char> seen((size_t)(std::max)(0, BSPData::GetNumBrushes()));
-		std::vector<int> stack = {BSPData::CModelHeadnode(model)};
-		int buf[1024];
-		while (!stack.empty())
-		{
-			int n = stack.back();
-			stack.pop_back();
-			if (n < 0)
-			{
-				int k = BSPData::LeafBrushes(-1 - n, buf, 1024);
-				for (int i = 0; i < k; ++i)
-				{
-					if (buf[i] >= 0 && buf[i] < (int)seen.size() && !seen[buf[i]])
-					{
-						seen[buf[i]] = 1;
-						out.push_back(buf[i]);
-					}
-				}
-				continue;
-			}
-			int l, r;
-			if (BSPData::NodeChildren(n, l, r))
-			{
-				stack.push_back(l);
-				stack.push_back(r);
-			}
-		}
-	}
-
 	bool EdgeBuildStep(double seconds)
 	{
 		IEngineTrace *et = EngineIfaces::EngineTrace();
@@ -1356,7 +1326,7 @@ namespace BSPSeam
 		return s_build.active;
 	}
 
-	void OnMapEnd()
+	void Clear()
 	{
 		s_edgePoints.clear();
 		s_waiting.clear();

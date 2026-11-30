@@ -2,6 +2,7 @@
 #include "bsp_util.h"
 #include "collide.h"
 #include "bspflags.h"
+#include <algorithm>
 #include <atomic>
 #include <cfloat>
 #include <cstdlib>
@@ -109,12 +110,16 @@ namespace BSPData
 	static int SZ_CMODEL = 56;
 
 	// Cache state (brush AABB + leaf AABB)
+	// A brush count past this means g_BSPData is garbage.
+	constexpr int kMaxBrushes = 1000000;
+
 	struct BrushCacheEntry
 	{
 		float mins[3];
 		float maxs[3];
 		int contents;
 		bool valid;
+		bool world;
 	};
 
 	struct LeafCacheEntry
@@ -136,23 +141,22 @@ namespace BSPData
 	// Reads take the lock, the worker swaps under exclusive lock when done.
 	static std::mutex g_brushCacheMutex;
 	static std::atomic<bool> g_asyncBuildInProgress {false};
+	// No async build from OnMapEnd to OnLevelInit: the engine frees the tables.
+	static bool g_mapLive = true;
 	// Joined by Shutdown() so the .so unloads without the worker outliving it.
 	static std::thread g_asyncBuildThread;
 
-	// Bit set per brush index that is the originalBrush of some cboxbrush_t entry.
-	// Built lazily on first BrushIsBoxAuth, rebuilt when the box count changes.
-	// Main-thread only, no locking.
-	static std::vector<bool> g_boxBrushAuth;
 	// brush index -> its cboxbrush_t index (-1 if not a box brush).
 	// Lets the plane-accurate accessors fall back to the box AABB for box-optimized brushes,
 	// whose cbrush_t sides are stripped / bevel-padded.
+	// Main-thread only, rebuilt when the box count changes.
 	static std::vector<int> g_brushToBoxIdx;
 	// cboxbrush_t index -> owning cbrush index (-1 if none).
 	static std::vector<int> g_boxToBrushIdx;
-	static int g_boxBrushAuthBuiltFor = -1; // box count this set was built for
+	static int g_boxBrushAuthBuiltFor = -1; // box count these were built for
 
-	// Forward decls - built lazily by various accessors below.
 	static void EnsureBoxBrushAuthSet();
+	static int BoxIndexForBrush(int brushIdx);
 
 	// Rebuilt per map. Main-thread only.
 	static std::vector<collide::Plane> g_collidePlanes;
@@ -286,21 +290,31 @@ namespace BSPData
 		OnMapEnd();
 	}
 
-	// The engine frees the collision tables right after LevelShutdown, and the worker reads them unlocked.
-	void OnMapEnd()
+	static void ClearMapCaches()
 	{
-		if (g_asyncBuildThread.joinable())
-		{
-			g_asyncBuildThread.join();
-		}
 		std::lock_guard<std::mutex> lk(g_brushCacheMutex);
 		ClearAabbCaches();
-		g_boxBrushAuth.clear();
 		g_brushToBoxIdx.clear();
 		g_boxToBrushIdx.clear();
 		g_boxBrushAuthBuiltFor = -1;
 		g_collideBuilt = false;
 		g_collideFailed = false;
+	}
+
+	void OnMapEnd()
+	{
+		g_mapLive = false;
+		if (g_asyncBuildThread.joinable())
+		{
+			g_asyncBuildThread.join();
+		}
+		ClearMapCaches();
+	}
+
+	void OnLevelInit()
+	{
+		ClearMapCaches();
+		g_mapLive = true;
 	}
 
 	// Debug accessors (used by extension.cpp at load time)
@@ -685,7 +699,7 @@ namespace BSPData
 		}
 		// Bit 0: base resolved + brush count + table look sane.
 		int nb = GetNumBrushes();
-		if (nb > 0 && nb <= 1000000 && OFF_MAP_BRUSHES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_BRUSHES) != nullptr)
+		if (nb > 0 && nb <= kMaxBrushes && OFF_MAP_BRUSHES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_BRUSHES) != nullptr)
 		{
 			mask |= 0x1;
 		}
@@ -864,65 +878,7 @@ namespace BSPData
 
 	bool IsBoxBrush(int brushIdx)
 	{
-		const uint8_t *b = brush_at(brushIdx);
-		if (!b)
-		{
-			return false;
-		}
-		uint16_t numsides = BrushSideCount(b);
-		uint16_t first = ReadU16(b, OFF_CBRUSH_FIRSTBRUSHSIDE);
-		if (numsides != 6)
-		{
-			return false;
-		}
-		int axisHit[6] = {0, 0, 0, 0, 0, 0};
-		for (uint16_t i = 0; i < numsides; ++i)
-		{
-			const uint8_t *plane = PlaneOf(brushside_at(first + i));
-			if (!plane)
-			{
-				return false;
-			}
-			float nx = ReadF32(plane, OFF_CPLANE_NORMAL + 0);
-			float ny = ReadF32(plane, OFF_CPLANE_NORMAL + 4);
-			float nz = ReadF32(plane, OFF_CPLANE_NORMAL + 8);
-			if (nx > 0.999f)
-			{
-				axisHit[0]++;
-			}
-			else if (nx < -0.999f)
-			{
-				axisHit[1]++;
-			}
-			else if (ny > 0.999f)
-			{
-				axisHit[2]++;
-			}
-			else if (ny < -0.999f)
-			{
-				axisHit[3]++;
-			}
-			else if (nz > 0.999f)
-			{
-				axisHit[4]++;
-			}
-			else if (nz < -0.999f)
-			{
-				axisHit[5]++;
-			}
-			else
-			{
-				return false;
-			}
-		}
-		for (int i = 0; i < 6; ++i)
-		{
-			if (axisHit[i] != 1)
-			{
-				return false;
-			}
-		}
-		return true;
+		return BoxIndexForBrush(brushIdx) >= 0;
 	}
 
 	int BrushNumSides(int brushIdx)
@@ -1021,7 +977,7 @@ namespace BSPData
 	}
 
 	// Leaf accessors
-	int LeafBrushes(int leafIdx, int *outBuf, int maxOut)
+	int LeafBrushes(int leafIdx, const uint16_t *&list)
 	{
 		const uint8_t *leaf = leaf_at(leafIdx);
 		if (!leaf || OFF_MAP_LEAFBRUSHES < 0)
@@ -1039,16 +995,43 @@ namespace BSPData
 		{
 			return -1;
 		}
-		int n = (int)count;
-		if (n > maxOut)
+		list = table + first;
+		return (int)count;
+	}
+
+	void ModelBrushes(int model, std::vector<int> &out)
+	{
+		if (model < 0 || model >= GetNumCModels())
 		{
-			n = maxOut;
+			return;
 		}
-		for (int i = 0; i < n; ++i)
+		std::vector<char> seen((size_t)(std::max)(0, GetNumBrushes()));
+		std::vector<int> stack = {CModelHeadnode(model)};
+		while (!stack.empty())
 		{
-			outBuf[i] = (int)table[(size_t)first + i];
+			int n = stack.back();
+			stack.pop_back();
+			if (n < 0)
+			{
+				const uint16_t *list = nullptr;
+				int k = LeafBrushes(-1 - n, list);
+				for (int i = 0; i < k; ++i)
+				{
+					if (list[i] < seen.size() && !seen[list[i]])
+					{
+						seen[list[i]] = 1;
+						out.push_back(list[i]);
+					}
+				}
+				continue;
+			}
+			int l, r;
+			if (NodeChildren(n, l, r))
+			{
+				stack.push_back(l);
+				stack.push_back(r);
+			}
 		}
-		return n;
 	}
 
 	int LeafContents(int leafIdx)
@@ -1315,7 +1298,8 @@ namespace BSPData
 		}
 		for (int i = 0; i < 6; ++i)
 		{
-			outSurf[i] = (int)ReadU16(b, OFF_CBOXBRUSH_SURFIDX + i * 2);
+			uint16_t surf = ReadU16(b, OFF_CBOXBRUSH_SURFIDX + i * 2);
+			outSurf[i] = surf == 0xFFFF ? -1 : (int)surf; // SURFACE_INDEX_INVALID
 		}
 		return true;
 	}
@@ -1342,7 +1326,6 @@ namespace BSPData
 			return;
 		}
 		int nbrush = GetNumBrushes();
-		g_boxBrushAuth.assign(nbrush > 0 ? nbrush : 0, false);
 		g_brushToBoxIdx.assign(nbrush > 0 ? nbrush : 0, -1);
 		g_boxToBrushIdx.assign(nbox > 0 ? nbox : 0, -1);
 		for (int i = 0; i < nbrush; ++i)
@@ -1359,7 +1342,6 @@ namespace BSPData
 			int boxIdx = (int)ReadU16(b, OFF_CBRUSH_FIRSTBRUSHSIDE);
 			if (boxIdx >= 0 && boxIdx < nbox)
 			{
-				g_boxBrushAuth[i] = true;
 				g_brushToBoxIdx[i] = boxIdx;
 				g_boxToBrushIdx[boxIdx] = i;
 			}
@@ -1380,20 +1362,6 @@ namespace BSPData
 			return -1;
 		}
 		return g_brushToBoxIdx[brushIdx];
-	}
-
-	bool BrushIsBoxAuth(int brushIdx)
-	{
-		if (brushIdx < 0)
-		{
-			return false;
-		}
-		EnsureBoxBrushAuthSet();
-		if (brushIdx >= (int)g_boxBrushAuth.size())
-		{
-			return false;
-		}
-		return g_boxBrushAuth[brushIdx];
 	}
 
 	// Exact brush geometry / collision (plane-accurate)
@@ -1494,12 +1462,8 @@ namespace BSPData
 		{
 			return 0;
 		}
-		int brushes[1024];
-		int n = LeafBrushes(leaf, brushes, 1024);
-		if (n <= 0)
-		{
-			return 0;
-		}
+		const uint16_t *brushes = nullptr;
+		int n = LeafBrushes(leaf, brushes);
 		int contents = 0;
 		for (int i = 0; i < n; ++i)
 		{
@@ -1820,15 +1784,24 @@ namespace BSPData
 			{
 				return nullptr;
 			}
+			// collide's walks index with these unchecked.
+			for (int child : node.children)
+			{
+				if (child >= numNodes || -1 - child >= numLeafs)
+				{
+					return nullptr;
+				}
+			}
 			node.plane = &plane;
 		}
+		int numBrushes = GetNumBrushes();
 		g_collideLeafs.assign(numLeafs, collide::Leaf {});
 		g_collideLeafBrushes.clear();
-		std::vector<int> brushes(65536);
 		for (int i = 0; i < numLeafs; ++i)
 		{
-			int n = LeafBrushes(i, brushes.data(), (int)brushes.size());
-			if (n < 0 || g_collideLeafBrushes.size() + n > 65536)
+			const uint16_t *brushes = nullptr;
+			int n = LeafBrushes(i, brushes);
+			if (n < 0 || g_collideLeafBrushes.size() + n > 65536 || std::any_of(brushes, brushes + n, [&](uint16_t b) { return b >= numBrushes; }))
 			{
 				return nullptr;
 			}
@@ -1836,9 +1809,9 @@ namespace BSPData
 			leaf.contents = LeafContents(i);
 			leaf.firstLeafBrush = (uint16_t)g_collideLeafBrushes.size();
 			leaf.numLeafBrushes = (uint16_t)n;
-			g_collideLeafBrushes.insert(g_collideLeafBrushes.end(), brushes.begin(), brushes.begin() + n);
+			g_collideLeafBrushes.insert(g_collideLeafBrushes.end(), brushes, brushes + n);
 		}
-		g_collideBsp = collide::Bsp {g_collideNodes.data(), g_collideLeafs.data(), g_collideLeafBrushes.data(), GetNumBrushes(), nullptr, nullptr, 0};
+		g_collideBsp = collide::Bsp {g_collideNodes.data(), g_collideLeafs.data(), g_collideLeafBrushes.data(), numBrushes, nullptr, nullptr, 0};
 		g_collideBuilt = true;
 		return &g_collideBsp;
 	}
@@ -1905,7 +1878,7 @@ namespace BSPData
 		return off < maxlen ? off : maxlen - 1;
 	}
 
-	void BrushesInBox(const float mins[3], const float maxs[3], int contentsMask, std::vector<int> &out)
+	void WorldBrushesInBox(const float mins[3], const float maxs[3], int contentsMask, std::vector<int> &out)
 	{
 		out.clear();
 		int n = GetNumBrushes();
@@ -1917,8 +1890,8 @@ namespace BSPData
 		for (int i = 0; i < (int)g_brushCache.size(); ++i)
 		{
 			const BrushCacheEntry &e = g_brushCache[i];
-			if (e.valid && (e.contents & contentsMask) && e.mins[0] <= maxs[0] && e.maxs[0] >= mins[0] && e.mins[1] <= maxs[1] && e.maxs[1] >= mins[1]
-				&& e.mins[2] <= maxs[2] && e.maxs[2] >= mins[2])
+			if (e.valid && e.world && (e.contents & contentsMask) && e.mins[0] <= maxs[0] && e.maxs[0] >= mins[0] && e.mins[1] <= maxs[1]
+				&& e.maxs[1] >= mins[1] && e.mins[2] <= maxs[2] && e.maxs[2] >= mins[2])
 			{
 				out.push_back(i);
 			}
@@ -1971,7 +1944,7 @@ namespace BSPData
 
 		int n = GetNumBrushes();
 		// Sanity: outside [1, 1_000_000] means g_BSPData is garbage, bail.
-		if (n <= 0 || n > 1000000)
+		if (n <= 0 || n > kMaxBrushes)
 		{
 			static bool warned = false;
 			if (!warned)
@@ -2059,9 +2032,8 @@ namespace BSPData
 		}
 
 		// Find each brush's position in the leaf's ordered brush list.
-		// 1024 mirrors the natives-layer LeafBrushes clamp. Leaves never approach it.
-		int brushes[1024];
-		int n = LeafBrushes(outLeaf, brushes, (int)(sizeof(brushes) / sizeof(int)));
+		const uint16_t *brushes = nullptr;
+		int n = LeafBrushes(outLeaf, brushes);
 		if (n < 0)
 		{
 			return false;
@@ -2087,7 +2059,7 @@ namespace BSPData
 	{
 		out.clear();
 		int n = GetNumBrushes();
-		if (n <= 0 || n > 1000000)
+		if (n <= 0 || n > kMaxBrushes)
 		{
 			return;
 		}
@@ -2097,6 +2069,13 @@ namespace BSPData
 			BrushCacheEntry &e = out[i];
 			e.valid = GetBrushBounds(i, e.mins, e.maxs);
 			e.contents = e.valid ? GetBrushContents(i) : 0;
+			e.world = false;
+		}
+		std::vector<int> world;
+		ModelBrushes(0, world);
+		for (int b : world)
+		{
+			out[b].world = true;
 		}
 	}
 
@@ -2256,7 +2235,7 @@ namespace BSPData
 	// A second call mid-build is a no-op.
 	void RebuildCacheAsync()
 	{
-		if (g_asyncBuildInProgress.exchange(true))
+		if (!g_mapLive || g_asyncBuildInProgress.exchange(true))
 		{
 			return; // already building
 		}

@@ -61,16 +61,6 @@ native bool  BSP_FaceCentroid(int faceIdx, float centroid[3]);
 // Returns 0 for skip/nodraw/tool faces with no texdata.
 native int   BSP_FaceMaterialName(int faceIdx, char[] buf, int maxlen);
 
-// Visibility
-// Number of PVS clusters. 0 if map has no vis data.
-native int   BSP_VisClusterCount();
-// PVS check: is cluster 'other' potentially visible from cluster 'cluster'?
-// Uses BSP_LeafCluster to convert leaf -> cluster. false if either OOB or no vis.
-native bool  BSP_ClusterVisible(int cluster, int other);
-// PVS check by leaf: the leaves' clusters from the BSP file's leaf lump + BSP_ClusterVisible.
-// false if either leaf has no cluster (cluster == -1) or no vis data.
-native bool  BSP_LeafVisible(int leafA, int leafB);
-
 // Cubemaps (env_cubemap placements)
 native int   BSP_CubemapCount();
 // World-space origin (stored as int[3] in BSP, returned as float[3]). false if OOB.
@@ -180,27 +170,25 @@ native bool  BSP_StaticPropLightingOrigin(int idx, float origin[3]);
 native int   BSP_StaticPropFlagsEx(int idx);    // STATIC_PROP_FLAGS_EX_* bitmask
 // BSP leaf indices this prop touches. Returns count written (clamped to max).
 native int   BSP_StaticPropLeaves(int idx, int[] buf, int max);
-// Index of the prop whose origin is nearest pos within maxDist (<=0 = unlimited). -1 if none.
+// Index of the prop whose origin is nearest pos within maxDist (<= 0: no limit). -1 if none.
 native int   BSP_NearestStaticProp(const float pos[3], float maxDist = 0.0);
 
 // Leaf water data (LUMP_LEAFWATERDATA)
 // One entry per body of water, gives its surface plane.
 // Pair with BSP_PointContents & BSPP_CONTENTS_WATER to know when you're submerged, then this for "how high to surface".
-#define BSP_WATER_NO_SURFACE -1.0e30
-
 native int   BSP_LeafWaterCount();
 // surfaceZ = water top, minZ = bottom, surfaceTexInfo = texinfo index. false if OOB.
 native bool  BSP_LeafWaterData(int idx, float &surfaceZ, float &minZ, int &surfaceTexInfo);
 // Z-band heuristic: surface Z of the water body whose [minZ,surfaceZ] contains pos.z (lowest qualifying).
-// BSP_WATER_NO_SURFACE if none. No XY test (the lump has no XY bounds), so it can false-match separate pools at the same height.
+// BSPP_NO_HEIGHT if none. No XY test (the lump has no XY bounds), so it can false-match separate pools at the same height.
 // Confirm with BSP_PointContents when precision matters.
 native float BSP_WaterSurfaceZAt(const float pos[3]);
 
-// Brush-entity / trigger / ladder helpers
-// Convenience over the entity + cmodel accessors for the common routing cases (trigger volumes, movers, ladders).
+// Brush-entity / trigger helpers
+// Convenience over the entity accessors for the common routing cases (trigger volumes, movers, ladders).
 
 // World AABB of a brush entity (any "model" == "*N" ent: triggers, func_door, func_brush, func_ladder...).
-// Chains EntityModelIndex -> CModelBounds (engine padding removed), turned by "angles" and moved to "origin" as the engine places it.
+// Its model's bounds from the BSP file (unpadded, unlike BSP_CModelBounds), turned by "angles", at "origin".
 // false if entIdx isn't a brush-model entity.
 native bool  BSP_EntityBrushBounds(int entIdx, float mins[3], float maxs[3]);
 // Applied push velocity of a trigger_push: AngleVectors(pushdir) * speed (a missing or 0 speed is 100, as in the engine).
@@ -210,8 +198,3 @@ native bool  BSP_TriggerPushVelocity(int entIdx, float vel[3]);
 // Targetname matched like the engine: case-insensitive, trailing '*' wildcard.
 // false if no target / not found.
 native bool  BSP_EntityTargetOrigin(int entIdx, float origin[3]);
-// Enumerate world brushes with CONTENTS_LADDER:
-// returns the next brush index >= startIdx that is a ladder volume, or -1 when none remain.
-// Call again with result+1 to iterate.
-// (func_ladder entities: use BSP_FindEntityByKeyValue + BSP_EntityBrushBounds instead.)
-native int   BSP_FindLadderBrush(int startIdx = 0);

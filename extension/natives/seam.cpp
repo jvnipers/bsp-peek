@@ -1,6 +1,8 @@
 #include "natives.h"
 #include "bsp_seam.h"
 #include "bsp_overlay.h"
+#include "bsp_data.h"
+#include "collide.h"
 #include <cmath>
 #include <vector>
 
@@ -19,6 +21,22 @@ static bool ValidValues(IPluginContext *pCtx, const float *v, int n)
 	return ok;
 }
 
+// Unit horizontal, z dropped; a native error unless finite and at least 0.001 long flat.
+static bool FlatUnit(IPluginContext *pCtx, cell_t addr, const char *what, float out[3])
+{
+	cell_to_float3(pCtx, addr, out);
+	float len = std::hypot(out[0], out[1]);
+	if (!(len >= 0.001f) || !std::isfinite(len))
+	{
+		pCtx->ThrowNativeError("%s (%f, %f) must be finite and not vertical", what, out[0], out[1]);
+		return false;
+	}
+	out[0] /= len;
+	out[1] /= len;
+	out[2] = 0.0f;
+	return true;
+}
+
 static cell_t SeamCatch(IPluginContext *pCtx, const cell_t *params, bool head)
 {
 	float wall[3], normal[3], speed[2], start[6];
@@ -28,7 +46,10 @@ static cell_t SeamCatch(IPluginContext *pCtx, const cell_t *params, bool head)
 		return 0;
 	}
 	cell_to_float3(pCtx, params[1], wall);
-	cell_to_float3(pCtx, params[2], normal);
+	if (!FlatUnit(pCtx, params[2], "wallNorm", normal))
+	{
+		return 0;
+	}
 	int r = BSPSeam::Catch(wall, normal, sp_ctof(params[3]), values[0], values[1], values[2], values[3], speed, start, head);
 	cell_t *out;
 	pCtx->LocalToPhysAddr(params[8], &out);
@@ -61,7 +82,10 @@ cell_t N_TexturebugCatch(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	cell_to_float3(pCtx, params[1], wall);
-	cell_to_float3(pCtx, params[2], normal);
+	if (!FlatUnit(pCtx, params[2], "wallNorm", normal))
+	{
+		return 0;
+	}
 	int r = BSPSeam::TexturebugCatch(wall, normal, sp_ctof(params[3]), values[0], values[1], values[2], info);
 	cell_t *out;
 	pCtx->LocalToPhysAddr(params[7], &out);
@@ -74,7 +98,10 @@ cell_t N_PixelwalkCatch(IPluginContext *pCtx, const cell_t *params)
 {
 	float wall[3], normal[3], info[4];
 	cell_to_float3(pCtx, params[1], wall);
-	cell_to_float3(pCtx, params[2], normal);
+	if (!FlatUnit(pCtx, params[2], "wallNorm", normal))
+	{
+		return 0;
+	}
 	int r = BSPSeam::PixelwalkCatch(wall, normal, sp_ctof(params[3]), info);
 	cell_t *out;
 	pCtx->LocalToPhysAddr(params[4], &out);
@@ -89,8 +116,10 @@ cell_t N_PixelwalkEnd(IPluginContext *pCtx, const cell_t *params)
 {
 	float end[3], normal[3], along[3], out[3];
 	cell_to_float3(pCtx, params[1], end);
-	cell_to_float3(pCtx, params[2], normal);
-	cell_to_float3(pCtx, params[3], along);
+	if (!FlatUnit(pCtx, params[2], "wallNorm", normal) || !FlatUnit(pCtx, params[3], "along", along))
+	{
+		return 0;
+	}
 	int r = BSPSeam::PixelwalkEnd(end, normal, along, sp_ctof(params[4]), out);
 	cell_t *o;
 	pCtx->LocalToPhysAddr(params[5], &o);
@@ -105,7 +134,10 @@ cell_t N_SeamCandidates(IPluginContext *pCtx, const cell_t *params)
 {
 	float wall[3], normal[3];
 	cell_to_float3(pCtx, params[1], wall);
-	cell_to_float3(pCtx, params[2], normal);
+	if (!FlatUnit(pCtx, params[2], "wallNorm", normal))
+	{
+		return 0;
+	}
 	float zMin = sp_ctof(params[3]), zMax = sp_ctof(params[4]);
 	// The scan traces every unit in between.
 	if (!(zMax - zMin <= 2048.0f))
@@ -200,7 +232,7 @@ cell_t N_OverlayKinds(IPluginContext *pCtx, const cell_t *params)
 	const std::vector<int> *kinds = BSPOverlay::Kinds();
 	if (!kinds)
 	{
-		return 0;
+		return -1;
 	}
 	int total = (int)kinds->size();
 	cell_t *out;
@@ -241,8 +273,60 @@ cell_t N_OverlayNearest(IPluginContext *pCtx, const cell_t *params)
 	return 0;
 }
 
+cell_t N_SeamOrder(IPluginContext *pCtx, const cell_t *params)
+{
+	const collide::Bsp *bsp = BSPData::CollideBsp();
+	if (!bsp)
+	{
+		return -1;
+	}
+	collide::SeamOrderQuery q;
+	q.lower = (uint16_t)params[1];
+	q.upper = (uint16_t)params[2];
+	cell_to_float3(pCtx, params[3], q.origin);
+	cell_to_float3(pCtx, params[4], q.along);
+	q.alongMin = sp_ctof(params[5]);
+	q.alongMax = sp_ctof(params[6]);
+	q.speedMax = sp_ctof(params[7]);
+	q.maxspeed = sp_ctof(params[8]);
+	q.frametime = sp_ctof(params[9]);
+	q.stepsize = collide::STEP_SIZE;
+	if (!(q.frametime > 0.0f) || !std::isfinite(q.frametime) || !std::isfinite(q.maxspeed) || !(q.speedMax >= 0.0f) || !std::isfinite(q.speedMax)
+		|| !(q.alongMin <= q.alongMax) || !std::isfinite(q.alongMin) || !std::isfinite(q.alongMax))
+	{
+		return pCtx->ThrowNativeError("frametime %f must be above 0, speedMax %f not negative, alongMin %f not above alongMax %f, all finite",
+									  q.frametime, q.speedMax, q.alongMin, q.alongMax);
+	}
+	if (!std::isfinite(q.origin[0] + q.origin[1] + q.origin[2] + q.along[0] + q.along[1] + q.along[2]))
+	{
+		return pCtx->ThrowNativeError("origin and along must be finite");
+	}
+	std::vector<collide::SeamOrderCell> cells;
+	collide::SeamOrders(*bsp, q, cells);
+
+	int mask = 0;
+	float lo[2] = {-1.0f, -1.0f}, hi[2] = {-1.0f, -1.0f};
+	for (const collide::SeamOrderCell &c : cells)
+	{
+		mask |= 1 << (int)c.order;
+		int k = c.order == collide::SeamOrder::LowerFirst ? 0 : c.order == collide::SeamOrder::UpperFirst ? 1 : -1;
+		if (k >= 0)
+		{
+			lo[k] = lo[k] < 0.0f ? c.speedMin : std::fmin(lo[k], c.speedMin);
+			hi[k] = std::fmax(hi[k], c.speedMax);
+		}
+	}
+	cell_t *out;
+	pCtx->LocalToPhysAddr(params[10], &out);
+	out[0] = sp_ftoc(lo[0]);
+	out[1] = sp_ftoc(hi[0]);
+	pCtx->LocalToPhysAddr(params[11], &out);
+	out[0] = sp_ftoc(lo[1]);
+	out[1] = sp_ftoc(hi[1]);
+	return mask;
+}
+
 extern const sp_nativeinfo_t g_SeamNatives[] = {
-	// Unified world trace
 	{"BSP_SeamCatch", N_SeamCatch},
 	{"BSP_HeadSeamCatch", N_HeadSeamCatch},
 	{"BSP_SeamCandidates", N_SeamCandidates},
@@ -255,6 +339,7 @@ extern const sp_nativeinfo_t g_SeamNatives[] = {
 	{"BSP_OverlayKinds", N_OverlayKinds},
 	{"BSP_OverlayQueue", N_OverlayQueue},
 	{"BSP_OverlayNearest", N_OverlayNearest},
+	{"BSP_SeamOrder", N_SeamOrder},
 
 	{nullptr, nullptr},
 };

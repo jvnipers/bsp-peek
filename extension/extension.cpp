@@ -12,8 +12,19 @@
 BSPPeek g_BSPPeek;
 SMEXT_LINK(&g_BSPPeek);
 
+SH_DECL_HOOK6(IServerGameDLL, LevelInit, SH_NOATTRIB, false, bool, const char *, const char *, const char *, const char *, bool, bool);
+
 namespace
 {
+	// Drops what a native built from the old map after OnCoreMapEnd (a plugin reload, an entity's removal).
+	bool OnLevelInit(const char *, const char *, const char *, const char *, bool, bool)
+	{
+		BSPData::OnLevelInit();
+		BSPSeam::Clear();
+		BSPProps::OnMapClear();
+		RETURN_META_VALUE(MRES_IGNORED, true);
+	}
+
 	char g_failedLumps[128] = {0};
 	char g_failedDisp[128] = {0};
 
@@ -76,19 +87,22 @@ bool BSPPeek::SDK_OnLoad(char *error, size_t maxlen, bool late)
 	char dispEngErr[256] = {0};
 	if (!BSPDisp::InitEngine(gameconf, dispEngErr, sizeof(dispEngErr)))
 	{
-		smutils->LogMessage(myself, "Engine displacement reader disabled: %s", dispEngErr);
+		smutils->LogError(myself, "Engine displacement reader disabled: %s", dispEngErr);
 	}
 	else
 	{
 		smutils->LogMessage(myself, "Engine displacement reader initialized");
 	}
 
-	// Static-prop collision (IVModelInfo + IPhysicsCollision via gamedata addresses).
-	// Non-fatal: stays disabled (BSP_StaticPropTraceHull, BSP_TraceHull -> -1) if the addresses aren't resolvable.
-	char propErr[256] = {0};
-	if (!EngineIfaces::Init(gameconf, propErr, sizeof(propErr)) || !BSPProps::Init(gameconf, propErr, sizeof(propErr)))
+	// Non-fatal: what needs the engine's interfaces returns -1 (unavailable).
+	char ifaceErr[256] = {0};
+	if (!EngineIfaces::Init(gameconf, ifaceErr, sizeof(ifaceErr)))
 	{
-		smutils->LogMessage(myself, "Static-prop collision disabled: %s", propErr);
+		smutils->LogError(myself, "Engine interfaces disabled (world and prop traces, seam tests, wall edges, overlay passes): %s", ifaceErr);
+	}
+	else if (!BSPProps::Init(gameconf, ifaceErr, sizeof(ifaceErr)))
+	{
+		smutils->LogError(myself, "Static-prop collision disabled: %s", ifaceErr);
 	}
 	else
 	{
@@ -109,6 +123,7 @@ bool BSPPeek::SDK_OnLoad(char *error, size_t maxlen, bool late)
 	char self[PLATFORM_MAX_PATH];
 	smutils->BuildPath(Path_SM, self, sizeof(self), "extensions/%s", myself->GetFilename());
 	BSPOverlay::OnLoad(self);
+	SH_ADD_HOOK(IServerGameDLL, LevelInit, gamedll, SH_STATIC(OnLevelInit), false);
 	// A late load misses SourceMod's OnCoreMapStart for the running map.
 	if (late)
 	{
@@ -126,6 +141,7 @@ bool BSPPeek::SDK_OnLoad(char *error, size_t maxlen, bool late)
 
 void BSPPeek::SDK_OnUnload()
 {
+	SH_REMOVE_HOOK(IServerGameDLL, LevelInit, gamedll, SH_STATIC(OnLevelInit), false);
 	BSPOverlay::OnUnload();
 	BSPData::Shutdown();
 	BSPDisp::Clear();
@@ -135,12 +151,12 @@ void BSPPeek::SDK_OnUnload()
 	EngineIfaces::Shutdown();
 }
 
-// Cleared here, not at map start: OnMapInit and entity spawn of the next map run before OnCoreMapStart.
+// Cleared here, not at map start: OnMapInit and entity spawn of the next map run before OnCoreMapStart. OnLevelInit clears again.
 void BSPPeek::OnCoreMapEnd()
 {
 	BSPOverlay::OnMapEnd();
 	BSPData::OnMapEnd();
-	BSPSeam::OnMapEnd();
+	BSPSeam::Clear();
 	BSPProps::OnMapClear();
 	// The disk loaders skip a map name they already hold, even if its .bsp changed.
 	BSPDisp::Clear();

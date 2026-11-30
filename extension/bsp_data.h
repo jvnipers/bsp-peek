@@ -16,7 +16,10 @@ namespace BSPData
 {
 	bool Init(IGameConfig *gameconf, char *error, size_t maxlen);
 	void Shutdown();
+	// Joins the async build, clears the caches; no async build until OnLevelInit (the engine frees the tables).
 	void OnMapEnd();
+	// Clears what a native built from the old map after OnMapEnd.
+	void OnLevelInit();
 
 	void *DebugGetBase();
 	int DebugGetOff(const char *name);
@@ -75,9 +78,7 @@ namespace BSPData
 	// Brush accessors
 	int GetBrushContents(int brushIdx);
 	bool GetBrushBounds(int brushIdx, float mins[3], float maxs[3]);
-	// Heuristic: numsides==6 + all 6 plane normals axis-aligned.
-	// CSGO splits true box brushes into a parallel `cboxbrush_t` table,
-	// so this can false-negative on box-optimized brushes. Treat as informational.
+	// Box-optimized (numsides 0xFFFF): its solid is a cboxbrush_t, its sides stripped.
 	bool IsBoxBrush(int brushIdx);
 	int BrushNumSides(int brushIdx);
 	// Raw cbrush_t header (unclamped). rawNumSides==0xFFFF marks a box-optimized brush.
@@ -92,10 +93,6 @@ namespace BSPData
 	int BrushSideTexData(int brushIdx, int sideIdx);
 	// Plane table index for this side. -1 if invalid or the pointer doesn't land on a map_planes entry.
 	int BrushSidePlaneIndex(int brushIdx, int sideIdx);
-
-	// True if brushIdx is the originalBrush of some cboxbrush_t entry.
-	// Backed by a per-map set built lazily on first call (rebuilt when the box count changes), so lookups are O(1).
-	bool BrushIsBoxAuth(int brushIdx);
 
 	// Exact brush geometry / collision (plane-accurate).
 	// A cbrush_t is a convex polytope:
@@ -139,8 +136,10 @@ namespace BSPData
 	int BrushSideOrder(int brushIdx, char *buf, int maxlen);
 
 	// Leaf accessors
-	// Brushes belonging to a leaf in BSP visit order (first SOLID hit wins).
-	int LeafBrushes(int leafIdx, int *outBuf, int maxOut);
+	// A leaf's brushes in BSP visit order (first SOLID hit wins), the engine's own list. -1 for an invalid leaf.
+	int LeafBrushes(int leafIdx, const uint16_t *&list);
+	// Brushes of brush model `model` (0 the world), each once.
+	void ModelBrushes(int model, std::vector<int> &out);
 	// Contents flags (CONTENTS_SOLID etc) at cleaf_t+0. 0 if invalid.
 	int LeafContents(int leafIdx);
 	// PVS cluster index at cleaf_t+4 (short). -1 if invalid.
@@ -174,7 +173,7 @@ namespace BSPData
 	bool BoxBrushBounds(int idx, float mins[3], float maxs[3]);
 	// Original cbrush_t index this box brush was derived from. -1 if invalid.
 	int BoxBrushOriginalBrush(int idx);
-	// Per-face TEXDATA indices (-X,-Y,-Z,+X,+Y,+Z). false if invalid.
+	// Per-face TEXDATA indices (-X,-Y,-Z,+X,+Y,+Z), -1 for a face without one. false if invalid.
 	bool BoxBrushSurfaceIndex(int idx, int outSurf[6]);
 	// Contents via originalBrush lookup. 0 if invalid.
 	int BoxBrushContents(int idx);
@@ -206,8 +205,8 @@ namespace BSPData
 	// Returns true if both found AND both in the leaf AND lowerPos < upperPos.
 	bool LeafBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper, int &outLeaf, int &outLowerPos, int &outUpperPos);
 
-	// Brushes with any of contentsMask whose cached AABB (model space) touches [mins, maxs], in brush order.
-	void BrushesInBox(const float mins[3], const float maxs[3], int contentsMask, std::vector<int> &out);
+	// World brushes (no brush entity's) with any of contentsMask whose AABB touches [mins, maxs], in brush order.
+	void WorldBrushesInBox(const float mins[3], const float maxs[3], int contentsMask, std::vector<int> &out);
 
 	// First brush >= startIdx with any of these contents bits, -1 if none.
 	int FindBrushWithContents(int startIdx, int contents);

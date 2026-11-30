@@ -21,7 +21,7 @@ namespace BSPDisp
 	void Clear();
 	void ShutdownEngine();
 
-	// Unified queries (engine-first, disk fallback)
+	// Unified queries (engine-first, disk fallback). Heights are BSPUtil::kNoHit without one, distances -1.
 	float HeightAt(float x, float y);
 	float HeightAtDebug(float x, float y, int &outIdx);
 	float SurfaceNormalAt(float x, float y, float normal[3]);

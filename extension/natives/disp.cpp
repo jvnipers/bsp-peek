@@ -39,7 +39,7 @@ cell_t N_DispDistToSurface(IPluginContext *pCtx, const cell_t *params)
 	EnsureDispLoaded();
 	float pos[3];
 	cell_to_float3(pCtx, params[1], pos);
-	return sp_ftoc(BSPDisp::DistToSurface(pos, sp_ctof(params[2])));
+	return sp_ftoc(BSPDisp::DistToSurface(pos, max_dist(params[2])));
 }
 
 cell_t N_DispTreeIndexAt(IPluginContext *pCtx, const cell_t *params)
@@ -47,7 +47,7 @@ cell_t N_DispTreeIndexAt(IPluginContext *pCtx, const cell_t *params)
 	EnsureDispLoaded();
 	float pos[3];
 	cell_to_float3(pCtx, params[1], pos);
-	return BSPDisp::TreeIndexAt(pos, sp_ctof(params[2]));
+	return BSPDisp::TreeIndexAt(pos, max_dist(params[2]));
 }
 
 cell_t N_DispNearestTri(IPluginContext *pCtx, const cell_t *params)
@@ -55,7 +55,7 @@ cell_t N_DispNearestTri(IPluginContext *pCtx, const cell_t *params)
 	EnsureDispLoaded();
 	float pos[3], normal[3], v0[3], v1[3], v2[3];
 	cell_to_float3(pCtx, params[1], pos);
-	float d = BSPDisp::DistNearestTri(pos, sp_ctof(params[2]), normal, v0, v1, v2);
+	float d = BSPDisp::DistNearestTri(pos, max_dist(params[2]), normal, v0, v1, v2);
 	float3_to_cell(pCtx, params[3], normal);
 	float3_to_cell(pCtx, params[4], v0);
 	float3_to_cell(pCtx, params[5], v1);
@@ -126,13 +126,9 @@ cell_t N_DispGetSurfaceProps(IPluginContext *pCtx, const cell_t *params)
 	{
 		outProps[i] = props[i];
 	}
-	// By-ref param, not a 5th array cell: older plugins pass a 4-cell array.
-	if (params[0] >= 3)
-	{
-		cell_t *outAlpha = nullptr;
-		pCtx->LocalToPhysAddr(params[3], &outAlpha);
-		*outAlpha = props[4];
-	}
+	cell_t *outAlpha = nullptr;
+	pCtx->LocalToPhysAddr(params[3], &outAlpha);
+	*outAlpha = props[4];
 	return ok ? 1 : 0;
 }
 

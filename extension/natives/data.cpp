@@ -1,8 +1,6 @@
 #include "natives.h"
 #include "bsp_data.h"
 #include "bsp_lumps.h"
-#include "collide.h"
-#include <cmath>
 #include <vector>
 
 // Debug
@@ -131,9 +129,14 @@ cell_t N_AreaPortalInfo(IPluginContext *pCtx, const cell_t *params)
 // Misc
 cell_t N_MapPathName(IPluginContext *pCtx, const cell_t *params)
 {
-	char *buf = nullptr;
-	pCtx->LocalToString(params[1], &buf);
-	return BSPData::MapPathName(buf, params[2]);
+	int maxlen = out_len(params[2]);
+	if (maxlen <= 0)
+	{
+		return 0;
+	}
+	std::vector<char> tmp(maxlen);
+	BSPData::MapPathName(tmp.data(), maxlen);
+	return string_to_cell(pCtx, params[1], maxlen, tmp.data());
 }
 
 cell_t N_EmptyLeaf(IPluginContext *, const cell_t *)
@@ -244,19 +247,12 @@ cell_t N_BrushSideMaterial(IPluginContext *pCtx, const cell_t *params)
 	}
 	std::vector<char> tmp(maxlen);
 	tmp[0] = '\0';
-	int n = 0;
 	int texData = BSPData::BrushSideTexData(params[1], params[2]);
 	if (texData >= 0)
 	{
-		n = BSPLumps::TexDataMaterialName(texData, tmp.data(), maxlen);
+		BSPLumps::TexDataMaterialName(texData, tmp.data(), maxlen);
 	}
-	pCtx->StringToLocal(params[3], maxlen, tmp.data());
-	return n;
-}
-
-cell_t N_BrushIsBoxAuth(IPluginContext *, const cell_t *params)
-{
-	return BSPData::BrushIsBoxAuth(params[1]) ? 1 : 0;
+	return string_to_cell(pCtx, params[3], maxlen, tmp.data());
 }
 
 // Exact brush geometry / collision (plane-accurate)
@@ -349,59 +345,6 @@ cell_t N_BrushClipBox(IPluginContext *pCtx, const cell_t *params)
 	return rc;
 }
 
-cell_t N_SeamOrder(IPluginContext *pCtx, const cell_t *params)
-{
-	const collide::Bsp *bsp = BSPData::CollideBsp();
-	if (!bsp)
-	{
-		return -1;
-	}
-	collide::SeamOrderQuery q;
-	q.lower = (uint16_t)params[1];
-	q.upper = (uint16_t)params[2];
-	cell_to_float3(pCtx, params[3], q.origin);
-	cell_to_float3(pCtx, params[4], q.along);
-	q.alongMin = sp_ctof(params[5]);
-	q.alongMax = sp_ctof(params[6]);
-	q.speedMax = sp_ctof(params[7]);
-	q.maxspeed = sp_ctof(params[8]);
-	q.frametime = sp_ctof(params[9]);
-	q.stepsize = 18.0f;
-	if (!(q.frametime > 0.0f) || !std::isfinite(q.frametime) || !std::isfinite(q.maxspeed) || !(q.speedMax >= 0.0f) || !std::isfinite(q.speedMax)
-		|| !(q.alongMin <= q.alongMax) || !std::isfinite(q.alongMin) || !std::isfinite(q.alongMax))
-	{
-		return pCtx->ThrowNativeError("frametime %f must be above 0, speedMax %f not negative, alongMin %f not above alongMax %f, all finite",
-									  q.frametime, q.speedMax, q.alongMin, q.alongMax);
-	}
-	if (!std::isfinite(q.origin[0] + q.origin[1] + q.origin[2] + q.along[0] + q.along[1] + q.along[2]))
-	{
-		return pCtx->ThrowNativeError("origin and along must be finite");
-	}
-	std::vector<collide::SeamOrderCell> cells;
-	collide::SeamOrders(*bsp, q, cells);
-
-	int mask = 0;
-	float lo[2] = {-1.0f, -1.0f}, hi[2] = {-1.0f, -1.0f};
-	for (const collide::SeamOrderCell &c : cells)
-	{
-		mask |= 1 << (int)c.order;
-		int k = c.order == collide::SeamOrder::LowerFirst ? 0 : c.order == collide::SeamOrder::UpperFirst ? 1 : -1;
-		if (k >= 0)
-		{
-			lo[k] = lo[k] < 0.0f ? c.speedMin : std::fmin(lo[k], c.speedMin);
-			hi[k] = std::fmax(hi[k], c.speedMax);
-		}
-	}
-	cell_t *out;
-	pCtx->LocalToPhysAddr(params[10], &out);
-	out[0] = sp_ftoc(lo[0]);
-	out[1] = sp_ftoc(hi[0]);
-	pCtx->LocalToPhysAddr(params[11], &out);
-	out[0] = sp_ftoc(lo[1]);
-	out[1] = sp_ftoc(hi[1]);
-	return mask;
-}
-
 cell_t N_BrushSideOrder(IPluginContext *pCtx, const cell_t *params)
 {
 	int maxlen = out_len(params[3]);
@@ -411,35 +354,25 @@ cell_t N_BrushSideOrder(IPluginContext *pCtx, const cell_t *params)
 	}
 	std::vector<char> tmp(maxlen);
 	tmp[0] = '\0';
-	int n = BSPData::BrushSideOrder(params[1], tmp.data(), maxlen);
-	pCtx->StringToLocal(params[2], maxlen, tmp.data());
-	return n;
+	BSPData::BrushSideOrder(params[1], tmp.data(), maxlen);
+	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
 }
 
 // Leaf accessors
 cell_t N_LeafBrushes(IPluginContext *pCtx, const cell_t *params)
 {
-	int leafIdx = params[1];
+	int maxOut = params[3];
+	if (maxOut < 0)
+	{
+		return pCtx->ThrowNativeError("maxOut %d must not be negative", maxOut);
+	}
+	const uint16_t *list = nullptr;
+	int n = BSPData::LeafBrushes(params[1], list);
 	cell_t *buf = nullptr;
 	pCtx->LocalToPhysAddr(params[2], &buf);
-	int maxOut = out_len(params[3]);
-	if (maxOut <= 0)
+	for (int i = 0; i < n && i < maxOut; ++i)
 	{
-		return -1;
-	}
-	int tmp[1024];
-	if (maxOut > 1024)
-	{
-		maxOut = 1024;
-	}
-	int n = BSPData::LeafBrushes(leafIdx, tmp, maxOut);
-	if (n < 0)
-	{
-		return -1;
-	}
-	for (int i = 0; i < n; ++i)
-	{
-		buf[i] = tmp[i];
+		buf[i] = list[i];
 	}
 	return n;
 }
@@ -712,7 +645,6 @@ extern const sp_nativeinfo_t g_DataNatives[] = {
 	{"BSP_BrushSideTexData", N_BrushSideTexData},
 	{"BSP_BrushSidePlaneIndex", N_BrushSidePlaneIndex},
 	{"BSP_BrushSideMaterial", N_BrushSideMaterial},
-	{"BSP_BrushIsBoxAuth", N_BrushIsBoxAuth},
 
 	// Exact brush geometry / collision (plane-accurate)
 	{"BSP_PointInBrush", N_PointInBrush},
@@ -721,7 +653,6 @@ extern const sp_nativeinfo_t g_DataNatives[] = {
 	{"BSP_BrushTopZAt", N_BrushTopZAt},
 	{"BSP_BrushSideWinding", N_BrushSideWinding},
 	{"BSP_BrushClipBox", N_BrushClipBox},
-	{"BSP_SeamOrder", N_SeamOrder},
 	{"BSP_BrushSideOrder", N_BrushSideOrder},
 
 	// Leaf accessors

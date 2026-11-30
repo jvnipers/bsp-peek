@@ -3,7 +3,6 @@
 #include "engine_ifaces.h"
 #include "bsp_seam.h"
 #include "bsp_seam_filter.h"
-#include "extension.h"
 
 #include "bspflags.h"
 #include "const.h"
@@ -501,11 +500,11 @@ namespace BSPOverlay
 			{
 				g_mdlcache->BeginLock();
 			}
-			// The wall edge build first: passes need its points. Awake, a little a frame.
+			// The wall edge build first: passes need its points. Awake, a little a frame. One budget for both.
+			auto until = Deadline(kThinkSeconds);
 			if (!BSPSeam::EdgeBuildStep(hibernating ? kThinkSeconds : kBuildSeconds) && hibernating)
 			{
-				auto until = Deadline(kThinkSeconds);
-				while (WorkOne() && std::chrono::steady_clock::now() < until)
+				while (std::chrono::steady_clock::now() < until && WorkOne())
 				{
 				}
 			}
