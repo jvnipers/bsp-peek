@@ -2,6 +2,7 @@
 # make setup      hl2sdk-csgo submodule; SourceMod and Metamod:Source cloned into the repo root if missing (never pulled)
 # make build      Linux in docker if it runs, else natively on a Linux host; Windows natively (MSVC) on a Windows host
 # make release    dist/bsp-peek-<platform>--sm-<SourceMod major.minor>.zip from the builds that exist, as CI's release job packs them
+# make format     clang-format -i on extension/ (CLANG_FORMAT, else PATH, else Visual Studio's C++ Clang tools)
 # Recipes are POSIX sh and GNU make 3.81 (GnuWin32's make on Windows runs them in Git Bash's sh).
 
 SM_BRANCH ?= 1.12-dev
@@ -19,7 +20,7 @@ else
 PYTHON ?= python3
 endif
 
-.PHONY: all setup build build-linux build-windows release clean-dist
+.PHONY: all setup build build-linux build-windows release clean-dist format
 
 all: setup build release
 
@@ -74,3 +75,16 @@ release: clean-dist
 
 clean-dist:
 	rm -rf dist
+
+format:
+	@cf="$(CLANG_FORMAT)"; \
+	[ -n "$$cf" ] || cf=$$(command -v clang-format 2>/dev/null); \
+	vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"; \
+	if [ -z "$$cf" ] && [ -f "$$vswhere" ]; then \
+		vs=$$("$$vswhere" -latest -products '*' -property installationPath); \
+		[ -z "$$vs" ] || cf="$$(cygpath -u "$$vs")/VC/Tools/Llvm/x64/bin/clang-format.exe"; \
+		[ -f "$$cf" ] || cf=; \
+	fi; \
+	if [ -z "$$cf" ]; then echo "format: no clang-format (CLANG_FORMAT, PATH, or Visual Studio's C++ Clang tools)"; exit 1; fi; \
+	"$$cf" --version; \
+	find extension \( -name '*.cpp' -o -name '*.h' \) -not -path 'extension/sdk/*' -exec "$$cf" -i {} +

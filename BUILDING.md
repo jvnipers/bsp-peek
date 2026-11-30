@@ -14,6 +14,8 @@ make
 - `make build`: Linux in Docker if it runs, else natively on a Linux host (`output/` / `build/`); Windows with MSVC on a Windows host (`build/`, `build-windows.cmd`)
 - `make release`: `dist/bsp-peek-linux--sm-<major.minor>.zip` and `bsp-peek-windows--sm-<major.minor>.zip` (the SourceMod checkout's version), in the `addons/sourcemod` layout, from the builds that exist.
 
+`make format` runs clang-format (`.clang-format`) over `extension/`: `CLANG_FORMAT=<path>`, else the one on PATH, else Visual Studio's C++ Clang tools.
+
 On Windows it runs under Git Bash's `sh`.
 
 ## Sources
