@@ -43,7 +43,8 @@ native float   BSP_StaticPropNearestTri(const float pos[3], float maxDist, int &
 // Fills fraction (1.0 = no hit), endpos, normal, startSolid.
 // Returns: -1 = unavailable (interfaces unresolved or no collision model), 0 = no hit, 1 = hit.
 // NOTE: `idx` is the sprp-lump index (as BSP_StaticPropOrigin), not the runtime one.
-// By-name resolution, does NOT work for prop-combine (autocombine) models, and ignores the prop's scale.
+// By-name resolution, does NOT work for prop-combine (autocombine) models.
+// A scaled prop (lump v11) is clipped through the engine's own runtime prop instead (needs the BSP_StaticPropHullSweep interfaces).
 // Prefer BSP_StaticPropHullSweep, which uses the runtime props.
 native int     BSP_StaticPropTraceHull(int idx, const float start[3], const float end[3],
                                        const float mins[3], const float maxs[3],

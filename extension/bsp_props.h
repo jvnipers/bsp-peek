@@ -5,9 +5,6 @@
 #include <cstddef>
 #include <vector>
 
-class IEngineTrace;
-class IStaticPropMgrServer;
-class IVModelInfo;
 class ICollideable;
 
 // Static prop collision.
@@ -15,14 +12,12 @@ class ICollideable;
 // Exact, but fails on prop-combine model names.
 // HullSweep: sweeps an AABB against the runtime props in a volume via IEngineTrace + IStaticPropMgr.
 // Works on prop-combine maps.
-// Interfaces are resolved from server-module globals via gamedata addresses.
 namespace BSPProps
 {
 
-	// Resolve IVModelInfo + IPhysicsCollision from the server-module globals via gamedata addresses ("modelinfo", "physcollision").
-	// Returns false (and fills err) if either address is unavailable.
+	// After EngineIfaces::Init. False (err filled) if neither Ready nor SweepReady.
 	bool Init(IGameConfig *gc, char *err, size_t errLen);
-	// Both interfaces resolved.
+	// modelinfo + physcollision resolved.
 	bool Ready();
 	// enginetrace + staticpropmgr resolved.
 	bool SweepReady();
@@ -37,7 +32,7 @@ namespace BSPProps
 	// Fills the trace outputs.
 	//   return: -1 = unavailable (no interfaces / prop has no collide), 0 = no hit, 1 = hit (fraction < 1).
 	// outStartSolid is set when the box began inside the prop's collision.
-	// NOTE: by-name vcollide path. Does NOT work on prop-combine (autocombine) maps.
+	// NOTE: by-name vcollide path. Does NOT work on prop-combine (autocombine) maps; scaled props use the runtime prop.
 	int TraceHull(int propIdx, const float start[3], const float end[3], const float mins[3], const float maxs[3], float &outFraction,
 				  float outEndPos[3], float outNormal[3], bool &outStartSolid);
 
@@ -60,12 +55,6 @@ namespace BSPProps
 					   float &outFraction, float outEndPos[3], float outNormal[3], bool &outStartSolid, bool &outAllSolid, int &outContents,
 					   int &outDispFlags, float &outPlaneDist, int &outSurfaceProps, int &outSurfaceFlags, int &outHitType, char *outSurfName,
 					   int surfNameLen);
-
-	IEngineTrace *EngineTrace();
-	IStaticPropMgrServer *StaticPropMgr();
-	IVModelInfo *ModelInfo();
-	// An interface from an already loaded module's CreateInterface ("vphysics", "datacache"), else null.
-	void *ModuleInterface(const char *module, const char *name);
 
 	// Surface physics properties (friction / elasticity / movement modifiers).
 	// Resolved from the live IPhysicsSurfaceProps singleton in the already-loaded vphysics module.

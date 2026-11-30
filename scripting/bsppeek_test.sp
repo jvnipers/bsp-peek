@@ -14,8 +14,10 @@
 //   sm_bsp_ents       - entity lump dump
 //   sm_bsp_surf       - surfaceprop database
 //
-// Pure smoke test:
-// every native is called at least once so you can confirm the ext loaded and signatures resolved.
+// Pure smoke test: confirms the ext loaded and its signatures resolved.
+// Every native is called at least once except:
+// BSP_BrushRaw, BSP_SeamOrder, BSP_SurfacePropAddress, BSP_TexturebugCatch, BSP_PixelwalkCatch, BSP_PixelwalkEnd,
+// BSP_WallEdgePoints and the BSP_Overlay* pass.
 
 #include <sourcemod>
 #include <sdktools>
@@ -91,23 +93,6 @@ public void OnPluginStart()
     RegAdminCmd("sm_bsp_trace", Cmd_Trace, ADMFLAG_ROOT);
     RegAdminCmd("sm_bsp_ents", Cmd_Ents, ADMFLAG_ROOT);
     RegAdminCmd("sm_bsp_surf", Cmd_Surf, ADMFLAG_ROOT);
-    // UNSAFE (bad ptrOff may crash) -> kept out of the run-all suite.
-    RegAdminCmd("sm_bsp_debugptr", Cmd_DebugPtr, ADMFLAG_ROOT);
-}
-
-// sm_bsp_debugptr <ptrOff> <bytes> - read pointer at CBSPData+ptrOff, dump bytes.
-public Action Cmd_DebugPtr(int client, int args)
-{
-    g_Target = client;
-    if (!Avail()) return Plugin_Handled;
-    char a[16], b[16];
-    GetCmdArg(1, a, sizeof a);
-    GetCmdArg(2, b, sizeof b);
-    int off   = StringToInt(a);
-    int bytes = args >= 2 ? StringToInt(b) : 32;
-    BSP_DebugDumpCBSPPtr(off, bytes);
-    P("DebugDumpCBSPPtr(%d,%d): dumped to SourceMod log", off, bytes);
-    return Plugin_Handled;
 }
 
 public void OnMapStart()

@@ -12,12 +12,6 @@ cell_t N_DebugDumpCBSP(IPluginContext *, const cell_t *params)
 	return 0;
 }
 
-cell_t N_DebugDumpCBSPPtr(IPluginContext *, const cell_t *params)
-{
-	BSPData::DebugDumpCBSPPtr(params[1], params[2]);
-	return 0;
-}
-
 // Counts
 cell_t N_NumBrushes(IPluginContext *, const cell_t *)
 {
@@ -373,6 +367,12 @@ cell_t N_SeamOrder(IPluginContext *pCtx, const cell_t *params)
 	q.maxspeed = sp_ctof(params[8]);
 	q.frametime = sp_ctof(params[9]);
 	q.stepsize = 18.0f;
+	if (!(q.frametime > 0.0f) || !std::isfinite(q.frametime) || !std::isfinite(q.maxspeed) || !(q.speedMax >= 0.0f) || !std::isfinite(q.speedMax)
+		|| !(q.alongMin <= q.alongMax) || !std::isfinite(q.alongMin) || !std::isfinite(q.alongMax))
+	{
+		return pCtx->ThrowNativeError("frametime %f must be above 0, speedMax %f not negative, alongMin %f not above alongMax %f, all finite",
+									  q.frametime, q.speedMax, q.alongMin, q.alongMax);
+	}
 	std::vector<collide::SeamOrderCell> cells;
 	collide::SeamOrders(*bsp, q, cells);
 
@@ -657,18 +657,9 @@ cell_t N_CacheIsBuilding(IPluginContext *, const cell_t *)
 	return BSPData::CacheIsBuilding() ? 1 : 0;
 }
 
-// Next world brush at/after startIdx whose contents include CONTENTS_LADDER.
 cell_t N_FindLadderBrush(IPluginContext *pCtx, const cell_t *params)
 {
-	int n = BSPData::GetNumBrushes();
-	for (int i = params[1] < 0 ? 0 : params[1]; i < n; ++i)
-	{
-		if (BSPData::GetBrushContents(i) & CONTENTS_LADDER)
-		{
-			return i;
-		}
-	}
-	return -1;
+	return BSPData::FindBrushWithContents(params[1], CONTENTS_LADDER);
 }
 
 extern const sp_nativeinfo_t g_DataNatives[] = {
@@ -679,7 +670,6 @@ extern const sp_nativeinfo_t g_DataNatives[] = {
 
 	// Debug
 	{"BSP_DebugDumpCBSP", N_DebugDumpCBSP},
-	{"BSP_DebugDumpCBSPPtr", N_DebugDumpCBSPPtr},
 
 	// Counts
 	{"BSP_NumBrushes", N_NumBrushes},

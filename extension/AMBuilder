@@ -19,6 +19,7 @@ sourceFiles = [
     "bsp_seam.cpp",
     "bsp_seam_edges.cpp",
     "collide.cpp",
+    "engine_ifaces.cpp",
 ]
 
 project = Extension.HL2Project(builder, projectName + ".ext")

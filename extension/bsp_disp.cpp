@@ -66,6 +66,12 @@ namespace BSPDisp
 			return base + (size_t)idx * SZ_DISPCOLL_TREE;
 		}
 
+		// nullptr when the reader is down or idx out of range. Fields unchecked (IsTreeSane).
+		inline const uint8_t *TreeAt(int idx)
+		{
+			return EngineReady() && idx >= 0 && idx < EngineCount() ? TreePtr(idx) : nullptr;
+		}
+
 		// True if the tree has plausible struct fields. Guards against stale memory.
 		inline bool IsTreeSane(const uint8_t *tree)
 		{
@@ -420,6 +426,44 @@ namespace BSPDisp
 				return NAN;
 			}
 			return TriHeightZXY(t.v0, t.v1, t.v2, x, y);
+		}
+
+		// fn(displacement index, triangle, z) per triangle with a height at (x, y), in order.
+		template<typename F>
+		inline void ForEachHeightAt(float x, float y, F &&fn)
+		{
+			for (size_t i = 0; i < g_disps.size(); i++)
+			{
+				const Displacement &d = g_disps[i];
+				if (x < d.bboxMins[0] || x > d.bboxMaxs[0] || y < d.bboxMins[1] || y > d.bboxMaxs[1])
+				{
+					continue;
+				}
+				for (const Triangle &t : d.tris)
+				{
+					float z = TriHeightZ(t, x, y);
+					if (!std::isnan(z))
+					{
+						fn(i, t, z);
+					}
+				}
+			}
+		}
+
+		// (v2-v0) x (v1-v0) normalized, as CDispCollTri::CalcPlane.
+		inline Vec3 TriNormal(const Vec3 &v0, const Vec3 &v1, const Vec3 &v2)
+		{
+			float ax = v1.x - v0.x, ay = v1.y - v0.y, az = v1.z - v0.z;
+			float bx = v2.x - v0.x, by = v2.y - v0.y, bz = v2.z - v0.z;
+			Vec3 n = {by * az - bz * ay, bz * ax - bx * az, bx * ay - by * ax};
+			float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+			if (len > 1e-6f)
+			{
+				n.x /= len;
+				n.y /= len;
+				n.z /= len;
+			}
+			return n;
 		}
 
 	} // namespace disk
@@ -986,27 +1030,15 @@ namespace BSPDisp
 	{
 		float best = kNoHit;
 		outDispIdx = -1;
-		for (size_t i = 0; i < disk::g_disps.size(); i++)
-		{
-			const auto &d = disk::g_disps[i];
-			if (x < d.bboxMins[0] || x > d.bboxMaxs[0])
-			{
-				continue;
-			}
-			if (y < d.bboxMins[1] || y > d.bboxMaxs[1])
-			{
-				continue;
-			}
-			for (const auto &t : d.tris)
-			{
-				float z = disk::TriHeightZ(t, x, y);
-				if (!std::isnan(z) && z > best)
-				{
-					best = z;
-					outDispIdx = (int)i;
-				}
-			}
-		}
+		disk::ForEachHeightAt(x, y,
+							  [&](size_t i, const disk::Triangle &, float z)
+							  {
+								  if (z > best)
+								  {
+									  best = z;
+									  outDispIdx = (int)i;
+								  }
+							  });
 		return best;
 	}
 
@@ -1030,11 +1062,7 @@ namespace BSPDisp
 	// Engine per-tree accessors
 	bool EngineGetBounds(int idx, float mins[3], float maxs[3])
 	{
-		if (!EngineReady() || idx < 0 || idx >= EngineCount())
-		{
-			return false;
-		}
-		const uint8_t *tree = engine::TreePtr(idx);
+		const uint8_t *tree = engine::TreeAt(idx);
 		if (!tree)
 		{
 			return false;
@@ -1053,11 +1081,7 @@ namespace BSPDisp
 
 	int EngineGetPower(int idx)
 	{
-		if (!EngineReady() || idx < 0 || idx >= EngineCount())
-		{
-			return -1;
-		}
-		const uint8_t *tree = engine::TreePtr(idx);
+		const uint8_t *tree = engine::TreeAt(idx);
 		if (!tree)
 		{
 			return -1;
@@ -1067,11 +1091,7 @@ namespace BSPDisp
 
 	int EngineGetContents(int idx)
 	{
-		if (!EngineReady() || idx < 0 || idx >= EngineCount())
-		{
-			return 0;
-		}
-		const uint8_t *tree = engine::TreePtr(idx);
+		const uint8_t *tree = engine::TreeAt(idx);
 		if (!tree)
 		{
 			return 0;
@@ -1081,11 +1101,7 @@ namespace BSPDisp
 
 	bool EngineGetSurfaceProps(int idx, int props[5])
 	{
-		if (!EngineReady() || idx < 0 || idx >= EngineCount())
-		{
-			return false;
-		}
-		const uint8_t *tree = engine::TreePtr(idx);
+		const uint8_t *tree = engine::TreeAt(idx);
 		if (!tree)
 		{
 			return false;
@@ -1102,11 +1118,7 @@ namespace BSPDisp
 
 	int EngineVertCount(int idx)
 	{
-		if (!EngineReady() || idx < 0 || idx >= EngineCount())
-		{
-			return -1;
-		}
-		const uint8_t *tree = engine::TreePtr(idx);
+		const uint8_t *tree = engine::TreeAt(idx);
 		if (!tree)
 		{
 			return -1;
@@ -1116,11 +1128,7 @@ namespace BSPDisp
 
 	int EngineTriCount(int idx)
 	{
-		if (!EngineReady() || idx < 0 || idx >= EngineCount())
-		{
-			return -1;
-		}
-		const uint8_t *tree = engine::TreePtr(idx);
+		const uint8_t *tree = engine::TreeAt(idx);
 		if (!tree)
 		{
 			return -1;
@@ -1135,11 +1143,7 @@ namespace BSPDisp
 		{
 			verts->clear();
 		}
-		if (!EngineReady() || idx < 0 || idx >= EngineCount())
-		{
-			return false;
-		}
-		const uint8_t *tree = engine::TreePtr(idx);
+		const uint8_t *tree = engine::TreeAt(idx);
 		if (!engine::IsTreeSane(tree))
 		{
 			return false;
@@ -1163,11 +1167,7 @@ namespace BSPDisp
 
 	bool EngineGetVert(int idx, int vertIdx, float pos[3])
 	{
-		if (!EngineReady() || idx < 0 || idx >= EngineCount())
-		{
-			return false;
-		}
-		const uint8_t *tree = engine::TreePtr(idx);
+		const uint8_t *tree = engine::TreeAt(idx);
 		if (!engine::IsTreeSane(tree))
 		{
 			return false;
@@ -1224,15 +1224,12 @@ namespace BSPDisp
 		return HeightAtDebug(x, y, dummy);
 	}
 
+	// Disk only with the engine reader down: its mesh can show surfaces the engine doesn't collide with.
 	float HeightAtDebug(float x, float y, int &outIdx)
 	{
 		if (EngineReady())
 		{
-			float z = EngineHeightAtDebug(x, y, outIdx);
-			if (z > kNoHit)
-			{
-				return z;
-			}
+			return EngineHeightAtDebug(x, y, outIdx);
 		}
 		return DiskHeightAtDebug(x, y, outIdx);
 	}
@@ -1241,55 +1238,22 @@ namespace BSPDisp
 	{
 		if (EngineReady())
 		{
-			float z = EngineSurfaceNormalAt(x, y, normal);
-			if (z > kNoHit)
-			{
-				return z;
-			}
+			return EngineSurfaceNormalAt(x, y, normal);
 		}
-		// Disk fallback: use tri verts to compute normal via cross product.
 		normal[0] = 0;
 		normal[1] = 0;
 		normal[2] = 1;
 		float best = kNoHit;
 		Vec3 bestN = {0, 0, 1};
-		for (size_t i = 0; i < disk::g_disps.size(); i++)
-		{
-			const auto &d = disk::g_disps[i];
-			if (x < d.bboxMins[0] || x > d.bboxMaxs[0])
-			{
-				continue;
-			}
-			if (y < d.bboxMins[1] || y > d.bboxMaxs[1])
-			{
-				continue;
-			}
-			for (const auto &t : d.tris)
-			{
-				float z = disk::TriHeightZ(t, x, y);
-				if (std::isnan(z) || z <= best)
-				{
-					continue;
-				}
-				best = z;
-				// (v2-v0) x (v1-v0), as CDispCollTri::CalcPlane.
-				float ex0 = t.v1.x - t.v0.x, ey0 = t.v1.y - t.v0.y, ez0 = t.v1.z - t.v0.z;
-				float ex1 = t.v2.x - t.v0.x, ey1 = t.v2.y - t.v0.y, ez1 = t.v2.z - t.v0.z;
-				Vec3 n = {
-					ey1 * ez0 - ez1 * ey0,
-					ez1 * ex0 - ex1 * ez0,
-					ex1 * ey0 - ey1 * ex0,
-				};
-				float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
-				if (len > 1e-6f)
-				{
-					n.x /= len;
-					n.y /= len;
-					n.z /= len;
-				}
-				bestN = n;
-			}
-		}
+		disk::ForEachHeightAt(x, y,
+							  [&](size_t, const disk::Triangle &t, float z)
+							  {
+								  if (z > best)
+								  {
+									  best = z;
+									  bestN = disk::TriNormal(t.v0, t.v1, t.v2);
+								  }
+							  });
 		if (best > kNoHit)
 		{
 			normal[0] = bestN.x;
@@ -1323,37 +1287,17 @@ namespace BSPDisp
 											results[count++] = z;
 										}
 									});
-			if (count > 0)
-			{
-				return count;
-			}
+			return count;
 		}
 
-		// Disk fallback
-		for (size_t i = 0; i < disk::g_disps.size() && count < maxResults; i++)
-		{
-			const auto &d = disk::g_disps[i];
-			if (x < d.bboxMins[0] || x > d.bboxMaxs[0])
-			{
-				continue;
-			}
-			if (y < d.bboxMins[1] || y > d.bboxMaxs[1])
-			{
-				continue;
-			}
-			for (const auto &t : d.tris)
-			{
-				if (count >= maxResults)
-				{
-					break;
-				}
-				float z = disk::TriHeightZ(t, x, y);
-				if (!std::isnan(z))
-				{
-					results[count++] = z;
-				}
-			}
-		}
+		disk::ForEachHeightAt(x, y,
+							  [&](size_t, const disk::Triangle &, float z)
+							  {
+								  if (count < maxResults)
+								  {
+									  results[count++] = z;
+								  }
+							  });
 		return count;
 	}
 
@@ -1413,20 +1357,10 @@ namespace BSPDisp
 		{
 			return kNoHit;
 		}
-		// normal = (v2-v0) x (v1-v0), as CDispCollTri::CalcPlane.
-		float ax = bV1.x - bV0.x, ay = bV1.y - bV0.y, az = bV1.z - bV0.z;
-		float bx = bV2.x - bV0.x, by = bV2.y - bV0.y, bz = bV2.z - bV0.z;
-		float nx = by * az - bz * ay, ny = bz * ax - bx * az, nz = bx * ay - by * ax;
-		float len = std::sqrt(nx * nx + ny * ny + nz * nz);
-		if (len > 1e-6f)
-		{
-			nx /= len;
-			ny /= len;
-			nz /= len;
-		}
-		normal[0] = nx;
-		normal[1] = ny;
-		normal[2] = nz;
+		Vec3 n = disk::TriNormal(bV0, bV1, bV2);
+		normal[0] = n.x;
+		normal[1] = n.y;
+		normal[2] = n.z;
 		v0[0] = bV0.x;
 		v0[1] = bV0.y;
 		v0[2] = bV0.z;

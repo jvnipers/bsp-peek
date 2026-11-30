@@ -156,6 +156,43 @@ namespace BSPUtil
 		q[2] = a.z + ab[2] * v + ac[2] * w;
 	}
 
+	// Up to srcMax chars or src's NUL, terminated (maxlen > 0). Returns the chars copied.
+	inline int CopyString(char *buf, int maxlen, const char *src, size_t srcMax = SIZE_MAX)
+	{
+		int n = 0;
+		while (n < maxlen - 1 && (size_t)n < srcMax && src[n] != '\0')
+		{
+			buf[n] = src[n];
+			++n;
+		}
+		buf[n] = '\0';
+		return n;
+	}
+
+	// A PVS row at blob[ofs] (zero byte + run length) into out, up to maxBytes. Returns the bytes written.
+	inline int DecodeVisRow(const uint8_t *blob, int blobLen, int ofs, uint8_t *out, int maxBytes)
+	{
+		int n = 0;
+		while (n < maxBytes && ofs < blobLen)
+		{
+			uint8_t b = blob[ofs++];
+			if (b)
+			{
+				out[n++] = b;
+				continue;
+			}
+			if (ofs >= blobLen)
+			{
+				break;
+			}
+			for (int rep = blob[ofs++]; rep > 0 && n < maxBytes; --rep)
+			{
+				out[n++] = 0;
+			}
+		}
+		return n;
+	}
+
 	inline float DistSqToTri(const Vec3 &p, const Vec3 &a, const Vec3 &b, const Vec3 &c)
 	{
 		float q[3];

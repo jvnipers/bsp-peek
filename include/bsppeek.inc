@@ -47,9 +47,6 @@ native int  BSP_EngineBuild(char[] buf, int maxlen);
 // Debug: hex-dump CCollisionBSPData bytes from [startOff, endOff) to SourceMod log.
 // Used to RE field offsets. Range clamped server-side.
 native void BSP_DebugDumpCBSP(int startOff, int endOff);
-// Debug: read pointer at CCollisionBSPData+ptrOff, dump `bytes` bytes from there.
-// UNSAFE: bad ptrOff may crash. Use only with known-pointer offsets.
-native void BSP_DebugDumpCBSPPtr(int ptrOff, int bytes);
 
 #include <bsppeek/data>
 #include <bsppeek/seam>
@@ -79,7 +76,6 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_SelfTest");
     MarkNativeAsOptional("BSP_EngineBuild");
     MarkNativeAsOptional("BSP_DebugDumpCBSP");
-    MarkNativeAsOptional("BSP_DebugDumpCBSPPtr");
     MarkNativeAsOptional("BSP_NumBrushes");
     MarkNativeAsOptional("BSP_NumBrushSides");
     MarkNativeAsOptional("BSP_NumLeaves");

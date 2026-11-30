@@ -25,6 +25,7 @@ native int BSP_HeadSeamCatch(const float wallPos[3], const float wallNorm[3], fl
 // Sorted heights in zMin..zMax where the wall column changes (brush, displacement, prop collision mesh and brush entity edges,
 // and where a ray into the wall meets another surface), and tops of brush faces leaning back the way the wall faces
 // (ramps, walls leaning back), for BSP_SeamCatch and the other tests. Returns the count.
+// It traces every unit from zMin to zMax: a span over 2048 units is a native error.
 native int BSP_SeamCandidates(const float wallPos[3], const float wallNorm[3], float zMin, float zMax, float[] out, int maxOut);
 
 // Whether a box brush's bottom edge at edgeZ gives a falling player a texturebug, by movement's own traces (brush order counts),
@@ -102,6 +103,7 @@ native int BSP_WallEdgePoints(float spacing, int first, float[] out, int maxOut)
 // the edge. A pass runs in BSP_OverlayStep calls, and while the game server hibernates (the engine's flag) in the engine's Think,
 // which runs once per frame, hibernating too.
 // Finished passes stay for the map and are saved under data/bsppeek/overlay per map, BSP-Peek build, spacing and values.
+// BSP_OverlayStart and BSP_OverlayQueue raise a native error unless the values are finite and the tick interval is above 0.
 #define BSPP_OVERLAY_PIXELSURF         1
 #define BSPP_OVERLAY_HEADSEAM          2
 #define BSPP_OVERLAY_TEXTUREBUG        4

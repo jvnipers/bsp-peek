@@ -1,6 +1,7 @@
 #include "bsp_data.h"
 #include "bsp_util.h"
 #include "collide.h"
+#include "bspflags.h"
 #include <atomic>
 #include <cfloat>
 #include <climits>
@@ -374,48 +375,6 @@ namespace BSPData
 		}
 	}
 
-	void DebugDumpCBSPPtr(int ptrOff, int bytes)
-	{
-		if (!g_pBSPData || ptrOff < 0 || ptrOff > 4092)
-		{
-			return;
-		}
-		if (bytes <= 0)
-		{
-			return;
-		}
-		if (bytes > 1024)
-		{
-			bytes = 1024;
-		}
-		const uint8_t *p = reinterpret_cast<const uint8_t *>(ReadPtr(g_pBSPData, ptrOff));
-		if (!p)
-		{
-			smutils->LogMessage(myself, "CBSPPtrDump +0x%X = NULL", ptrOff);
-			return;
-		}
-		smutils->LogMessage(myself, "CBSPPtrDump +0x%X -> %p (%d bytes)", ptrOff, (void *)p, bytes);
-		// 16 bytes per line: hex + ascii + 4x interp dwords.
-		int rounded = (bytes + 15) & ~15;
-		for (int row = 0; row < rounded; row += 16)
-		{
-			const uint8_t *r = p + row;
-			char hex[64], ascii[20];
-			int hi = 0;
-			for (int i = 0; i < 16; ++i)
-			{
-				hi += snprintf(hex + hi, sizeof(hex) - hi, "%02X ", r[i]);
-			}
-			for (int i = 0; i < 16; ++i)
-			{
-				ascii[i] = (r[i] >= 32 && r[i] < 127) ? (char)r[i] : '.';
-			}
-			ascii[16] = 0;
-			int d0 = ReadI32(r, 0), d1 = ReadI32(r, 4), d2 = ReadI32(r, 8), d3 = ReadI32(r, 12);
-			smutils->LogMessage(myself, "  +%02X: %s |%s|  d0=%d d1=%d d2=%d d3=%d", row, hex, ascii, d0, d1, d2, d3);
-		}
-	}
-
 	// Resolve element `idx` of an array whose base pointer lives at tableOff inside g_BSPData.
 	// Gates null base, unconfigured offset, bad stride, and [0,count).
 	static const uint8_t *TableEntry(int tableOff, int idx, int count, int stride)
@@ -657,34 +616,7 @@ namespace BSPData
 			return 0;
 		}
 		int rowBytes = (nc + 7) >> 3;
-		if (rowBytes > maxBytes)
-		{
-			rowBytes = maxBytes;
-		}
-		int outIdx = 0;
-		// Standard Source RLE: nonzero byte verbatim, zero byte followed by N (count of zero bytes to emit).
-		while (outIdx < rowBytes && in < visBytes)
-		{
-			uint8_t b = vis[in++];
-			if (b)
-			{
-				outBuf[outIdx++] = b;
-			}
-			else
-			{
-				if (in >= visBytes)
-				{
-					break;
-				}
-				int rep = vis[in++];
-				while (rep > 0 && outIdx < rowBytes)
-				{
-					outBuf[outIdx++] = 0;
-					--rep;
-				}
-			}
-		}
-		return outIdx;
+		return BSPUtil::DecodeVisRow(vis, visBytes, in, outBuf, rowBytes < maxBytes ? rowBytes : maxBytes);
 	}
 
 	bool ClustersVisible(int c1, int c2)
@@ -727,15 +659,7 @@ namespace BSPData
 		{
 			return 0;
 		}
-		const char *src = reinterpret_cast<const char *>(g_pBSPData + OFF_MAP_PATHNAME);
-		int len = 0;
-		while (len < 95 && len < maxlen - 1 && src[len] != '\0')
-		{
-			buf[len] = src[len];
-			++len;
-		}
-		buf[len] = '\0';
-		return len;
+		return BSPUtil::CopyString(buf, maxlen, reinterpret_cast<const char *>(g_pBSPData + OFF_MAP_PATHNAME), 95);
 	}
 
 	int EmptyLeaf()
@@ -1984,6 +1908,39 @@ namespace BSPData
 		return off < maxlen ? off : maxlen - 1;
 	}
 
+	void BrushesInBox(const float mins[3], const float maxs[3], int contentsMask, std::vector<int> &out)
+	{
+		out.clear();
+		int n = GetNumBrushes();
+		std::lock_guard<std::mutex> lk(g_brushCacheMutex);
+		if (!g_brushCacheBuilt || (int)g_brushCache.size() != n)
+		{
+			BuildBrushCache();
+		}
+		for (int i = 0; i < (int)g_brushCache.size(); ++i)
+		{
+			const BrushCacheEntry &e = g_brushCache[i];
+			if (e.valid && (e.contents & contentsMask) && e.mins[0] <= maxs[0] && e.maxs[0] >= mins[0] && e.mins[1] <= maxs[1] && e.maxs[1] >= mins[1]
+				&& e.mins[2] <= maxs[2] && e.maxs[2] >= mins[2])
+			{
+				out.push_back(i);
+			}
+		}
+	}
+
+	int FindBrushWithContents(int startIdx, int contents)
+	{
+		int n = GetNumBrushes();
+		for (int i = startIdx < 0 ? 0 : startIdx; i < n; ++i)
+		{
+			if (GetBrushContents(i) & contents)
+			{
+				return i;
+			}
+		}
+		return -1;
+	}
+
 	// "High-level" pixelsurf
 	bool FindBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper)
 	{
@@ -2028,7 +1985,8 @@ namespace BSPData
 		for (int i = 0; i < cacheN; ++i)
 		{
 			const BrushCacheEntry &e = g_brushCache[i];
-			if (!e.valid)
+			// A non-solid brush flush with a solid one would hide it: the first match wins.
+			if (!e.valid || !(e.contents & MASK_PLAYERSOLID))
 			{
 				continue;
 			}
@@ -2275,9 +2233,10 @@ namespace BSPData
 
 			// Tighten on axis-aligned splits.
 			// Source PLANE_X/Y/Z always have positive-axis normals, but check sign defensively.
+			// Exactly: a near-axial plane's dist is no bound far from the origin.
 			for (int ax = 0; ax < 3; ++ax)
 			{
-				if (std::fabs(normal[ax]) > 0.999f)
+				if (normal[ax] == 1.0f || normal[ax] == -1.0f)
 				{
 					if (normal[ax] > 0.0f)
 					{

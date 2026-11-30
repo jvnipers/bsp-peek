@@ -3,6 +3,7 @@
 
 #include "smsdk_ext.h"
 #include <cstdint>
+#include <vector>
 
 namespace collide
 {
@@ -22,9 +23,6 @@ namespace BSPData
 	// Hex dump of `g_pBSPData + [startOff, endOff)` for offset RE.
 	// Range clamped to [0, 4096] and (end-start) <= 2048.
 	void DebugDumpCBSP(int startOff, int endOff);
-	// Read a pointer at `g_pBSPData + ptrOff`, hex-dump `bytes` bytes from there.
-	// `bytes` clamped to [0, 1024]. No validation, bad inputs may crash.
-	void DebugDumpCBSPPtr(int ptrOff, int bytes);
 
 	int MapPathName(char *buf, int maxlen);
 	int EmptyLeaf();
@@ -189,7 +187,7 @@ namespace BSPData
 	int CModelHeadnode(int idx);
 
 	// "High-level" pixelsurf.
-	// For a sample point and seam Z, search all brushes for:
+	// For a sample point and seam Z, search the player-solid (MASK_PLAYERSOLID) brushes for:
 	//   lowerBrush: maxs.z == seamZ AND XY AABB contains samplePos
 	//   upperBrush: mins.z == seamZ AND XY AABB contains samplePos
 	// Returns true and fills outLower/outUpper on success.
@@ -201,13 +199,18 @@ namespace BSPData
 	bool FindBoxBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper);
 
 	// FindBrushPairAtSeam + leaf-visit-order check.
-	// Roverhang at playerPos brushes at the seam,
-	// then walks to the leaf just below seamZ and finds each brush's position in that leaf's brush list.
+	// Finds the brushes at the seam, then walks to the leaf just below seamZ and finds each brush's position in that leaf's brush list.
 	// CSGO inverts leaf-visit order vs TF2, so the lower brush listed first (lowerPos < upperPos) is the pixelsurf-eligible ordering.
 	//   outLeaf    : leaf sampled below the seam (-1 if lookup failed)
 	//   outLowerPos/outUpperPos: index of lower/upper brush in that leaf's list (-1 if not present)
 	// Returns true if both found AND both in the leaf AND lowerPos < upperPos.
 	bool LeafBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper, int &outLeaf, int &outLowerPos, int &outUpperPos);
+
+	// Brushes with any of contentsMask whose cached AABB (model space) touches [mins, maxs], in brush order.
+	void BrushesInBox(const float mins[3], const float maxs[3], int contentsMask, std::vector<int> &out);
+
+	// First brush >= startIdx with any of these contents bits, -1 if none.
+	int FindBrushWithContents(int startIdx, int contents);
 
 	// Brush AABB cache
 	// Call once in OnMapStart so the first query doesn't pay the build cost.

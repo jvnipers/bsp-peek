@@ -23,5 +23,7 @@ extern const sp_nativeinfo_t g_DispNatives[];
 extern const sp_nativeinfo_t g_LumpNatives[];
 extern const sp_nativeinfo_t g_PropNatives[];
 extern const sp_nativeinfo_t g_SeamNatives[];
+// At map end, so a map that failed to load is tried again.
+void ResetLoadFailures();
 
 #endif

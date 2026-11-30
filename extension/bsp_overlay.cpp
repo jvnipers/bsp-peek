@@ -1,6 +1,6 @@
 #include "bsp_overlay.h"
 #include "bsp_file.h"
-#include "bsp_props.h"
+#include "engine_ifaces.h"
 #include "bsp_seam.h"
 #include "bsp_seam_filter.h"
 #include "extension.h"
@@ -43,7 +43,8 @@ namespace BSPOverlay
 		constexpr uint32_t kFormat = 1;
 		// Per host frame while hibernating, whose every tick sleeps sv_hibernate_ms: a hibernating server answers packets this late.
 		constexpr double kThinkSeconds = 0.25;
-		constexpr double kBuildSeconds = 0.01;
+		// Awake: well under a 128-tick frame (7.8 ms).
+		constexpr double kBuildSeconds = 0.002;
 
 		struct Points
 		{
@@ -206,7 +207,7 @@ namespace BSPOverlay
 			ray.Init(hull, hull, Vector(-16.0f, -16.0f, 0.0f), Vector(16.0f, 16.0f, 1.0f));
 			BSPSeam::MovementFilter filter;
 			CGameTrace tr;
-			BSPProps::EngineTrace()->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+			EngineIfaces::EngineTrace()->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
 			return tr.startsolid;
 		}
 
@@ -593,7 +594,7 @@ namespace BSPOverlay
 		{
 			smutils->LogError(myself, "No seam overlay passes while hibernating: no \"sv\" address or \"sv_hibernating\" offset in gamedata");
 		}
-		g_mdlcache = static_cast<IMDLCache *>(BSPProps::ModuleInterface("datacache", MDLCACHE_INTERFACE_VERSION));
+		g_mdlcache = static_cast<IMDLCache *>(EngineIfaces::ModuleInterface("datacache", MDLCACHE_INTERFACE_VERSION));
 		if (!g_mdlcache)
 		{
 			smutils->LogError(myself, "No %s: overlay passes while hibernating run without the model cache's frame lock", MDLCACHE_INTERFACE_VERSION);

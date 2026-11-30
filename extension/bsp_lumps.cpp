@@ -4,6 +4,7 @@
 
 #include <cctype>
 #include <climits>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -76,6 +77,7 @@ namespace BSPLumps
 		constexpr int kSP_LightingOrigin = 44;  // Vector (12B)
 		constexpr int kSP_ForcedFadeScale = 56; // float (v5+)
 		constexpr int kSP_FlagsEx = 72;         // int (v10+)
+		constexpr int kSP_Scale = 76;           // float (v11+)
 
 		// Vertex: Vector (3 floats) = 12B
 		constexpr int kSizeofVertex = 12;
@@ -95,6 +97,7 @@ namespace BSPLumps
 		// dleaf_t = 32B (lump v1) or 56B (v0). The fields read here share offsets.
 		constexpr int kSizeofLeaf = 32;
 		constexpr int kSizeofLeafV0 = 56;
+		constexpr int kLeaf_Cluster = 4;        // int16
 		constexpr int kLeaf_FirstLeafFace = 20; // uint16
 		constexpr int kLeaf_NumLeafFaces = 22;  // uint16
 
@@ -179,6 +182,7 @@ namespace BSPLumps
 			float lightingOrigin[3];
 			float forcedFadeScale;
 			int32_t flagsEx;
+			float scale; // 1 before v11
 		};
 
 		struct State
@@ -493,6 +497,7 @@ namespace BSPLumps
 				}
 				sp.forcedFadeScale = (stride >= kSP_ForcedFadeScale + 4) ? ReadF32(q, kSP_ForcedFadeScale) : 0.0f;
 				sp.flagsEx = (stride >= kSP_FlagsEx + 4) ? ReadI32(q, kSP_FlagsEx) : 0;
+				sp.scale = (sprpVer >= 11 && stride >= kSP_Scale + 4) ? ReadF32(q, kSP_Scale) : 1.0f;
 				g.staticProps.push_back(sp);
 			}
 		}
@@ -756,14 +761,7 @@ namespace BSPLumps
 			return 0;
 		}
 		const std::string &c = g.entities[idx].classname;
-		int n = (int)c.size();
-		if (n > maxlen - 1)
-		{
-			n = maxlen - 1;
-		}
-		std::memcpy(buf, c.data(), n);
-		buf[n] = '\0';
-		return n;
+		return BSPUtil::CopyString(buf, maxlen, c.data(), c.size());
 	}
 
 	bool EntityOrigin(int idx, float out[3])
@@ -799,15 +797,7 @@ namespace BSPLumps
 		{
 			return 0;
 		}
-		const std::string &v = *pv;
-		int n = (int)v.size();
-		if (n > maxlen - 1)
-		{
-			n = maxlen - 1;
-		}
-		std::memcpy(buf, v.data(), n);
-		buf[n] = '\0';
-		return n;
+		return BSPUtil::CopyString(buf, maxlen, pv->data(), pv->size());
 	}
 
 	int EntityModelIndex(int idx)
@@ -886,16 +876,8 @@ namespace BSPLumps
 		{
 			return 0;
 		}
-		const char *src = (const char *)g.texdataStringData.data() + stringOffset;
-		size_t maxRead = g.texdataStringData.size() - (size_t)stringOffset;
-		int n = 0;
-		while (n < maxlen - 1 && (size_t)n < maxRead && src[n] != '\0')
-		{
-			buf[n] = src[n];
-			++n;
-		}
-		buf[n] = '\0';
-		return n;
+		return BSPUtil::CopyString(buf, maxlen, (const char *)g.texdataStringData.data() + stringOffset,
+								   g.texdataStringData.size() - (size_t)stringOffset);
 	}
 
 	bool TexDataReflectivity(int texdataIdx, float out[3])
@@ -943,35 +925,15 @@ namespace BSPLumps
 		{
 			return false;
 		}
-		// Decompress RLE up to the byte covering 'other'.
-		// byte==0: next byte = count of zero bytes to skip. Else: literal byte covering 8 clusters.
-		const uint8_t *p = g.visLump.data() + pvs_ofs;
-		const uint8_t *end = g.visLump.data() + g.visLump.size();
-		int target_byte = other >> 3;
-		int target_bit = other & 7;
-		int cur = 0; // current byte index in uncompressed bitset
-		while (p < end && cur <= target_byte)
+		// MAX_MAP_CLUSTERS 65536: 8192 bytes.
+		uint8_t row[8192];
+		int targetByte = other >> 3;
+		if (targetByte >= (int)sizeof(row))
 		{
-			if (*p == 0)
-			{
-				++p;
-				if (p >= end)
-				{
-					break;
-				}
-				cur += (int)(*p++); // skip this many zero bytes
-			}
-			else
-			{
-				if (cur == target_byte)
-				{
-					return ((*p) >> target_bit) & 1;
-				}
-				++p;
-				++cur;
-			}
+			return false;
 		}
-		return false;
+		int got = BSPUtil::DecodeVisRow(g.visLump.data(), (int)g.visLump.size(), pvs_ofs, row, targetByte + 1);
+		return got > targetByte && ((row[targetByte] >> (other & 7)) & 1);
 	}
 
 	// Leaf water data
@@ -1346,20 +1308,78 @@ namespace BSPLumps
 		return -1;
 	}
 
+	bool TriggerPushVelocity(int idx, float vel[3])
+	{
+		char cls[64];
+		EntityClassname(idx, cls, sizeof(cls));
+		if (std::strcmp(cls, "trigger_push") != 0)
+		{
+			return false;
+		}
+		char buf[64];
+		float pitch = 0, yaw = 0, roll = 0;
+		if (EntityKeyValue(idx, "pushdir", buf, sizeof(buf)) > 0)
+		{
+			std::sscanf(buf, "%f %f %f", &pitch, &yaw, &roll);
+		}
+		float speed = 0.0f;
+		if (EntityKeyValue(idx, "speed", buf, sizeof(buf)) > 0)
+		{
+			speed = (float)std::atof(buf);
+		}
+		if (speed == 0.0f)
+		{
+			speed = 100.0f;
+		}
+		const float d2r = 3.14159265358979323846f / 180.0f;
+		float sp = std::sin(pitch * d2r), cp = std::cos(pitch * d2r);
+		float sy = std::sin(yaw * d2r), cy = std::cos(yaw * d2r);
+		vel[0] = cp * cy * speed;
+		vel[1] = cp * sy * speed;
+		vel[2] = -sp * speed;
+		return true;
+	}
+
+	bool EntityTargetOrigin(int idx, float origin[3])
+	{
+		char target[128];
+		if (EntityKeyValue(idx, "target", target, sizeof(target)) <= 0)
+		{
+			return false;
+		}
+		int dest = FindEntityByName(target);
+		return dest >= 0 && EntityOrigin(dest, origin);
+	}
+
 	// LeafFaces
 	int LeafFacesCount()
 	{
 		return g.loaded ? (int)(g.leafFacesLump.size() / 2) : 0;
 	}
 
-	int LeafFaces(int leafIdx, int *outBuf, int maxOut)
+	static const uint8_t *LeafPtr(int leafIdx)
 	{
 		size_t stride = (g.lumps[LUMP_LEAFS].version == 0) ? kSizeofLeafV0 : kSizeofLeaf;
-		if (!g.loaded || !outBuf || maxOut <= 0 || leafIdx < 0 || (size_t)(leafIdx + 1) * stride > g.leafsLump.size())
+		if (!g.loaded || leafIdx < 0 || (size_t)(leafIdx + 1) * stride > g.leafsLump.size())
+		{
+			return nullptr;
+		}
+		return g.leafsLump.data() + (size_t)leafIdx * stride;
+	}
+
+	int LeafCluster(int leafIdx)
+	{
+		const uint8_t *leaf = LeafPtr(leafIdx);
+		return leaf ? ReadI16(leaf, kLeaf_Cluster) : -1;
+	}
+
+	int LeafFaces(int leafIdx, int *outBuf, int maxOut)
+	{
+		const uint8_t *leaf = LeafPtr(leafIdx);
+		if (!leaf || !outBuf || maxOut <= 0)
 		{
 			return 0;
 		}
-		const uint8_t *leaf = g.leafsLump.data() + (size_t)leafIdx * stride;
 		int first = ReadU16(leaf, kLeaf_FirstLeafFace);
 		int n = ReadU16(leaf, kLeaf_NumLeafFaces);
 		int total = LeafFacesCount();
@@ -1633,6 +1653,15 @@ namespace BSPLumps
 		return g.staticProps[idx].flagsEx;
 	}
 
+	float StaticPropScale(int idx)
+	{
+		if (idx < 0 || idx >= StaticPropCount())
+		{
+			return 1.0f;
+		}
+		return g.staticProps[idx].scale;
+	}
+
 	int StaticPropModelName(int idx, char *buf, int maxlen)
 	{
 		if (!buf || maxlen <= 0)
@@ -1650,14 +1679,7 @@ namespace BSPLumps
 			return 0;
 		}
 		const std::string &name = g.staticPropNames[dictIdx];
-		int n = 0;
-		while (n < maxlen - 1 && (size_t)n < name.size())
-		{
-			buf[n] = name[n];
-			++n;
-		}
-		buf[n] = '\0';
-		return n;
+		return BSPUtil::CopyString(buf, maxlen, name.data(), name.size());
 	}
 
 	// Fills outBuf with the BSP leaf indices this prop touches.

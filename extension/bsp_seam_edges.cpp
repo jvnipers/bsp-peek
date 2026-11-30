@@ -3,6 +3,7 @@
 #include "bsp_data.h"
 #include "bsp_disp.h"
 #include "bsp_props.h"
+#include "engine_ifaces.h"
 #include "collide.h"
 
 #include "bspflags.h"
@@ -322,15 +323,38 @@ namespace BSPSeam
 			}
 		}
 
-		void AddEdge(std::vector<WallEdge> &edges, const float a[2], const float c[2], float z, const float fn[2], float lean, bool top, bool shrunk,
-					 bool prop = false, bool ramp = false, bool floor = false, bool outBelow = false, bool row = false, float slope = 0.0f,
-					 bool sheetEnd = false)
+		enum EdgeKind : unsigned
+		{
+			EK_TOP = 1,
+			EK_PROP = 2,
+			EK_RAMP = 4,
+			EK_FLOOR = 8,
+			EK_OUT_BELOW = 16,
+			EK_ROW = 32,
+			EK_SHEET_END = 64,
+		};
+
+		void AddEdge(std::vector<WallEdge> &edges, const float a[2], const float c[2], float z, const float fn[2], float lean, unsigned kind,
+					 float slope = 0.0f)
 		{
 			if ((c[0] - a[0]) * (c[0] - a[0]) + (c[1] - a[1]) * (c[1] - a[1]) < 1.0f)
 			{
 				return;
 			}
-			edges.push_back({{a[0], a[1]}, {c[0], c[1]}, z, {fn[0], fn[1]}, lean, top, shrunk, prop, ramp, floor, outBelow, row, slope, sheetEnd});
+			edges.push_back({{a[0], a[1]},
+							 {c[0], c[1]},
+							 z,
+							 {fn[0], fn[1]},
+							 lean,
+							 (kind & EK_TOP) != 0,
+							 false,
+							 (kind & EK_PROP) != 0,
+							 (kind & EK_RAMP) != 0,
+							 (kind & EK_FLOOR) != 0,
+							 (kind & EK_OUT_BELOW) != 0,
+							 (kind & EK_ROW) != 0,
+							 slope,
+							 (kind & EK_SHEET_END) != 0});
 		}
 
 		// Horizontal edges of brush b's wall faces, moved by xf (a brush entity's collision transform) when given.
@@ -428,7 +452,7 @@ namespace BSPSeam
 						continue;
 					}
 					const float ea[2] = {a.x, a.y}, ec[2] = {c.x, c.y};
-					AddEdge(edges, ea, ec, top ? zMax : zMin, fn, n.z / len, top, false, false, ramp);
+					AddEdge(edges, ea, ec, top ? zMax : zMin, fn, n.z / len, (top ? EK_TOP : 0u) | (ramp ? EK_RAMP : 0u));
 				}
 			}
 		}
@@ -488,7 +512,8 @@ namespace BSPSeam
 			bool EnumEntity(IHandleEntity *ent) override
 			{
 				MovementFilter movement;
-				if ((BSPProps::StaticPropMgr() && BSPProps::StaticPropMgr()->IsStaticProp(ent)) || !movement.ShouldHitEntity(ent, MASK_PLAYERSOLID))
+				if ((EngineIfaces::StaticPropMgr() && EngineIfaces::StaticPropMgr()->IsStaticProp(ent))
+					|| !movement.ShouldHitEntity(ent, MASK_PLAYERSOLID))
 				{
 					return true;
 				}
@@ -507,7 +532,7 @@ namespace BSPSeam
 
 		void EntityEdges(IEngineTrace *et, std::vector<WallEdge> &edges)
 		{
-			IVModelInfo *mi = BSPProps::ModelInfo();
+			IVModelInfo *mi = EngineIfaces::ModelInfo();
 			float mn[3], mx[3];
 			if (!mi || !BSPData::CModelBounds(0, mn, mx))
 			{
@@ -628,8 +653,8 @@ namespace BSPSeam
 								const float fn[2] = {n[0] / len, n[1] / len};
 								bool back = n[2] > 0.001f * len;
 								bool level = std::fabs(a[2] - c[2]) <= 0.01f;
-								AddEdge(edges, a, c, level ? (std::max)(a[2], c[2]) : a[2], fn, n[2] / len, back, false, false, back, false, false,
-										true, level ? 0.0f : (c[2] - a[2]) / hl);
+								AddEdge(edges, a, c, level ? (std::max)(a[2], c[2]) : a[2], fn, n[2] / len, (back ? EK_TOP | EK_RAMP : 0u) | EK_ROW,
+										level ? 0.0f : (c[2] - a[2]) / hl);
 								if (!diagonal)
 								{
 									rows[{a[0], a[1], a[2]}].push_back({c[0], c[1], c[2]});
@@ -647,8 +672,7 @@ namespace BSPSeam
 							{
 								const float fn[2] = {n[0] / len, n[1] / len};
 								bool level = std::fabs(a[2] - c[2]) <= 0.01f;
-								AddEdge(edges, a, c, level ? (std::min)(a[2], c[2]) : a[2], fn, n[2] / len, false, false, false, false, false, false,
-										false, level ? 0.0f : (c[2] - a[2]) / hl);
+								AddEdge(edges, a, c, level ? (std::min)(a[2], c[2]) : a[2], fn, n[2] / len, 0u, level ? 0.0f : (c[2] - a[2]) / hl);
 								rows[{a[0], a[1], a[2]}].push_back({c[0], c[1], c[2]});
 								rows[{c[0], c[1], c[2]}].push_back({a[0], a[1], a[2]});
 								rowFace[{a[0], a[1], a[2]}] = rowFace[{c[0], c[1], c[2]}] = {fn[0], fn[1], n[2] / len};
@@ -672,14 +696,14 @@ namespace BSPSeam
 								fn[0] = -fn[0];
 								fn[1] = -fn[1];
 							}
-							AddEdge(edges, a, c, (std::max)(a[2], c[2]), fn, 0.0f, true, false, false, false, true);
+							AddEdge(edges, a, c, (std::max)(a[2], c[2]), fn, 0.0f, EK_TOP | EK_FLOOR);
 							continue;
 						}
 						const float fn[2] = {n[0] / len, n[1] / len};
 						float extent =
 							(std::max)({std::fabs(a[0]), std::fabs(a[1]), std::fabs(c[0]), std::fabs(c[1]), std::fabs(o[0]), std::fabs(o[1])});
 						bool out = !ramp && (o[0] - a[0]) * fn[0] + (o[1] - a[1]) * fn[1] > FloatNoise(extent);
-						AddEdge(edges, a, c, (std::max)(a[2], c[2]), fn, n[2] / len, true, false, false, ramp, false, out);
+						AddEdge(edges, a, c, (std::max)(a[2], c[2]), fn, n[2] / len, EK_TOP | (ramp ? EK_RAMP : 0u) | (out ? EK_OUT_BELOW : 0u));
 						if (!ramp)
 						{
 							tops[{a[0], a[1], a[2]}].push_back({c[0], c[1], c[2]});
@@ -704,15 +728,15 @@ namespace BSPSeam
 						const float a[3] = {q[0] + fn[1], q[1] - fn[0], q[2]}, c[3] = {q[0] - fn[1], q[1] + fn[0], q[2]};
 						if (pass)
 						{
-							AddEdge(edges, a, c, q[2], fn, 0.0f, false, false, false, false, false, false, true, 0.0f, true);
+							AddEdge(edges, a, c, q[2], fn, 0.0f, EK_ROW | EK_SHEET_END);
 							// Facing the sheet, a hull past the end meets the row's corner.
 							const auto &f = rowFace[q];
 							const float past[2] = {q[0] + fn[0] * 16.0f, q[1] + fn[1] * 16.0f}, ffn[2] = {f[0], f[1]};
-							AddEdge(edges, q.data(), past, q[2], ffn, f[2], false, false, false, false, false, false, true);
+							AddEdge(edges, q.data(), past, q[2], ffn, f[2], EK_ROW);
 						}
 						else
 						{
-							AddEdge(edges, a, c, q[2], fn, 0.0f, true, false, false, false, true);
+							AddEdge(edges, a, c, q[2], fn, 0.0f, EK_TOP | EK_FLOOR);
 						}
 					}
 				}
@@ -756,7 +780,7 @@ namespace BSPSeam
 					const float fn[2] = {-e.fn[0], -e.fn[1]};
 					// Its rows lean out from the back: bottom edges.
 					bool top = e.top && !e.row;
-					AddEdge(edges, e.a, e.c, e.z, fn, -e.lean, top, false, false, false, false, false, e.row, e.slope);
+					AddEdge(edges, e.a, e.c, e.z, fn, -e.lean, (top ? EK_TOP : 0u) | (e.row ? EK_ROW : 0u), e.slope);
 				}
 				// A wall the sheet meets (it ends at one, or one cuts across it): a hull against that wall, its side on the sheet's front,
 				// meets the sheet's rows and bottom border where they reach the wall.
@@ -797,8 +821,7 @@ namespace BSPSeam
 						float at = s0 + sgn * tr.fraction * (span + 2.0f);
 						const float p[2] = {tr.endpos.x + t[0] * reach, tr.endpos.y + t[1] * reach};
 						const float a[2] = {p[0] - t[0], p[1] - t[1]}, c[2] = {p[0] + t[0], p[1] + t[1]};
-						AddEdge(edges, a, c, e.z + e.slope * std::clamp(at, 0.0f, span), wn, tr.plane.normal.z / wl, false, false, false, false,
-								false, false, true);
+						AddEdge(edges, a, c, e.z + e.slope * std::clamp(at, 0.0f, span), wn, tr.plane.normal.z / wl, EK_ROW);
 					}
 				}
 			}
@@ -893,7 +916,7 @@ namespace BSPSeam
 					{
 						if (side != 0.0f && std::fabs(n.z) <= 0.3f)
 						{
-							AddEdge(edges, a, b, z, fn, n.z / len * side, false, false, true, false, false, false, false, slope);
+							AddEdge(edges, a, b, z, fn, n.z / len * side, EK_PROP, slope);
 						}
 					}
 					else if (split)
@@ -901,12 +924,12 @@ namespace BSPSeam
 						// A row inside the face, between coplanar triangles: a seam with the face going on above and below.
 						if (side != 0.0f && std::fabs(n.z) <= 0.3f)
 						{
-							AddEdge(edges, a, b, z, fn, n.z / len * side, false, false, true, false, false, false, true, slope);
+							AddEdge(edges, a, b, z, fn, n.z / len * side, EK_PROP | EK_ROW, slope);
 						}
 					}
 					else if (side != 0.0f && (ramp || std::fabs(n.z) <= 0.3f))
 					{
-						AddEdge(edges, a, b, z, fn, n.z / len * side, true, false, true, ramp, false, false, false, slope);
+						AddEdge(edges, a, b, z, fn, n.z / len * side, EK_TOP | EK_PROP | (ramp ? EK_RAMP : 0u), slope);
 					}
 				}
 			}
@@ -1223,7 +1246,7 @@ namespace BSPSeam
 				s_edgePoints.clear();
 				s_edgeSpacing = 0.0f;
 				s_build = EdgeBuild();
-				s_build.active = BSPProps::EngineTrace() && BSPData::CollideBsp();
+				s_build.active = EngineIfaces::EngineTrace() && (BSPData::SelfTest() & 0x3) == 0x3;
 				s_build.spacing = spacing;
 				if (!s_build.active)
 				{
@@ -1278,7 +1301,7 @@ namespace BSPSeam
 
 	bool EdgeBuildStep(double seconds)
 	{
-		IEngineTrace *et = BSPProps::EngineTrace();
+		IEngineTrace *et = EngineIfaces::EngineTrace();
 		if (!s_build.active || !et)
 		{
 			return false;
@@ -1298,6 +1321,8 @@ namespace BSPSeam
 	void OnMapEnd()
 	{
 		s_edgePoints.clear();
+		s_edgeEnds.clear();
+		s_wallFaces.clear();
 		s_edgeSpacing = 0.0f;
 		s_build = EdgeBuild();
 	}

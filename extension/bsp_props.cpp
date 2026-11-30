@@ -1,5 +1,6 @@
 #include "bsp_props.h"
 #include "bsp_lumps.h"
+#include "engine_ifaces.h"
 #include "bsp_util.h"
 
 #include "bspflags.h"        // MASK_SOLID, MASK_PLAYERSOLID
@@ -24,67 +25,16 @@
 #include <unordered_map>
 #include <vector>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
-
 namespace BSPProps
 {
-	typedef void *(*CreateInterfaceFn)(const char *name, int *returnCode);
-
-	void *ModuleInterface(const char *module, const char *name)
-	{
-		CreateInterfaceFn fn = nullptr;
-		char file[64];
-#ifdef _WIN32
-		snprintf(file, sizeof(file), "%s.dll", module);
-		HMODULE mod = GetModuleHandleA(file);
-		if (mod)
-		{
-			fn = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(mod, "CreateInterface"));
-		}
-#else
-		// RTLD_NOLOAD: only a module already mapped; dlclose balances the refcount bump.
-		snprintf(file, sizeof(file), "%s.so", module);
-		void *mod = dlopen(file, RTLD_NOW | RTLD_NOLOAD);
-		if (mod)
-		{
-			fn = reinterpret_cast<CreateInterfaceFn>(dlsym(mod, "CreateInterface"));
-			dlclose(mod);
-		}
-#endif
-		return fn ? fn(name, nullptr) : nullptr;
-	}
-
 	namespace
 	{
-
-		IVModelInfo *g_modelinfo = nullptr;
-		IPhysicsCollision *g_physcollision = nullptr;
-		IEngineTrace *g_enginetrace = nullptr;
-		IStaticPropMgrServer *g_staticpropmgr = nullptr;
-		IPhysicsSurfaceProps *g_physprops = nullptr;
-
 		// hl2sdk-csgo's IVModelInfo is off from CS:GO 740's (a method missing after GetAnimBlock; on Linux the float GetVCollide
 		// overloads sit near the end): GetModelType is wrong on Linux, FindOrLoadModel on both.
 		bool IsBrushModel(const model_t *m)
 		{
-			const char *name = m ? g_modelinfo->GetModelName(m) : nullptr;
+			const char *name = m ? EngineIfaces::ModelInfo()->GetModelName(m) : nullptr;
 			return name && name[0] == '*';
-		}
-
-		const model_t *FindOrLoadModel(const char *name)
-		{
-#ifdef _WIN32
-			using Fn = const model_t *(__thiscall *)(IVModelInfo *, const char *);
-			constexpr int kSlot = 43;
-#else
-			using Fn = const model_t *(*)(IVModelInfo *, const char *);
-			constexpr int kSlot = 42;
-#endif
-			return (*reinterpret_cast<Fn **>(g_modelinfo))[kSlot](g_modelinfo, name);
 		}
 
 		// Byte offsets of surfacedata_t::game.* in the live struct.
@@ -95,12 +45,6 @@ namespace BSPProps
 		int OFF_SD_JUMP = 0x54;
 		int OFF_SD_MATERIAL = 0x60;
 		int OFF_SD_CLIMBABLE = 0x62;
-
-		// The live IPhysicsSurfaceProps singleton of the loaded vphysics module: the same instance the engine and server use.
-		IPhysicsSurfaceProps *ResolveSurfaceProps()
-		{
-			return reinterpret_cast<IPhysicsSurfaceProps *>(ModuleInterface("vphysics", VPHYSICS_SURFACEPROPS_INTERFACE_VERSION));
-		}
 
 		// model path -> vcollide_t* (engine-owned, not freed here).
 		// Props commonly share a model, so cache per name.
@@ -141,11 +85,11 @@ namespace BSPProps
 			bool ShouldHitEntity(IHandleEntity *ent, int) override
 			{
 				// Static props normally skip the filter. Guarded anyway: they are not IServerUnknown.
-				if (g_staticpropmgr && g_staticpropmgr->IsStaticProp(ent))
+				if (EngineIfaces::StaticPropMgr() && EngineIfaces::StaticPropMgr()->IsStaticProp(ent))
 				{
 					return true;
 				}
-				if (!g_modelinfo)
+				if (!EngineIfaces::ModelInfo())
 				{
 					return false;
 				}
@@ -172,13 +116,13 @@ namespace BSPProps
 				return it->second;
 			}
 			vcollide_t *vc = nullptr;
-			const model_t *m = FindOrLoadModel(name);
+			const model_t *m = EngineIfaces::FindOrLoadModel(name);
 			if (m == nullptr)
 			{
 				g_vcollideCache[name] = nullptr;
 				return nullptr;
 			}
-			vc = g_modelinfo->GetVCollide(m);
+			vc = EngineIfaces::ModelInfo()->GetVCollide(m);
 			// solidCount is a 15-bit field, reject absurd values / null array so a bogus vcollide can't drive the trace loop off into garbage.
 			if (vc && (vc->solidCount == 0 || vc->solidCount > 64 || !vc->solids))
 			{
@@ -190,37 +134,8 @@ namespace BSPProps
 
 	} // namespace
 
-	// Resolve a server-module global interface pointer via gamedata.
-	// The address IS the variable's location, so deref once.
-	template<typename T>
-	static T *ResolveGlobal(IGameConfig *gc, const char *key)
-	{
-		void *addr = nullptr;
-		if (gc->GetAddress(key, &addr) && addr)
-		{
-			return *reinterpret_cast<T **>(addr);
-		}
-		return nullptr;
-	}
-
 	bool Init(IGameConfig *gc, char *err, size_t errLen)
 	{
-		g_modelinfo = nullptr;
-		g_physcollision = nullptr;
-		g_enginetrace = nullptr;
-		g_staticpropmgr = nullptr;
-		if (!gc)
-		{
-			std::snprintf(err, errLen, "no gameconf");
-			return false;
-		}
-		g_modelinfo = ResolveGlobal<IVModelInfo>(gc, "modelinfo");
-		g_physcollision = ResolveGlobal<IPhysicsCollision>(gc, "physcollision");
-		g_enginetrace = ResolveGlobal<IEngineTrace>(gc, "enginetrace");
-		g_staticpropmgr = ResolveGlobal<IStaticPropMgrServer>(gc, "staticpropmgr");
-		// Stays null (friction natives disabled) if vphysics isn't mapped yet. SurfaceProps() retries lazily.
-		g_physprops = ResolveSurfaceProps();
-
 		// surfacedata_t::game.* offsets (see decl). Decimal in gamedata.
 		OFF_SD_MAXSPEED = BSPUtil::GetKeyInt(gc, "surfacedata_maxspeedfactor", 0x50);
 		OFF_SD_JUMP = BSPUtil::GetKeyInt(gc, "surfacedata_jumpfactor", 0x54);
@@ -229,14 +144,13 @@ namespace BSPProps
 
 		// Runtime prop-hull path (enginetrace + staticpropmgr) handles autocombine maps.
 		// Vcollide path (modelinfo + physcollision) is the by-name fallback. Succeed if either pair resolved.
-		bool sweepReady = g_enginetrace && g_staticpropmgr;
-		bool vcollReady = g_modelinfo && g_physcollision;
-		if (!sweepReady && !vcollReady)
+		if (!SweepReady() && !Ready())
 		{
 			std::snprintf(err, errLen,
 						  "no interfaces resolved (modelinfo=%d physcollision=%d "
 						  "enginetrace=%d staticpropmgr=%d)",
-						  g_modelinfo != nullptr, g_physcollision != nullptr, g_enginetrace != nullptr, g_staticpropmgr != nullptr);
+						  EngineIfaces::ModelInfo() != nullptr, EngineIfaces::PhysCollision() != nullptr, EngineIfaces::EngineTrace() != nullptr,
+						  EngineIfaces::StaticPropMgr() != nullptr);
 			return false;
 		}
 		return true;
@@ -244,12 +158,12 @@ namespace BSPProps
 
 	bool Ready()
 	{
-		return g_modelinfo && g_physcollision;
+		return EngineIfaces::ModelInfo() && EngineIfaces::PhysCollision();
 	}
 
 	bool SweepReady()
 	{
-		return g_enginetrace && g_staticpropmgr;
+		return EngineIfaces::EngineTrace() && EngineIfaces::StaticPropMgr();
 	}
 
 	int Debug(char *buf, size_t buflen)
@@ -259,18 +173,18 @@ namespace BSPProps
 			return 0;
 		}
 		// One deref each: a valid interface ptr -> vtable ptr. Garbage here = bad sig.
-		uintptr_t mi = reinterpret_cast<uintptr_t>(g_modelinfo);
-		uintptr_t pc = reinterpret_cast<uintptr_t>(g_physcollision);
-		uintptr_t et = reinterpret_cast<uintptr_t>(g_enginetrace);
-		uintptr_t sp = reinterpret_cast<uintptr_t>(g_staticpropmgr);
+		uintptr_t mi = reinterpret_cast<uintptr_t>(EngineIfaces::ModelInfo());
+		uintptr_t pc = reinterpret_cast<uintptr_t>(EngineIfaces::PhysCollision());
+		uintptr_t et = reinterpret_cast<uintptr_t>(EngineIfaces::EngineTrace());
+		uintptr_t sp = reinterpret_cast<uintptr_t>(EngineIfaces::StaticPropMgr());
 		uintptr_t etVt = et ? *reinterpret_cast<uintptr_t *>(et) : 0;
 		uintptr_t spVt = sp ? *reinterpret_cast<uintptr_t *>(sp) : 0;
-		uintptr_t pp = reinterpret_cast<uintptr_t>(g_physprops);
+		uintptr_t pp = reinterpret_cast<uintptr_t>(EngineIfaces::SurfaceProps());
 		return std::snprintf(buf, buflen,
 							 "modelinfo=0x%zx physcollision=0x%zx | enginetrace=0x%zx vtbl=0x%zx | "
 							 "staticpropmgr=0x%zx vtbl=0x%zx | physprops=0x%zx surfaces=%d | props=%d",
 							 (size_t)mi, (size_t)pc, (size_t)et, (size_t)etVt, (size_t)sp, (size_t)spVt, (size_t)pp,
-							 g_physprops ? g_physprops->SurfacePropCount() : 0, BSPLumps::StaticPropCount());
+							 EngineIfaces::SurfaceProps() ? EngineIfaces::SurfaceProps()->SurfacePropCount() : 0, BSPLumps::StaticPropCount());
 	}
 
 	void OnMapClear()
@@ -285,34 +199,16 @@ namespace BSPProps
 	void Shutdown()
 	{
 		g_vcollideCache.clear();
-		g_modelinfo = nullptr;
-		g_physcollision = nullptr;
-		g_enginetrace = nullptr;
-		g_staticpropmgr = nullptr;
-		g_physprops = nullptr;
 	}
-
-	namespace
-	{
-		// Lazy accessor: resolve on first use if Init ran before vphysics was mapped.
-		IPhysicsSurfaceProps *SurfaceProps()
-		{
-			if (!g_physprops)
-			{
-				g_physprops = ResolveSurfaceProps();
-			}
-			return g_physprops;
-		}
-	} // namespace
 
 	bool SurfacePropsReady()
 	{
-		return SurfaceProps() != nullptr;
+		return EngineIfaces::SurfaceProps() != nullptr;
 	}
 
 	int SurfacePropCount()
 	{
-		IPhysicsSurfaceProps *sp = SurfaceProps();
+		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
 		return sp ? sp->SurfacePropCount() : 0;
 	}
 
@@ -323,7 +219,7 @@ namespace BSPProps
 			return 0;
 		}
 		buf[0] = '\0';
-		IPhysicsSurfaceProps *sp = SurfaceProps();
+		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
 		if (!sp || idx < 0 || idx >= sp->SurfacePropCount())
 		{
 			return 0;
@@ -333,19 +229,12 @@ namespace BSPProps
 		{
 			return 0;
 		}
-		int n = 0;
-		while (n < maxlen - 1 && name[n])
-		{
-			buf[n] = name[n];
-			++n;
-		}
-		buf[n] = '\0';
-		return n;
+		return BSPUtil::CopyString(buf, maxlen, name);
 	}
 
 	int SurfacePropIndex(const char *name)
 	{
-		IPhysicsSurfaceProps *sp = SurfaceProps();
+		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
 		if (!sp || !name)
 		{
 			return -1;
@@ -360,7 +249,7 @@ namespace BSPProps
 		maxSpeedFactor = jumpFactor = 0.0f;
 		material = 0;
 		climbable = false;
-		IPhysicsSurfaceProps *sp = SurfaceProps();
+		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
 		if (!sp || idx < 0 || idx >= sp->SurfacePropCount())
 		{
 			return false;
@@ -386,7 +275,7 @@ namespace BSPProps
 
 	const void *SurfacePropAddress(int idx)
 	{
-		IPhysicsSurfaceProps *sp = SurfaceProps();
+		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
 		if (!sp || idx < 0 || idx >= sp->SurfacePropCount())
 		{
 			return nullptr;
@@ -401,7 +290,7 @@ namespace BSPProps
 			return 0;
 		}
 		buf[0] = '\0';
-		IPhysicsSurfaceProps *sp = SurfaceProps();
+		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
 		if (!sp || idx < 0 || idx >= sp->SurfacePropCount())
 		{
 			return 0;
@@ -476,7 +365,7 @@ namespace BSPProps
 		}
 
 		CUtlVector<ICollideable *> props;
-		g_staticpropmgr->GetAllStaticPropsInAABB(boxMin, boxMax, &props);
+		EngineIfaces::StaticPropMgr()->GetAllStaticPropsInAABB(boxMin, boxMax, &props);
 		if (props.Count() == 0)
 		{
 			return 0;
@@ -500,7 +389,7 @@ namespace BSPProps
 			tr.fraction = 1.0f;
 			tr.startsolid = false;
 			tr.allsolid = false;
-			g_enginetrace->ClipRayToCollideable(ray, MASK_PLAYERSOLID, c, &tr);
+			EngineIfaces::EngineTrace()->ClipRayToCollideable(ray, MASK_PLAYERSOLID, c, &tr);
 			if (tr.fraction >= 1.0f && !tr.startsolid)
 			{
 				continue; // this prop wasn't touched
@@ -541,7 +430,7 @@ namespace BSPProps
 			outSurfName[0] = '\0';
 		}
 
-		if (!g_enginetrace)
+		if (!EngineIfaces::EngineTrace())
 		{
 			return -1;
 		}
@@ -560,12 +449,12 @@ namespace BSPProps
 		if (hitEntities)
 		{
 			BrushEntityFilter filter;
-			g_enginetrace->TraceRay(ray, mask, &filter, &tr);
+			EngineIfaces::EngineTrace()->TraceRay(ray, mask, &filter, &tr);
 		}
 		else
 		{
 			WorldPropsFilter filter;
-			g_enginetrace->TraceRay(ray, mask, &filter, &tr);
+			EngineIfaces::EngineTrace()->TraceRay(ray, mask, &filter, &tr);
 		}
 
 		SetHit(tr, outFraction, outEndPos, outNormal);
@@ -596,14 +485,7 @@ namespace BSPProps
 
 		if (outSurfName && surfNameLen > 0)
 		{
-			const char *name = tr.surface.name ? tr.surface.name : "";
-			int n = 0;
-			while (n < surfNameLen - 1 && name[n])
-			{
-				outSurfName[n] = name[n];
-				++n;
-			}
-			outSurfName[n] = '\0';
+			BSPUtil::CopyString(outSurfName, surfNameLen, tr.surface.name ? tr.surface.name : "");
 		}
 
 		return hit ? 1 : 0;
@@ -614,6 +496,31 @@ namespace BSPProps
 	{
 		SetMiss(end, outFraction, outEndPos, outNormal);
 		outStartSolid = false;
+
+		// The engine scales the vcollide (CM_VCollideForModel): clip the runtime prop, same index as the lump's.
+		if (BSPLumps::StaticPropScale(propIdx) != 1.0f)
+		{
+			ICollideable *c = SweepReady() ? StaticProp(propIdx) : nullptr;
+			if (!c)
+			{
+				return -1;
+			}
+			Ray_t ray;
+			ray.Init(Vector(start[0], start[1], start[2]), Vector(end[0], end[1], end[2]), Vector(mins[0], mins[1], mins[2]),
+					 Vector(maxs[0], maxs[1], maxs[2]));
+			CGameTrace tr;
+			tr.fraction = 1.0f;
+			tr.startsolid = false;
+			tr.allsolid = false;
+			EngineIfaces::EngineTrace()->ClipRayToCollideable(ray, MASK_SOLID, c, &tr);
+			outStartSolid = tr.startsolid;
+			if (tr.fraction >= 1.0f)
+			{
+				return 0;
+			}
+			SetHit(tr, outFraction, outEndPos, outNormal);
+			return 1;
+		}
 
 		if (!Ready())
 		{
@@ -647,7 +554,7 @@ namespace BSPProps
 		tr.fraction = 1.0f;
 		tr.startsolid = false;
 		tr.allsolid = false;
-		g_physcollision->TraceBox(vstart, vend, vmins, vmaxs, vc->solids[0], vorg, vang, &tr);
+		EngineIfaces::PhysCollision()->TraceBox(vstart, vend, vmins, vmaxs, vc->solids[0], vorg, vang, &tr);
 		outStartSolid = tr.startsolid;
 		if (tr.fraction >= 1.0f)
 		{
@@ -660,14 +567,14 @@ namespace BSPProps
 	// Runtime (post-combine) static props, via IStaticPropMgr + ICollideable
 	int RtCount()
 	{
-		if (!g_staticpropmgr)
+		if (!EngineIfaces::StaticPropMgr())
 		{
 			return 0;
 		}
 		if (g_rtPropCount < 0)
 		{
 			CUtlVector<ICollideable *> props;
-			g_staticpropmgr->GetAllStaticProps(&props);
+			EngineIfaces::StaticPropMgr()->GetAllStaticProps(&props);
 			g_rtPropCount = props.Count();
 		}
 		return g_rtPropCount;
@@ -675,24 +582,13 @@ namespace BSPProps
 
 	namespace
 	{
-		// ICollideable slot 19, past hl2sdk-csgo's last method: the scale the engine traces a prop's vcollide at.
-		float CollisionScale(ICollideable *c)
-		{
-#ifdef _WIN32
-			using Fn = float(__thiscall *)(ICollideable *);
-#else
-			using Fn = float (*)(ICollideable *);
-#endif
-			return (*reinterpret_cast<Fn **>(c))[19](c);
-		}
-
 		ICollideable *RtProp(int idx)
 		{
-			if (!g_staticpropmgr || idx < 0 || idx >= RtCount())
+			if (!EngineIfaces::StaticPropMgr() || idx < 0 || idx >= RtCount())
 			{
 				return nullptr;
 			}
-			return g_staticpropmgr->GetStaticPropByIndex(idx);
+			return EngineIfaces::StaticPropMgr()->GetStaticPropByIndex(idx);
 		}
 
 		void EnsureCollMap()
@@ -705,7 +601,7 @@ namespace BSPProps
 			int n = RtCount();
 			for (int i = 0; i < n; ++i)
 			{
-				ICollideable *c = g_staticpropmgr->GetStaticPropByIndex(i);
+				ICollideable *c = EngineIfaces::StaticPropMgr()->GetStaticPropByIndex(i);
 				if (c)
 				{
 					g_collToIndex[c] = i;
@@ -781,7 +677,7 @@ namespace BSPProps
 		}
 		buf[0] = '\0';
 		ICollideable *c = RtProp(idx);
-		if (!c || !g_modelinfo)
+		if (!c || !EngineIfaces::ModelInfo())
 		{
 			return 0;
 		}
@@ -790,24 +686,17 @@ namespace BSPProps
 		{
 			return 0;
 		}
-		const char *name = g_modelinfo->GetModelName(m);
+		const char *name = EngineIfaces::ModelInfo()->GetModelName(m);
 		if (!name)
 		{
 			return 0;
 		}
-		int n = 0;
-		while (n < maxlen - 1 && name[n])
-		{
-			buf[n] = name[n];
-			++n;
-		}
-		buf[n] = '\0';
-		return n;
+		return BSPUtil::CopyString(buf, maxlen, name);
 	}
 
 	int PropAtRay(const float start[3], const float end[3])
 	{
-		if (!g_enginetrace || !g_staticpropmgr)
+		if (!EngineIfaces::EngineTrace() || !EngineIfaces::StaticPropMgr())
 		{
 			return -1;
 		}
@@ -820,7 +709,7 @@ namespace BSPProps
 		WorldPropsFilter filter;
 		CGameTrace tr;
 		tr.fraction = 1.0f;
-		g_enginetrace->TraceRay(ray, MASK_SOLID, &filter, &tr);
+		EngineIfaces::EngineTrace()->TraceRay(ray, MASK_SOLID, &filter, &tr);
 		if (!(tr.fraction < 1.0f && tr.surface.name && std::strcmp(tr.surface.name, "**studio**") == 0))
 		{
 			return -1; // hit a brush or nothing
@@ -832,7 +721,7 @@ namespace BSPProps
 		Vector bmin(hp.x - 8.0f, hp.y - 8.0f, hp.z - 8.0f);
 		Vector bmax(hp.x + 8.0f, hp.y + 8.0f, hp.z + 8.0f);
 		CUtlVector<ICollideable *> cands;
-		g_staticpropmgr->GetAllStaticPropsInAABB(bmin, bmax, &cands);
+		EngineIfaces::StaticPropMgr()->GetAllStaticPropsInAABB(bmin, bmax, &cands);
 		ICollideable *best = nullptr;
 		float bestFrac = 2.0f;
 		for (int i = 0; i < cands.Count(); ++i)
@@ -844,7 +733,7 @@ namespace BSPProps
 			}
 			CGameTrace ct;
 			ct.fraction = 1.0f;
-			g_enginetrace->ClipRayToCollideable(ray, MASK_SOLID, c, &ct);
+			EngineIfaces::EngineTrace()->ClipRayToCollideable(ray, MASK_SOLID, c, &ct);
 			if (ct.fraction < bestFrac)
 			{
 				bestFrac = ct.fraction;
@@ -875,25 +764,25 @@ namespace BSPProps
 		}
 		const model_t *m = c->GetCollisionModel();
 		int solid = (int)c->GetSolid();
-		const char *mdl = (m && g_modelinfo) ? g_modelinfo->GetModelName(m) : nullptr;
-		vcollide_t *vc = (m && g_modelinfo) ? g_modelinfo->GetVCollide(m) : nullptr;
+		const char *mdl = (m && EngineIfaces::ModelInfo()) ? EngineIfaces::ModelInfo()->GetModelName(m) : nullptr;
+		vcollide_t *vc = (m && EngineIfaces::ModelInfo()) ? EngineIfaces::ModelInfo()->GetVCollide(m) : nullptr;
 		int solidCount = vc ? (int)vc->solidCount : -1;
 		// Run CreateDebugMesh on the first solid to confirm the full mesh pipeline.
 		int vertCount = -1;
-		if (vc && vc->solidCount > 0 && vc->solids && vc->solids[0] && g_physcollision)
+		if (vc && vc->solidCount > 0 && vc->solids && vc->solids[0] && EngineIfaces::PhysCollision())
 		{
 			Vector *verts = nullptr;
-			vertCount = g_physcollision->CreateDebugMesh(vc->solids[0], &verts);
+			vertCount = EngineIfaces::PhysCollision()->CreateDebugMesh(vc->solids[0], &verts);
 			if (verts)
 			{
-				g_physcollision->DestroyDebugMesh(vertCount, verts);
+				EngineIfaces::PhysCollision()->DestroyDebugMesh(vertCount, verts);
 			}
 		}
 		return std::snprintf(buf, buflen,
 							 "prop %d: model=%p solid=%d vcollide=%p solidCount=%d solid0verts=%d "
 							 "tris=%d scale=%g model='%s'",
-							 idx, (void *)m, solid, (void *)vc, solidCount, vertCount, vertCount > 0 ? vertCount / 3 : 0, CollisionScale(c),
-							 mdl ? mdl : "");
+							 idx, (void *)m, solid, (void *)vc, solidCount, vertCount, vertCount > 0 ? vertCount / 3 : 0,
+							 EngineIfaces::CollisionScale(c), mdl ? mdl : "");
 	}
 
 	// Collision mesh (world-space triangles), via CreateDebugMesh
@@ -934,17 +823,17 @@ namespace BSPProps
 			else
 			{
 				const model_t *model = c->GetCollisionModel();
-				vcollide_t *vc = (model && g_modelinfo) ? g_modelinfo->GetVCollide(model) : nullptr;
-				if (vc && vc->solidCount > 0 && vc->solids && vc->solids[0] && g_physcollision)
+				vcollide_t *vc = (model && EngineIfaces::ModelInfo()) ? EngineIfaces::ModelInfo()->GetVCollide(model) : nullptr;
+				if (vc && vc->solidCount > 0 && vc->solids && vc->solids[0] && EngineIfaces::PhysCollision())
 				{
 					// The engine traces the first solid only; a scale of 0 or less means unscaled.
-					float scale = CollisionScale(c);
+					float scale = EngineIfaces::CollisionScale(c);
 					if (scale <= 0.0f)
 					{
 						scale = 1.0f;
 					}
 					Vector *verts = nullptr;
-					int n = g_physcollision->CreateDebugMesh(vc->solids[0], &verts);
+					int n = EngineIfaces::PhysCollision()->CreateDebugMesh(vc->solids[0], &verts);
 					for (int i = 0; verts && i + 2 < n; i += 3)
 					{
 						Vector a, b, cc;
@@ -955,7 +844,7 @@ namespace BSPProps
 					}
 					if (verts)
 					{
-						g_physcollision->DestroyDebugMesh(n, verts);
+						EngineIfaces::PhysCollision()->DestroyDebugMesh(n, verts);
 					}
 					return;
 				}
@@ -1042,7 +931,7 @@ namespace BSPProps
 	float NearestTri(const float pos[3], float maxDist, int &outPropIdx, float outNormal[3], float v0[3], float v1[3], float v2[3])
 	{
 		outPropIdx = -1;
-		if (!g_staticpropmgr || !g_physcollision)
+		if (!EngineIfaces::StaticPropMgr() || !EngineIfaces::PhysCollision())
 		{
 			return -1.0f;
 		}
@@ -1051,7 +940,7 @@ namespace BSPProps
 		Vector bmin(p.x - maxDist, p.y - maxDist, p.z - maxDist);
 		Vector bmax(p.x + maxDist, p.y + maxDist, p.z + maxDist);
 		CUtlVector<ICollideable *> cands;
-		g_staticpropmgr->GetAllStaticPropsInAABB(bmin, bmax, &cands);
+		EngineIfaces::StaticPropMgr()->GetAllStaticPropsInAABB(bmin, bmax, &cands);
 		if (cands.Count() == 0)
 		{
 			return -1.0f;
@@ -1116,21 +1005,6 @@ namespace BSPProps
 			outNormal[0] = outNormal[1] = outNormal[2] = 0.0f;
 		}
 		return std::sqrt(bestSq);
-	}
-
-	IEngineTrace *EngineTrace()
-	{
-		return g_enginetrace;
-	}
-
-	IStaticPropMgrServer *StaticPropMgr()
-	{
-		return g_staticpropmgr;
-	}
-
-	IVModelInfo *ModelInfo()
-	{
-		return g_modelinfo;
 	}
 
 } // namespace BSPProps

@@ -185,6 +185,20 @@
                 "linux"     "304161"
                 "windows"   "304169"
             }
+
+            // vtable slots of server-side engine interfaces that hl2sdk-csgo's headers don't place right (CS:GO 740):
+            // IVModelInfo lacks a method after GetAnimBlock, and on Linux the float GetVCollide overloads sit near the end.
+            "IVModelInfo::FindOrLoadModel"
+            {
+                "linux"     "42"
+                "windows"   "43"
+            }
+            // Past the SDK's last method.
+            "ICollideable::GetCollisionScale"
+            {
+                "linux"     "19"
+                "windows"   "19"
+            }
         }
 
         "Keys"

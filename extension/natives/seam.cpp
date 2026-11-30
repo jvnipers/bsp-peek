@@ -1,7 +1,19 @@
 #include "natives.h"
 #include "bsp_seam.h"
 #include "bsp_overlay.h"
+#include <cmath>
 #include <vector>
+
+// A NaN never matches a pass: each start would add one.
+static bool ValidValues(IPluginContext *pCtx, const float v[4])
+{
+	if (v[0] > 0.0f && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]) && std::isfinite(v[3]))
+	{
+		return true;
+	}
+	pCtx->ReportError("values %f %f %f %f: the tick interval must be above 0, all finite", v[0], v[1], v[2], v[3]);
+	return false;
+}
 
 static cell_t SeamCatch(IPluginContext *pCtx, const cell_t *params, bool head)
 {
@@ -81,13 +93,19 @@ cell_t N_SeamCandidates(IPluginContext *pCtx, const cell_t *params)
 	float wall[3], normal[3];
 	cell_to_float3(pCtx, params[1], wall);
 	cell_to_float3(pCtx, params[2], normal);
+	float zMin = sp_ctof(params[3]), zMax = sp_ctof(params[4]);
+	// The scan traces every unit in between.
+	if (!(zMax - zMin <= 2048.0f))
+	{
+		return pCtx->ThrowNativeError("zMin %f to zMax %f spans over 2048 units", zMin, zMax);
+	}
 	int maxOut = out_len(params[6]);
 	if (maxOut <= 0)
 	{
 		return 0;
 	}
 	std::vector<float> zs(maxOut);
-	int n = BSPSeam::Candidates(wall, normal, sp_ctof(params[3]), sp_ctof(params[4]), zs.data(), maxOut);
+	int n = BSPSeam::Candidates(wall, normal, zMin, zMax, zs.data(), maxOut);
 	cell_t *out;
 	pCtx->LocalToPhysAddr(params[5], &out);
 	for (int i = 0; i < n; i++)
@@ -132,6 +150,10 @@ cell_t N_OverlayStart(IPluginContext *pCtx, const cell_t *params)
 	{
 		values[k] = sp_ctof(v[k]);
 	}
+	if (!ValidValues(pCtx, values))
+	{
+		return 0;
+	}
 	bool hasOrigin = o != pCtx->GetNullRef(SP_NULL_VECTOR);
 	for (int k = 0; hasOrigin && k < 3; ++k)
 	{
@@ -175,6 +197,10 @@ cell_t N_OverlayQueue(IPluginContext *pCtx, const cell_t *params)
 	for (int k = 0; k < 4; ++k)
 	{
 		values[k] = sp_ctof(v[k]);
+	}
+	if (!ValidValues(pCtx, values))
+	{
+		return 0;
 	}
 	BSPOverlay::Queue(values, spacing);
 	return 0;

@@ -34,26 +34,28 @@ namespace
 		}
 		return mapname;
 	}
+
+	char g_failedLumps[128] = {0};
+	char g_failedDisp[128] = {0};
 } // namespace
+
+void ResetLoadFailures()
+{
+	g_failedLumps[0] = '\0';
+	g_failedDisp[0] = '\0';
+}
 
 void EnsureLumpsLoaded()
 {
-	static char s_failedMap[128] = {0};
-	LoadOncePerMap("Lump", s_failedMap, BSPLumps::IsLoaded, BSPLumps::LoadFromMap);
+	LoadOncePerMap("Lump", g_failedLumps, BSPLumps::IsLoaded, BSPLumps::LoadFromMap);
 }
 
 void EnsureDispLoaded()
 {
-	static char s_failedMap[128] = {0};
-	const char *mapname = LoadOncePerMap("Displacement", s_failedMap, BSPDisp::IsLoaded, BSPDisp::EnsureLoaded);
+	const char *mapname = LoadOncePerMap("Displacement", g_failedDisp, BSPDisp::IsLoaded, BSPDisp::EnsureLoaded);
 	if (mapname && BSPDisp::DiskCount() > 0)
 	{
-		static char s_lastReportedMap[128] = {0};
-		if (std::strcmp(s_lastReportedMap, mapname) != 0)
-		{
-			smutils->LogMessage(myself, "Loaded %d displacements for map '%s'", BSPDisp::DiskCount(), mapname);
-			std::strncpy(s_lastReportedMap, mapname, sizeof(s_lastReportedMap) - 1);
-		}
+		smutils->LogMessage(myself, "Loaded %d displacements for map '%s'", BSPDisp::DiskCount(), mapname);
 	}
 }
 

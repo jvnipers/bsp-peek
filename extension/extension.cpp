@@ -4,6 +4,7 @@
 #include "bsp_lumps.h"
 #include "bsp_overlay.h"
 #include "bsp_props.h"
+#include "engine_ifaces.h"
 #include "bsp_seam.h"
 #include <IGameHelpers.h>
 
@@ -36,9 +37,9 @@ bool BSPPeek::SDK_OnLoad(char *error, size_t maxlen, bool late)
 	}
 
 	// Static-prop collision (IVModelInfo + IPhysicsCollision via gamedata addresses).
-	// Non-fatal: stays disabled (TraceHull -> -1) if the addresses aren't resolvable.
+	// Non-fatal: stays disabled (BSP_StaticPropTraceHull, BSP_TraceHull -> -1) if the addresses aren't resolvable.
 	char propErr[256] = {0};
-	if (!BSPProps::Init(gameconf, propErr, sizeof(propErr)))
+	if (!EngineIfaces::Init(gameconf, propErr, sizeof(propErr)) || !BSPProps::Init(gameconf, propErr, sizeof(propErr)))
 	{
 		smutils->LogMessage(myself, "Static-prop collision disabled: %s", propErr);
 	}
@@ -84,6 +85,7 @@ void BSPPeek::SDK_OnUnload()
 	BSPDisp::ShutdownEngine();
 	BSPLumps::Shutdown();
 	BSPProps::Shutdown();
+	EngineIfaces::Shutdown();
 }
 
 void BSPPeek::SDK_OnAllLoaded() {}
@@ -103,6 +105,7 @@ void BSPPeek::OnCoreMapEnd()
 	// The disk loaders skip a map name they already hold, even if its .bsp changed.
 	BSPDisp::Clear();
 	BSPLumps::Clear();
+	ResetLoadFailures();
 }
 
 void BSPPeek::OnCoreMapStart(edict_t *pEdictList, int edictCount, int clientMax)

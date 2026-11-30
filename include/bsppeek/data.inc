@@ -125,6 +125,7 @@ native int  BSP_BrushSideOrder(int brushIdx, char[] buf, int maxlen);
 // for a standing-hull origin on origin + t * along, t in [alongMin, alongMax], at any speed up to speedMax.
 // lowerFirst / upperFirst: speed range where that order occurs, -1.0 if never.
 // Returns a mask of 1 << BSPP_SEAM_*, -1 when the collision tree is unreadable.
+// A native error unless frametime > 0, speedMax >= 0 and alongMin <= alongMax, all finite.
 native int BSP_SeamOrder(int lowerBrush, int upperBrush, const float origin[3], const float along[3],
                          float alongMin, float alongMax, float speedMax, float maxspeed, float frametime,
                          float lowerFirst[2], float upperFirst[2]);
@@ -186,7 +187,7 @@ native bool BSP_CModelOrigin(int idx, float origin[3]);
 // Root BSP node for this submodel's collision tree. -1 if invalid.
 native int  BSP_CModelHeadnode(int idx);
 
-// "High-level" pixelsurf. Searches all brushes whose XY AABB contains samplePos.
+// "High-level" pixelsurf. Searches the player-solid brushes (BSPP_MASK_PLAYERCOLLIDE) whose XY AABB contains samplePos.
 // outLower = brush w/ maxs.z == seamZ, outUpper = brush w/ mins.z == seamZ.
 // Returns true if both found.
 native bool BSP_FindBrushPairAtSeam(const float samplePos[3], float seamZ,

@@ -28,16 +28,11 @@ def Normalize(path):
 def SetArchFlags(compiler):
     if compiler.behavior == "gcc":
         compiler.cflags += ["-fPIC"]
-    elif compiler.like("msvc"):
-        if compiler.target.arch == "x86_64":
-            compiler.defines += ["WIN64"]
 
 
 class ExtensionConfig(object):
     def __init__(self):
-        self.binaries = []
         self.extensions = []
-        self.generated_headers = None
         self.sm_root = None
         self.all_targets = []
         self.target_archs = set()
@@ -95,7 +90,8 @@ class ExtensionConfig(object):
         self.hl2sdk_root = Normalize(self.hl2sdk_root)
 
     def configure(self):
-        allowed_archs = ["x86", "x86_64"]
+        # The SDK libraries AMBuilder links are 32-bit only.
+        allowed_archs = ["x86"]
         if not set(self.target_archs).issubset(allowed_archs):
             raise Exception(
                 "Unknown target architecture: {0}".format(self.target_archs)
@@ -139,9 +135,8 @@ class ExtensionConfig(object):
             "-ffunction-sections",
             "-fdata-sections",
         ]
-        if cxx.target.arch in ["x86", "x86_64"]:
-            # sse2: collide.cpp's double steps must not run on x87.
-            cxx.cflags += ["-msse2"]
+        # sse2: collide.cpp's double steps must not run on x87.
+        cxx.cflags += ["-msse2"]
         cxx.cxxflags += [
             "-fno-threadsafe-statics",
             "-fno-rtti",
@@ -243,11 +238,6 @@ class ExtensionConfig(object):
         else:
             compiler.defines += ["COMPILER_GCC"]
         return binary
-
-    def HL2Library(self, context, name):
-        binary = context.compiler.Library(name)
-        self.ConfigureForExtension(context, binary.compiler)
-        return self.ConfigureForHL2(binary)
 
     def HL2Project(self, context, name):
         project = builder.LibraryProject(name)

@@ -105,6 +105,10 @@ namespace BSPLumps
 	int FindEntityByKeyValue(const char *key, const char *value, int startIdx);
 	// First entity whose targetname matches like the engine: case-insensitive, trailing '*' wildcard. -1 if none.
 	int FindEntityByName(const char *name);
+	// AngleVectors(pushdir) * speed (100 if unset, as CTriggerPush::Spawn). false unless a trigger_push.
+	bool TriggerPushVelocity(int idx, float vel[3]);
+	// Origin of the entity idx's "target" names. false without one.
+	bool EntityTargetOrigin(int idx, float origin[3]);
 
 	// Faces (LUMP_FACES = 7, dface_t = 56 bytes)
 	int FaceCount();
@@ -121,6 +125,8 @@ namespace BSPLumps
 
 	// LeafFaces (LUMP_LEAFFACES = 16, uint16 array)
 	int LeafFacesCount();
+	// From the disk leaf lump (BSPData's leaf index). -1 if invalid.
+	int LeafCluster(int leafIdx);
 	// Face indices of one leaf via on-disk dleaf_t (LUMP_LEAFS = 10). Same leaf index as BSPData. Returns count written.
 	int LeafFaces(int leafIdx, int *outBuf, int maxOut);
 
@@ -163,6 +169,8 @@ namespace BSPLumps
 	float StaticPropForcedFadeScale(int idx);
 	bool StaticPropLightingOrigin(int idx, float out[3]);
 	int StaticPropFlagsEx(int idx);
+	// v11 uniform scale, 1 before.
+	float StaticPropScale(int idx);
 	// BSP leaf indices the prop touches. Returns count written (clamped to maxOut).
 	int StaticPropLeaves(int idx, int *outBuf, int maxOut);
 	// Nearest prop by origin within maxDist (<=0 = unlimited). -1 if none.

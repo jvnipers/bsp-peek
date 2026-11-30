@@ -72,9 +72,8 @@ cell_t N_StaticPropProbe(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	std::vector<char> tmp(maxlen);
-	int n = BSPProps::ProbeMesh(params[1], tmp.data(), maxlen);
-	pCtx->StringToLocal(params[2], maxlen, tmp.data());
-	return n;
+	BSPProps::ProbeMesh(params[1], tmp.data(), maxlen);
+	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
 }
 
 cell_t N_StaticPropTriCount(IPluginContext *, const cell_t *params)

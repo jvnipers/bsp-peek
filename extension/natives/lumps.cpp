@@ -1,10 +1,8 @@
 #include "natives.h"
 #include "bsp_data.h"
 #include "bsp_lumps.h"
-#include <cmath>
+#include "mathlib/mathlib.h"
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <vector>
 
 // BSP file lump natives
@@ -195,8 +193,8 @@ cell_t N_FaceMaterialName(IPluginContext *pCtx, const cell_t *params)
 cell_t N_LeafVisible(IPluginContext *, const cell_t *params)
 {
 	EnsureLumpsLoaded();
-	int ca = BSPData::LeafCluster(params[1]);
-	int cb = BSPData::LeafCluster(params[2]);
+	int ca = BSPLumps::LeafCluster(params[1]);
+	int cb = BSPLumps::LeafCluster(params[2]);
 	if (ca < 0 || cb < 0)
 	{
 		return 0;
@@ -676,7 +674,7 @@ cell_t N_WaterSurfaceZAt(IPluginContext *pCtx, const cell_t *params)
 
 // Brush-entity / trigger helpers (composition over entity + cmodel data)
 
-// World AABB of a brush entity: cmodel (model-local) bounds + entity origin.
+// World AABB of a brush entity: its cmodel bounds turned by its angles, at its origin.
 cell_t N_EntityBrushBounds(IPluginContext *pCtx, const cell_t *params)
 {
 	EnsureLumpsLoaded();
@@ -687,11 +685,33 @@ cell_t N_EntityBrushBounds(IPluginContext *pCtx, const cell_t *params)
 	{
 		float org[3] = {0, 0, 0};
 		BSPLumps::EntityOrigin(params[1], org); // 0 if no "origin" key
-		for (int i = 0; i < 3; ++i)
+		QAngle ang(0.0f, 0.0f, 0.0f);
+		char buf[64];
+		if (BSPLumps::EntityKeyValue(params[1], "angles", buf, sizeof(buf)) > 0)
+		{
+			std::sscanf(buf, "%f %f %f", &ang.x, &ang.y, &ang.z);
+		}
+		if (ang.x != 0.0f || ang.y != 0.0f || ang.z != 0.0f)
 		{
 			// Undo the engine's 1-unit cmodel padding.
-			mins[i] += org[i] + 1.0f;
-			maxs[i] += org[i] - 1.0f;
+			matrix3x4_t xf;
+			AngleMatrix(ang, Vector(org[0], org[1], org[2]), xf);
+			Vector lo, hi;
+			TransformAABB(xf, Vector(mins[0] + 1.0f, mins[1] + 1.0f, mins[2] + 1.0f), Vector(maxs[0] - 1.0f, maxs[1] - 1.0f, maxs[2] - 1.0f), lo, hi);
+			for (int i = 0; i < 3; ++i)
+			{
+				mins[i] = lo[i];
+				maxs[i] = hi[i];
+			}
+		}
+		else
+		{
+			for (int i = 0; i < 3; ++i)
+			{
+				// Undo the engine's 1-unit cmodel padding.
+				mins[i] += org[i] + 1.0f;
+				maxs[i] += org[i] - 1.0f;
+			}
 		}
 	}
 	float3_to_cell(pCtx, params[2], mins);
@@ -699,59 +719,20 @@ cell_t N_EntityBrushBounds(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-// trigger_push applied velocity = AngleVectors(pushdir).forward * speed.
 cell_t N_TriggerPushVelocity(IPluginContext *pCtx, const cell_t *params)
 {
 	EnsureLumpsLoaded();
 	float vel[3] = {0, 0, 0};
-	char cls[64];
-	BSPLumps::EntityClassname(params[1], cls, sizeof(cls));
-	if (std::strcmp(cls, "trigger_push") != 0)
-	{
-		float3_to_cell(pCtx, params[2], vel);
-		return 0;
-	}
-	char buf[64];
-	float pitch = 0, yaw = 0, roll = 0;
-	if (BSPLumps::EntityKeyValue(params[1], "pushdir", buf, sizeof(buf)) > 0)
-	{
-		std::sscanf(buf, "%f %f %f", &pitch, &yaw, &roll);
-	}
-	float speed = 0.0f;
-	if (BSPLumps::EntityKeyValue(params[1], "speed", buf, sizeof(buf)) > 0)
-	{
-		speed = (float)std::atof(buf);
-	}
-	if (speed == 0.0f)
-	{
-		speed = 100.0f; // CTriggerPush::Spawn
-	}
-	// AngleVectors forward (pitch, yaw): matches the engine's push direction.
-	const float d2r = 3.14159265358979323846f / 180.0f;
-	float sp = std::sin(pitch * d2r), cp = std::cos(pitch * d2r);
-	float sy = std::sin(yaw * d2r), cy = std::cos(yaw * d2r);
-	vel[0] = cp * cy * speed;
-	vel[1] = cp * sy * speed;
-	vel[2] = -sp * speed;
+	bool ok = BSPLumps::TriggerPushVelocity(params[1], vel);
 	float3_to_cell(pCtx, params[2], vel);
-	return 1;
+	return ok ? 1 : 0;
 }
 
-// Origin of the entity targeted by entIdx's "target" key (teleport dest etc.).
 cell_t N_EntityTargetOrigin(IPluginContext *pCtx, const cell_t *params)
 {
 	EnsureLumpsLoaded();
 	float origin[3] = {0, 0, 0};
-	char target[128];
-	bool ok = false;
-	if (BSPLumps::EntityKeyValue(params[1], "target", target, sizeof(target)) > 0)
-	{
-		int dest = BSPLumps::FindEntityByName(target);
-		if (dest >= 0)
-		{
-			ok = BSPLumps::EntityOrigin(dest, origin);
-		}
-	}
+	bool ok = BSPLumps::EntityTargetOrigin(params[1], origin);
 	float3_to_cell(pCtx, params[2], origin);
 	return ok ? 1 : 0;
 }

@@ -67,7 +67,7 @@ native int   BSP_VisClusterCount();
 // PVS check: is cluster 'other' potentially visible from cluster 'cluster'?
 // Uses BSP_LeafCluster to convert leaf -> cluster. false if either OOB or no vis.
 native bool  BSP_ClusterVisible(int cluster, int other);
-// PVS check by leaf: wraps BSP_LeafCluster(a/b) + BSP_ClusterVisible.
+// PVS check by leaf: the leaves' clusters from the BSP file's leaf lump + BSP_ClusterVisible.
 // false if either leaf has no cluster (cluster == -1) or no vis data.
 native bool  BSP_LeafVisible(int leafA, int leafB);
 
@@ -200,7 +200,7 @@ native float BSP_WaterSurfaceZAt(const float pos[3]);
 // Convenience over the entity + cmodel accessors for the common routing cases (trigger volumes, movers, ladders).
 
 // World AABB of a brush entity (any "model" == "*N" ent: triggers, func_door, func_brush, func_ladder...).
-// Chains EntityModelIndex -> CModelBounds + origin (engine padding removed, "angles" not applied).
+// Chains EntityModelIndex -> CModelBounds (engine padding removed), turned by "angles" and moved to "origin" as the engine places it.
 // false if entIdx isn't a brush-model entity.
 native bool  BSP_EntityBrushBounds(int entIdx, float mins[3], float maxs[3]);
 // Applied push velocity of a trigger_push: AngleVectors(pushdir) * speed (a missing or 0 speed is 100, as in the engine).
