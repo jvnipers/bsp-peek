@@ -39,36 +39,4 @@ For **Natives** see: [bsppeek.inc](/include/bsppeek.inc), which includes the top
 
 ## Build
 
-### Sources
-
-Building the project requires:
-
-- The repo to be cloned recursively (with submodules)
-- SourceMod and Metamod:Source cloned at the repo root:
-
-```bash
-git clone --recursive https://github.com/jvnipers/bsp-peek
-cd bsp-peek
-git clone --recursive --depth 1 --branch 1.12-dev https://github.com/alliedmodders/sourcemod
-git clone --depth 1 --branch 1.12-dev https://github.com/alliedmodders/metamod-source
-```
-
-### Docker
-
-```bash
-docker compose run --rm build
-```
-
-### Native
-
-```bash
-mkdir -p build && cd build
-python ../configure.py --enable-optimize --targets=x86
-ambuild
-```
-
-Required toolchain:
-
-- **Windows**: Visual Studio Build Tools 2019+
-- **Linux**: clang or gcc, with 32-bit libc and libstdc++ dev packages (`g++-multilib`, or `libc6-dev:i386 libstdc++-<ver>-dev:i386`)
-- Both: Python 3.9+ and AMBuild 2.2+
+See [BUILDING.md](/BUILDING.md).
