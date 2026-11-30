@@ -2,11 +2,3 @@
 	path = hl2sdk-csgo
 	url = https://github.com/alliedmodders/hl2sdk
 	branch = csgo
-[submodule "sourcemod"]
-	path = sourcemod
-	url = https://github.com/alliedmodders/sourcemod
-	branch = 1.12-dev
-[submodule "metamod-source"]
-	path = metamod-source
-	url = https://github.com/alliedmodders/metamod-source
-	branch = 1.12-dev

@@ -39,6 +39,20 @@ For **Natives** see: [bsppeek.inc](/include/bsppeek.inc), which includes the top
 
 ## Build
 
+### Sources
+
+Building the project requires:
+
+- The repo to be cloned recursively (with submodules)
+- SourceMod and Metamod:Source cloned at the repo root:
+
+```bash
+git clone --recursive https://github.com/jvnipers/bsp-peek
+cd bsp-peek
+git clone --recursive --depth 1 --branch 1.12-dev https://github.com/alliedmodders/sourcemod
+git clone --depth 1 --branch 1.12-dev https://github.com/alliedmodders/metamod-source
+```
+
 ### Docker
 
 ```bash
