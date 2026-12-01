@@ -4,7 +4,6 @@
 #include "engine_ifaces.h"
 
 #include "const.h"
-#include "mathlib/mathlib.h"
 #include "engine/ICollideable.h"
 #include "engine/IEngineTrace.h"
 #include "engine/IStaticPropMgr.h"

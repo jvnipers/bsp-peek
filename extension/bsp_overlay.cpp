@@ -5,7 +5,6 @@
 #include "bsp_seam_filter.h"
 
 #include "bspflags.h"
-#include "const.h"
 #include "datacache/imdlcache.h"
 #include "engine/IEngineTrace.h"
 #include "gametrace.h"
@@ -16,7 +15,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <list>
 #include <map>
 #include <string>

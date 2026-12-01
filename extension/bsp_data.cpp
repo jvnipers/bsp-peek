@@ -5,8 +5,8 @@
 #include "bspflags.h"
 #include <algorithm>
 #include <atomic>
-#include <cfloat>
-#include <cstdlib>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <thread>

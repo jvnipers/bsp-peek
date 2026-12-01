@@ -3,6 +3,7 @@
 #include "bsp_overlay.h"
 #include "bsp_data.h"
 #include "collide.h"
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
