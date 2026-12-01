@@ -39,7 +39,7 @@ namespace BSPOverlay
 	{
 		constexpr int kFloats = BSPSeam::EDGE_POINT_FLOATS;
 		constexpr float kSlide = 16.0f; // half a hull: how far a point is tested toward its neighbour at a side wall
-		constexpr uint32_t kFormat = 2;
+		constexpr uint32_t kFormat = 1;
 		constexpr int kAllKinds = KIND_PIXELSURF | KIND_HEADSEAM | KIND_TEXTUREBUG | KIND_PIXELWALK | KIND_PIXELWALK_EXACT | KIND_PIXELSURF_WALK_IN;
 		// Per host frame while hibernating, whose every tick sleeps sv_hibernate_ms: a hibernating server answers packets this late.
 		constexpr double kThinkSeconds = 0.25;
