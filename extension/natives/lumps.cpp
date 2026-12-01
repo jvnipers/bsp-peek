@@ -97,7 +97,7 @@ cell_t N_FaceCentroid(IPluginContext *pCtx, const cell_t *params)
 cell_t N_NearestCubemap(IPluginContext *pCtx, const cell_t *params)
 {
 	float pos[3];
-	return FiniteFloat3(pCtx, params[1], "pos", pos) ? BSPLumps::NearestCubemap(pos, MaxDist(params[2])) : -1;
+	return ArgCount(pCtx, params, 2) && FiniteFloat3(pCtx, params[1], "pos", pos) ? BSPLumps::NearestCubemap(pos, MaxDist(params[2])) : -1;
 }
 
 cell_t N_FindEntityByKeyValue(IPluginContext *pCtx, const cell_t *params)

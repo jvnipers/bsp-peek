@@ -26,6 +26,10 @@ cell_t N_SelfTest(IPluginContext *, const cell_t *)
 
 cell_t N_EngineBuild(IPluginContext *pCtx, const cell_t *params)
 {
+	if (!ArgCount(pCtx, params, 3))
+	{
+		return 0;
+	}
 	int serverVersion = 0;
 	cell_t len = StringNative(pCtx, params, 1, 2, [&](char *buf, int maxlen) { return EngineIfaces::EngineBuild(buf, maxlen, serverVersion); });
 	*Phys(pCtx, params[3]) = serverVersion;

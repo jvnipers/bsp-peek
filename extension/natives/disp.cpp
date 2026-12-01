@@ -5,7 +5,7 @@
 cell_t N_DispHeightAt(IPluginContext *pCtx, const cell_t *params)
 {
 	float x, y;
-	if (!FiniteFloat(pCtx, params[1], "x", x) || !FiniteFloat(pCtx, params[2], "y", y))
+	if (!ArgCount(pCtx, params, 4) || !FiniteFloat(pCtx, params[1], "x", x) || !FiniteFloat(pCtx, params[2], "y", y))
 	{
 		return 0;
 	}
@@ -20,7 +20,7 @@ cell_t N_DispHeightAt(IPluginContext *pCtx, const cell_t *params)
 cell_t N_DispNearestTri(IPluginContext *pCtx, const cell_t *params)
 {
 	float pos[3], normal[3], v0[3], v1[3], v2[3];
-	if (!FiniteFloat3(pCtx, params[1], "pos", pos))
+	if (!ArgCount(pCtx, params, 7) || !FiniteFloat3(pCtx, params[1], "pos", pos))
 	{
 		return 0;
 	}

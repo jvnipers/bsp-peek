@@ -233,7 +233,7 @@ cell_t N_BrushSideWinding(IPluginContext *pCtx, const cell_t *params)
 cell_t N_BrushClipBox(IPluginContext *pCtx, const cell_t *params)
 {
 	float start[3], end[3], mins[3], maxs[3];
-	if (!SweepArgs(pCtx, params, 2, start, end, mins, maxs))
+	if (!ArgCount(pCtx, params, 9) || !SweepArgs(pCtx, params, 2, start, end, mins, maxs))
 	{
 		return 0;
 	}

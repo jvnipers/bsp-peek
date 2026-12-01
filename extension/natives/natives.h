@@ -19,6 +19,18 @@ static inline bool SizeArg(IPluginContext *pCtx, cell_t n, const char *what, int
 	return true;
 }
 
+// For natives that gained arguments since 1.8.2: a plugin built against its include passes fewer,
+// and reading past them would write through whatever is next on its stack.
+static inline bool ArgCount(IPluginContext *pCtx, const cell_t *params, int n)
+{
+	if (params[0] >= n)
+	{
+		return true;
+	}
+	pCtx->ThrowNativeError("%d arguments, %d expected: the plugin was built against an older bsppeek.inc", params[0], n);
+	return false;
+}
+
 static inline cell_t *Phys(IPluginContext *pCtx, cell_t addr)
 {
 	cell_t *p = nullptr;
