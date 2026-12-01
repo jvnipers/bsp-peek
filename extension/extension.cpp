@@ -164,6 +164,7 @@ void BSPPeek::OnCoreMapStart(edict_t *pEdictList, int edictCount, int clientMax)
 	{
 		return;
 	}
+	BSPLumps::Loaded();
 	char cacheDir[PLATFORM_MAX_PATH];
 	smutils->BuildPath(Path_SM, cacheDir, sizeof(cacheDir), "data/bsppeek/overlay");
 	BSPOverlay::OnMapStart(mapname, cacheDir);
