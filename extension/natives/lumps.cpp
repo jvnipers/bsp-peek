@@ -1,7 +1,5 @@
 #include "natives.h"
 #include "bsp_lumps.h"
-#include <cstdio>
-#include <vector>
 
 // BSP file lump natives
 cell_t N_BSPVersion(IPluginContext *, const cell_t *)
@@ -21,13 +19,9 @@ cell_t N_LumpInfo(IPluginContext *pCtx, const cell_t *params)
 	EnsureLumpsLoaded();
 	int ofs = 0, len = 0, ver = 0;
 	bool ok = BSPLumps::LumpInfo(params[1], ofs, len, ver);
-	cell_t *outOfs, *outLen, *outVer;
-	pCtx->LocalToPhysAddr(params[2], &outOfs);
-	pCtx->LocalToPhysAddr(params[3], &outLen);
-	pCtx->LocalToPhysAddr(params[4], &outVer);
-	*outOfs = ofs;
-	*outLen = len;
-	*outVer = ver;
+	*phys(pCtx, params[2]) = ofs;
+	*phys(pCtx, params[3]) = len;
+	*phys(pCtx, params[4]) = ver;
 	return ok ? 1 : 0;
 }
 
@@ -46,14 +40,7 @@ cell_t N_EntityRawLen(IPluginContext *, const cell_t *)
 cell_t N_EntityRawCopy(IPluginContext *pCtx, const cell_t *params)
 {
 	EnsureLumpsLoaded();
-	int maxlen = out_len(params[2]);
-	if (maxlen <= 0)
-	{
-		return 0;
-	}
-	std::vector<char> tmp(maxlen);
-	BSPLumps::EntityRawCopy(tmp.data(), maxlen);
-	return string_to_cell(pCtx, params[1], maxlen, tmp.data());
+	return string_native(pCtx, params, 1, 2, [&](char *buf, int maxlen) { BSPLumps::EntityRawCopy(buf, maxlen); });
 }
 
 cell_t N_EntityCount(IPluginContext *, const cell_t *)
@@ -65,14 +52,7 @@ cell_t N_EntityCount(IPluginContext *, const cell_t *)
 cell_t N_EntityClassname(IPluginContext *pCtx, const cell_t *params)
 {
 	EnsureLumpsLoaded();
-	int maxlen = out_len(params[3]);
-	if (maxlen <= 0)
-	{
-		return 0;
-	}
-	std::vector<char> tmp(maxlen);
-	BSPLumps::EntityClassname(params[1], tmp.data(), maxlen);
-	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
+	return string_native(pCtx, params, 2, 3, [&](char *buf, int maxlen) { BSPLumps::EntityClassname(params[1], buf, maxlen); });
 }
 
 cell_t N_EntityOrigin(IPluginContext *pCtx, const cell_t *params)
@@ -87,16 +67,9 @@ cell_t N_EntityOrigin(IPluginContext *pCtx, const cell_t *params)
 cell_t N_EntityKeyValue(IPluginContext *pCtx, const cell_t *params)
 {
 	EnsureLumpsLoaded();
-	int maxlen = out_len(params[4]);
-	if (maxlen <= 0)
-	{
-		return 0;
-	}
 	char *key = nullptr;
 	pCtx->LocalToString(params[2], &key);
-	std::vector<char> tmp(maxlen);
-	BSPLumps::EntityKeyValue(params[1], key, tmp.data(), maxlen, params[5]);
-	return string_to_cell(pCtx, params[3], maxlen, tmp.data());
+	return string_native(pCtx, params, 3, 4, [&](char *buf, int maxlen) { BSPLumps::EntityKeyValue(params[1], key, buf, maxlen, params[5]); });
 }
 
 cell_t N_EntityModelIndex(IPluginContext *, const cell_t *params)
@@ -132,14 +105,7 @@ cell_t N_TexDataCount(IPluginContext *, const cell_t *)
 cell_t N_TexDataMaterialName(IPluginContext *pCtx, const cell_t *params)
 {
 	EnsureLumpsLoaded();
-	int maxlen = out_len(params[3]);
-	if (maxlen <= 0)
-	{
-		return 0;
-	}
-	std::vector<char> tmp(maxlen);
-	BSPLumps::TexDataMaterialName(params[1], tmp.data(), maxlen);
-	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
+	return string_native(pCtx, params, 2, 3, [&](char *buf, int maxlen) { BSPLumps::TexDataMaterialName(params[1], buf, maxlen); });
 }
 
 cell_t N_TexDataReflectivity(IPluginContext *pCtx, const cell_t *params)
@@ -172,14 +138,7 @@ cell_t N_FaceCentroid(IPluginContext *pCtx, const cell_t *params)
 cell_t N_FaceMaterialName(IPluginContext *pCtx, const cell_t *params)
 {
 	EnsureLumpsLoaded();
-	int maxlen = out_len(params[3]);
-	if (maxlen <= 0)
-	{
-		return 0;
-	}
-	std::vector<char> tmp(maxlen);
-	BSPLumps::FaceMaterialName(params[1], tmp.data(), maxlen);
-	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
+	return string_native(pCtx, params, 2, 3, [&](char *buf, int maxlen) { BSPLumps::FaceMaterialName(params[1], buf, maxlen); });
 }
 
 cell_t N_NearestCubemap(IPluginContext *pCtx, const cell_t *params)
@@ -231,11 +190,8 @@ cell_t N_EdgeVertices(IPluginContext *pCtx, const cell_t *params)
 	EnsureLumpsLoaded();
 	int v0 = -1, v1 = -1;
 	bool ok = BSPLumps::EdgeVertices(params[1], v0, v1);
-	cell_t *outV0, *outV1;
-	pCtx->LocalToPhysAddr(params[2], &outV0);
-	pCtx->LocalToPhysAddr(params[3], &outV1);
-	*outV0 = v0;
-	*outV1 = v1;
+	*phys(pCtx, params[2]) = v0;
+	*phys(pCtx, params[3]) = v1;
 	return ok ? 1 : 0;
 }
 
@@ -290,10 +246,10 @@ cell_t N_FaceFirstEdge(IPluginContext *, const cell_t *params)
 	return BSPLumps::FaceFirstEdge(params[1]);
 }
 
-cell_t N_FaceNumEdges(IPluginContext *, const cell_t *params)
+cell_t N_FaceEdgeCount(IPluginContext *, const cell_t *params)
 {
 	EnsureLumpsLoaded();
-	return BSPLumps::FaceNumEdges(params[1]);
+	return BSPLumps::FaceEdgeCount(params[1]);
 }
 
 cell_t N_FaceTexInfo(IPluginContext *, const cell_t *params)
@@ -319,8 +275,7 @@ cell_t N_FaceLightStyles(IPluginContext *pCtx, const cell_t *params)
 	EnsureLumpsLoaded();
 	uint8_t styles[4] = {255, 255, 255, 255};
 	bool ok = BSPLumps::FaceLightStyles(params[1], styles);
-	cell_t *out;
-	pCtx->LocalToPhysAddr(params[2], &out);
+	cell_t *out = phys(pCtx, params[2]);
 	for (int i = 0; i < 4; ++i)
 	{
 		out[i] = styles[i];
@@ -340,29 +295,29 @@ cell_t N_FaceLightOfs(IPluginContext *, const cell_t *params)
 	return BSPLumps::FaceLightOfs(params[1]);
 }
 
-cell_t N_LeafFacesCount(IPluginContext *, const cell_t *)
+cell_t N_LeafFaceCount(IPluginContext *, const cell_t *)
 {
 	EnsureLumpsLoaded();
-	return BSPLumps::LeafFacesCount();
+	return BSPLumps::LeafFaceCount();
 }
 
 cell_t N_LeafFaces(IPluginContext *pCtx, const cell_t *params)
 {
 	EnsureLumpsLoaded();
-	cell_t *buf;
-	pCtx->LocalToPhysAddr(params[2], &buf);
-	int maxOut = out_len(params[3]);
-	if (maxOut <= 0)
+	int max;
+	if (!size_arg(pCtx, params[3], "max", max))
 	{
 		return 0;
 	}
-	std::vector<int> tmp(maxOut);
-	int n = BSPLumps::LeafFaces(params[1], tmp.data(), maxOut);
-	for (int i = 0; i < n; ++i)
-	{
-		buf[i] = tmp[i];
-	}
-	return n;
+	cell_t *out = phys(pCtx, params[2]);
+	return BSPLumps::LeafFaces(params[1],
+							   [&](int i, int face)
+							   {
+								   if (i < max)
+								   {
+									   out[i] = face;
+								   }
+							   });
 }
 
 cell_t N_WorldlightCount(IPluginContext *, const cell_t *)
@@ -531,14 +486,7 @@ cell_t N_StaticPropFlags(IPluginContext *, const cell_t *params)
 cell_t N_StaticPropModelName(IPluginContext *pCtx, const cell_t *params)
 {
 	EnsureLumpsLoaded();
-	int maxlen = out_len(params[3]);
-	if (maxlen <= 0)
-	{
-		return 0;
-	}
-	std::vector<char> tmp(maxlen);
-	BSPLumps::StaticPropModelName(params[1], tmp.data(), maxlen);
-	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
+	return string_native(pCtx, params, 2, 3, [&](char *buf, int maxlen) { BSPLumps::StaticPropModelName(params[1], buf, maxlen); });
 }
 
 cell_t N_StaticPropSkin(IPluginContext *, const cell_t *params)
@@ -552,11 +500,8 @@ cell_t N_StaticPropFadeDist(IPluginContext *pCtx, const cell_t *params)
 	EnsureLumpsLoaded();
 	float mn = 0.0f, mx = 0.0f;
 	bool ok = BSPLumps::StaticPropFadeDist(params[1], mn, mx);
-	cell_t *pMin, *pMax;
-	pCtx->LocalToPhysAddr(params[2], &pMin);
-	pCtx->LocalToPhysAddr(params[3], &pMax);
-	*pMin = sp_ftoc(mn);
-	*pMax = sp_ftoc(mx);
+	*phys(pCtx, params[2]) = sp_ftoc(mn);
+	*phys(pCtx, params[3]) = sp_ftoc(mx);
 	return ok ? 1 : 0;
 }
 
@@ -584,20 +529,26 @@ cell_t N_StaticPropFlagsEx(IPluginContext *, const cell_t *params)
 cell_t N_StaticPropLeaves(IPluginContext *pCtx, const cell_t *params)
 {
 	EnsureLumpsLoaded();
-	int maxOut = out_len(params[3]);
-	if (maxOut <= 0)
+	int max;
+	if (!size_arg(pCtx, params[3], "max", max))
 	{
 		return 0;
 	}
-	cell_t *out;
-	pCtx->LocalToPhysAddr(params[2], &out);
-	std::vector<int> tmp(maxOut);
-	int n = BSPLumps::StaticPropLeaves(params[1], tmp.data(), maxOut);
-	for (int i = 0; i < n; ++i)
-	{
-		out[i] = tmp[i];
-	}
-	return n;
+	cell_t *out = phys(pCtx, params[2]);
+	return BSPLumps::StaticPropLeaves(params[1],
+									  [&](int i, int leaf)
+									  {
+										  if (i < max)
+										  {
+											  out[i] = leaf;
+										  }
+									  });
+}
+
+cell_t N_StaticPropScale(IPluginContext *, const cell_t *params)
+{
+	EnsureLumpsLoaded();
+	return sp_ftoc(BSPLumps::StaticPropScale(params[1]));
 }
 
 cell_t N_NearestStaticProp(IPluginContext *pCtx, const cell_t *params)
@@ -609,7 +560,7 @@ cell_t N_NearestStaticProp(IPluginContext *pCtx, const cell_t *params)
 }
 
 // Leaf water data
-cell_t N_LeafWaterCount(IPluginContext *pCtx, const cell_t *params)
+cell_t N_LeafWaterCount(IPluginContext *, const cell_t *)
 {
 	EnsureLumpsLoaded();
 	return BSPLumps::LeafWaterCount();
@@ -621,13 +572,9 @@ cell_t N_LeafWaterData(IPluginContext *pCtx, const cell_t *params)
 	float surfaceZ, minZ;
 	int texinfo;
 	bool ok = BSPLumps::LeafWaterData(params[1], surfaceZ, minZ, texinfo);
-	cell_t *pSurf, *pMin, *pTex;
-	pCtx->LocalToPhysAddr(params[2], &pSurf);
-	pCtx->LocalToPhysAddr(params[3], &pMin);
-	pCtx->LocalToPhysAddr(params[4], &pTex);
-	*pSurf = sp_ftoc(surfaceZ);
-	*pMin = sp_ftoc(minZ);
-	*pTex = texinfo;
+	*phys(pCtx, params[2]) = sp_ftoc(surfaceZ);
+	*phys(pCtx, params[3]) = sp_ftoc(minZ);
+	*phys(pCtx, params[4]) = texinfo;
 	return ok ? 1 : 0;
 }
 
@@ -713,7 +660,7 @@ extern const sp_nativeinfo_t g_LumpNatives[] = {
 	{"BSP_FaceCount", N_FaceCount},
 	{"BSP_FacePlaneNum", N_FacePlaneNum},
 	{"BSP_FaceFirstEdge", N_FaceFirstEdge},
-	{"BSP_FaceNumEdges", N_FaceNumEdges},
+	{"BSP_FaceEdgeCount", N_FaceEdgeCount},
 	{"BSP_FaceTexInfo", N_FaceTexInfo},
 	{"BSP_FaceDispInfo", N_FaceDispInfo},
 	{"BSP_FaceArea", N_FaceArea},
@@ -721,7 +668,7 @@ extern const sp_nativeinfo_t g_LumpNatives[] = {
 	{"BSP_FaceOrigFace", N_FaceOrigFace},
 	{"BSP_FaceLightOfs", N_FaceLightOfs},
 
-	{"BSP_LeafFacesCount", N_LeafFacesCount},
+	{"BSP_LeafFaceCount", N_LeafFaceCount},
 	{"BSP_LeafFaces", N_LeafFaces},
 
 	{"BSP_WorldlightCount", N_WorldlightCount},
@@ -743,7 +690,7 @@ extern const sp_nativeinfo_t g_LumpNatives[] = {
 	{"BSP_WorldlightTexInfo", N_WorldlightTexInfo},
 	{"BSP_WorldlightOwner", N_WorldlightOwner},
 
-	{"BSP_NumStaticProps", N_StaticPropCount},
+	{"BSP_StaticPropCount", N_StaticPropCount},
 	{"BSP_StaticPropVersion", N_StaticPropVersion},
 	{"BSP_StaticPropOrigin", N_StaticPropOrigin},
 	{"BSP_StaticPropAngles", N_StaticPropAngles},
@@ -755,6 +702,7 @@ extern const sp_nativeinfo_t g_LumpNatives[] = {
 	{"BSP_StaticPropForcedFadeScale", N_StaticPropForcedFadeScale},
 	{"BSP_StaticPropLightingOrigin", N_StaticPropLightingOrigin},
 	{"BSP_StaticPropFlagsEx", N_StaticPropFlagsEx},
+	{"BSP_StaticPropScale", N_StaticPropScale},
 	{"BSP_StaticPropLeaves", N_StaticPropLeaves},
 	{"BSP_NearestStaticProp", N_NearestStaticProp},
 
@@ -763,7 +711,7 @@ extern const sp_nativeinfo_t g_LumpNatives[] = {
 	{"BSP_LeafWaterData", N_LeafWaterData},
 	{"BSP_WaterSurfaceZAt", N_WaterSurfaceZAt},
 
-	// Brush-entity / trigger / ladder helpers
+	// Brush-entity / trigger helpers
 	{"BSP_EntityBrushBounds", N_EntityBrushBounds},
 	{"BSP_TriggerPushVelocity", N_TriggerPushVelocity},
 	{"BSP_EntityTargetOrigin", N_EntityTargetOrigin},

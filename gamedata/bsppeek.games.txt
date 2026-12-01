@@ -105,9 +105,7 @@
                     "read"  "379"
                 }
             }
-            // Trees and bounds were first swapped on both:
-			// probe data shows the VectorAligned alignedbbox_t pattern at the lower address (Win 0x1391CBDC, Linux 0x74A4D0),
-            // as the engine source declares bounds before trees.
+            // Not the bounds store: the alignedbbox_t array is at the lower address (Win 0x1391CBDC, Linux 0x74A4D0).
             "g_pDispCollTrees"
             {
                 "signature" "DispCollTrees_Globals"
@@ -201,8 +199,7 @@
 
         "Keys"
         {
-            // CDispCollTree
-            // (probe[434] bbox matched disk-parse + 1u slop):
+            // CDispCollTree:
             //   0x00  vftable*
             //   0x04  Vector m_mins             (0x04..0x0F)
             //   0x10  int    m_iCounter        (0x10..0x13)
@@ -249,6 +246,8 @@
             "dispcoll_tri_sizeof"     "24"
             "dispcoll_tri_indices"     "0"
             "dispcoll_tri_normal"      "8"
+            // m_aVerts element: Vector.
+            "dispcoll_vert_stride"    "12"
 
             // CCollisionBSPData offsets (x86, MAX_QPATH=96, CRangeValidatedArray<T>=8 bytes = {T* ptr; int count}).
             // cstrike15_src/engine/cmodel_private.h.
@@ -394,6 +393,13 @@
             "cleaf_displiststart"    "12"
             "cleaf_dispcount"        "14"
             "cleaf_sizeof"           "16"  // engine does `shl idx, 4`
+
+            // surfacedata_t::game.* in the live struct: hl2sdk-csgo's header mislocates `game`
+            // (CS:GO's audio block is larger, and surfacegameprops_t has two more floats before `material`).
+            "surfacedata_maxspeedfactor" "80"   // 0x50 float
+            "surfacedata_jumpfactor"     "84"   // 0x54 float
+            "surfacedata_material"       "96"   // 0x60 ushort
+            "surfacedata_climbable"      "98"   // 0x62 byte
         }
     }
 }

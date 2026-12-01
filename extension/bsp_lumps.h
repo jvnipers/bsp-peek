@@ -1,8 +1,11 @@
 #ifndef _INCLUDE_BSPPEEK_BSP_LUMPS_H_
 #define _INCLUDE_BSPPEEK_BSP_LUMPS_H_
 
-#include "smsdk_ext.h"
+#include "bsp_file.h"
 #include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
 
 // BSP file lump readers. Parses on map load, exposes via accessors.
 // Source: BSP file format (LUMP_*).
@@ -10,17 +13,24 @@ namespace BSPLumps
 {
 
 	// Lifecycle
-	void Shutdown();
-	// Reloads all lumps from given .bsp path. Idempotent per mapname.
-	bool LoadFromMap(const char *mapname, const char *bspPath, char *err, size_t errLen);
+	// Reads the lumps of mapname's .bsp at bspPath. No-op while IsLoaded(mapname).
+	bool Load(const char *mapname, const char *bspPath, char *err, size_t errLen);
 	void Clear();
 	bool Loaded();
 	// True if the lumps held are mapname's.
 	bool IsLoaded(const char *mapname);
+	// A lump read raw at load (BSPFile::LUMP_*: models, leaf water, cubemaps, vertexes, edges, surfedges, faces, texinfo,
+	// texdata and its strings, leafs, leaffaces, dispinfo, disp verts), empty otherwise or when not loaded.
+	const std::vector<uint8_t> &Lump(int id);
+	// The loaded file's header and size, nullptr / -1 when not loaded.
+	const BSPFile::Header *Header();
+	int64_t FileSize();
+	// The entity lump's text, without trailing NULs.
+	const std::string &EntityRaw();
 
 	// BSP header
 	int BSPVersion();
-	int BSPRevision(); // map revision (vbsp -version)
+	int BSPRevision(); // map revision
 	// Returns lump file-offset/length/version into out vars. lumpId in [0, 64).
 	bool LumpInfo(int lumpId, int &outOffset, int &outLength, int &outVersion);
 
@@ -75,9 +85,9 @@ namespace BSPLumps
 	// Surfedges (LUMP_SURFEDGES = 13, int32 array)
 	// Signed: positive = edge forward (v[0]→v[1]), negative = edge backward.
 	int SurfedgeCount();
-	int Surfedge(int idx); // raw signed value; 0 if OOB
+	int Surfedge(int idx); // raw signed value; 0 if OOB (edge 0 is never used: its sign could not be told)
 	// Resolves surfedge sign to the "start" vertex of that directed edge.
-	// Use this to enumerate face vertices: loop FaceFirstEdge..+FaceNumEdges.
+	// Use this to enumerate face vertices: loop FaceFirstEdge..+FaceEdgeCount.
 	int SurfedgeVertex(int idx); // vertex index; -1 if OOB
 
 	// Vertexes (LUMP_VERTEXES = 3, Vector[3] per entry)
@@ -86,7 +96,7 @@ namespace BSPLumps
 
 	// compound queries
 
-	// Face vertex at polygon slot [0, FaceNumEdges(faceIdx)).
+	// Face vertex at polygon slot [0, FaceEdgeCount(faceIdx)).
 	// Resolves FirstEdge -> SurfedgeVertex→VertexPos in one call. false if OOB.
 	bool FaceVertex(int faceIdx, int slot, float out[3]);
 	// Average position of all face vertices. false if face invalid or has no edges.
@@ -109,19 +119,20 @@ namespace BSPLumps
 	int FaceCount();
 	int FacePlaneNum(int idx);  // uint16 plane index; -1 if OOB
 	int FaceFirstEdge(int idx); // first surfedge table index
-	int FaceNumEdges(int idx);  // surfedge count for this face
+	int FaceEdgeCount(int idx); // surfedge count for this face
 	int FaceTexInfo(int idx);   // texinfo index (-1 = skip face)
 	int FaceDispInfo(int idx);  // dispinfo index; -1 if not a displacement
 	float FaceArea(int idx);    // precomputed face area
 	// 4 lightstyle indices. 255 = unused
 	bool FaceLightStyles(int idx, uint8_t out[4]);
-	int FaceOrigFace(int idx); // original (pre-split) face; -1 if top-level
+	int FaceOrigFace(int idx); // original (pre-split) face; -1 if OOB
 	int FaceLightOfs(int idx); // byte offset into lighting lump; -1 = no samples
 
 	// LeafFaces (LUMP_LEAFFACES = 16, uint16 array)
-	int LeafFacesCount();
-	// Face indices of one leaf via on-disk dleaf_t (LUMP_LEAFS = 10). Same leaf index as BSPData. Returns count written.
-	int LeafFaces(int leafIdx, int *outBuf, int maxOut);
+	int LeafFaceCount();
+	// each(i, face) for the face indices of one leaf via on-disk dleaf_t (LUMP_LEAFS = 10). Same leaf index as BSPData.
+	// Returns how many.
+	int LeafFaces(int leafIdx, const std::function<void(int, int)> &each);
 
 	// Worldlights (LUMP_WORLDLIGHTS = 15 LDR, LUMP_WORLDLIGHTS_HDR = 54)
 	int WorldlightCount(); // LDR lump if present, else HDR (never both)
@@ -142,7 +153,7 @@ namespace BSPLumps
 	float WorldlightConstantAttn(int idx);                  // +76
 	float WorldlightLinearAttn(int idx);                    // +80
 	float WorldlightQuadraticAttn(int idx);                 // +84
-	int WorldlightFlags(int idx);                           // +88
+	int WorldlightFlags(int idx);                           // +88, -1 if OOB
 	int WorldlightTexInfo(int idx);                         // +92
 	int WorldlightOwner(int idx);                           // +96
 
@@ -164,8 +175,8 @@ namespace BSPLumps
 	int StaticPropFlagsEx(int idx);
 	// v11 uniform scale, 1 before.
 	float StaticPropScale(int idx);
-	// BSP leaf indices the prop touches. Returns count written (clamped to maxOut).
-	int StaticPropLeaves(int idx, int *outBuf, int maxOut);
+	// each(i, leaf) for the BSP leaf indices the prop touches. Returns how many.
+	int StaticPropLeaves(int idx, const std::function<void(int, int)> &each);
 	// Nearest prop by origin within maxDist. -1 if none.
 	int NearestStaticProp(const float pos[3], float maxDist);
 

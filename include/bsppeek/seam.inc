@@ -5,7 +5,7 @@
 
 // Seam, texturebug and pixelwalk tests through movement's trace list, the wall edges to run them on, overlay passes, and brush order.
 // The tests take sv_stepsize as 18. wallNorm and BSP_PixelwalkEnd's along are used flat and normalized:
-// a native error unless finite and at least 0.001 long in x, y.
+// a native error unless finite and at least 0.001 long in x, y. wallPos and endPos must be finite.
 
 // Bits returned by BSP_SeamCatch, BSP_HeadSeamCatch, BSP_TexturebugCatch, BSP_PixelwalkCatch and BSP_PixelwalkEnd.
 #define BSPP_CATCH_STANDING       1
@@ -19,24 +19,24 @@
 // Whether a seam at seamZ catches a player against the wall, by movement's own traces over a grid of arrivals.
 // wallPos: on the face. wallNorm: the face's normal. speed: the range of the catching samples' vertical speeds.
 // start: origin and velocity of the first catch. Returns 0, BSPP_CATCH_* bits, or -1 unavailable.
-native int BSP_SeamCatch(const float wallPos[3], const float wallNorm[3], float seamZ, float frametime, float gravity,
+native int BSP_SeamCatch(const float wallPos[3], const float wallNorm[3], float seamZ, float tickInterval, float gravity,
                          float airaccelerate, float maxspeed, float speed[2], float start[6]);
 
 // BSP_SeamCatch for a rising player's head.
-native int BSP_HeadSeamCatch(const float wallPos[3], const float wallNorm[3], float seamZ, float frametime, float gravity,
+native int BSP_HeadSeamCatch(const float wallPos[3], const float wallNorm[3], float seamZ, float tickInterval, float gravity,
                              float airaccelerate, float maxspeed, float speed[2], float start[6]);
 
 // Sorted heights in zMin..zMax where the wall column changes (brush, displacement, prop collision mesh and brush entity edges,
 // and where a ray into the wall meets another surface), and tops of brush faces leaning back the way the wall faces
-// (ramps, walls leaning back), for BSP_SeamCatch and the other tests. Returns the count.
+// (ramps, walls leaning back), for BSP_SeamCatch and the other tests.
 // It traces every unit from zMin to zMax: a span over 2048 units is a native error.
 native int BSP_SeamCandidates(const float wallPos[3], const float wallNorm[3], float zMin, float zMax, float[] out, int maxOut);
 
 // Whether a box brush's bottom edge at edgeZ gives a falling player a texturebug, by movement's own traces (brush order counts),
-// from a start not within 2u of ground. Needs a world box brush whose bottom is at edgeZ on that face: a fall past it in a tick
-// that started higher stops the same way. A prop's face (anything that collides through vphysics) gives none.
+// from a start not within 2u of ground. Needs a box brush (the world's or an unturned brush entity's) whose bottom is at edgeZ
+// on that face: a fall past it in a tick that started higher stops the same way. A prop's face (anything that collides through vphysics) gives none.
 // Returns BSPP_CATCH_STANDING / BSPP_CATCH_DUCKED bits, or -1 unavailable. info: the brush's height, the smallest gap at the wall.
-native int BSP_TexturebugCatch(const float wallPos[3], const float wallNorm[3], float edgeZ, float frametime, float gravity,
+native int BSP_TexturebugCatch(const float wallPos[3], const float wallNorm[3], float edgeZ, float tickInterval, float gravity,
                                float maxspeed, float info[2]);
 
 // Whether a hull pressed against a wall stands on a strip at edgeZ that it neither stands on nor lands on from 1u up 1u further out (a pixelwalk),
@@ -145,7 +145,8 @@ native void BSP_OverlayQueue(const float values[4], float spacing);
 // for a standing-hull origin on origin + t * along, t in [alongMin, alongMax], at any speed up to speedMax.
 // lowerFirst / upperFirst: speed range where that order occurs, -1.0 if never.
 // Returns a mask of 1 << BSPP_SEAM_*, -1 when the collision tree is unreadable.
-// A native error unless frametime > 0, speedMax >= 0 and alongMin <= alongMax, all finite, and origin and along finite.
-native int  BSP_SeamOrder(int lowerBrush, int upperBrush, const float origin[3], const float along[3],
-                          float alongMin, float alongMax, float speedMax, float maxspeed, float frametime,
-                          float lowerFirst[2], float upperFirst[2]);
+// A native error unless both brushes are brush indices, tickInterval > 0, speedMax 0 to 6062 (sqrt(3) * sv_maxvelocity),
+// alongMin <= alongMax with the sweep (alongMax - alongMin) * |along| at most 2048 units, and all of it finite.
+native int BSP_SeamOrder(int lowerBrush, int upperBrush, const float origin[3], const float along[3],
+                         float alongMin, float alongMax, float speedMax, float maxspeed, float tickInterval,
+                         float lowerFirst[2], float upperFirst[2]);

@@ -45,14 +45,7 @@ cell_t N_RtStaticPropSolidFlags(IPluginContext *, const cell_t *params)
 
 cell_t N_RtStaticPropModelName(IPluginContext *pCtx, const cell_t *params)
 {
-	int maxlen = out_len(params[3]);
-	if (maxlen <= 0)
-	{
-		return 0;
-	}
-	std::vector<char> tmp(maxlen);
-	BSPProps::RtModelName(params[1], tmp.data(), maxlen);
-	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
+	return string_native(pCtx, params, 2, 3, [&](char *buf, int maxlen) { BSPProps::RtModelName(params[1], buf, maxlen); });
 }
 
 cell_t N_RtStaticPropAtRay(IPluginContext *pCtx, const cell_t *params)
@@ -61,18 +54,6 @@ cell_t N_RtStaticPropAtRay(IPluginContext *pCtx, const cell_t *params)
 	cell_to_float3(pCtx, params[1], start);
 	cell_to_float3(pCtx, params[2], end);
 	return BSPProps::PropAtRay(start, end);
-}
-
-cell_t N_RtStaticPropProbe(IPluginContext *pCtx, const cell_t *params)
-{
-	int maxlen = out_len(params[3]);
-	if (maxlen <= 0)
-	{
-		return 0;
-	}
-	std::vector<char> tmp(maxlen);
-	BSPProps::ProbeMesh(params[1], tmp.data(), maxlen);
-	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
 }
 
 cell_t N_RtStaticPropTriCount(IPluginContext *, const cell_t *params)
@@ -97,9 +78,7 @@ cell_t N_RtStaticPropNearestTri(IPluginContext *pCtx, const cell_t *params)
 	int propIdx = -1;
 	float normal[3] = {0, 0, 0}, v0[3] = {0, 0, 0}, v1[3] = {0, 0, 0}, v2[3] = {0, 0, 0};
 	float dist = BSPProps::NearestTri(pos, max_dist(params[2]), propIdx, normal, v0, v1, v2);
-	cell_t *pProp;
-	pCtx->LocalToPhysAddr(params[3], &pProp);
-	*pProp = propIdx;
+	*phys(pCtx, params[3]) = propIdx;
 	float3_to_cell(pCtx, params[4], normal);
 	float3_to_cell(pCtx, params[5], v0);
 	float3_to_cell(pCtx, params[6], v1);
@@ -118,27 +97,11 @@ cell_t N_RtStaticPropHullSweep(IPluginContext *pCtx, const cell_t *params)
 	float frac = 1.0f, endpos[3] = {0, 0, 0}, normal[3] = {0, 0, 0};
 	bool startSolid = false;
 	int rc = BSPProps::HullSweep(start, end, mins, maxs, refZ, frac, endpos, normal, startSolid);
-	cell_t *pFrac, *pSS;
-	pCtx->LocalToPhysAddr(params[6], &pFrac);
-	pCtx->LocalToPhysAddr(params[9], &pSS);
-	*pFrac = sp_ftoc(frac);
+	*phys(pCtx, params[6]) = sp_ftoc(frac);
 	float3_to_cell(pCtx, params[7], endpos);
 	float3_to_cell(pCtx, params[8], normal);
-	*pSS = startSolid ? 1 : 0;
+	*phys(pCtx, params[9]) = startSolid ? 1 : 0;
 	return rc;
-}
-
-cell_t N_StaticPropDebug(IPluginContext *pCtx, const cell_t *params)
-{
-	EnsureLumpsLoaded();
-	int maxlen = out_len(params[2]);
-	if (maxlen <= 0)
-	{
-		return 0;
-	}
-	std::vector<char> tmp(maxlen);
-	BSPProps::Debug(tmp.data(), maxlen);
-	return string_to_cell(pCtx, params[1], maxlen, tmp.data());
 }
 
 cell_t N_StaticPropTraceHull(IPluginContext *pCtx, const cell_t *params)
@@ -152,13 +115,10 @@ cell_t N_StaticPropTraceHull(IPluginContext *pCtx, const cell_t *params)
 	float frac = 1.0f, endpos[3] = {0, 0, 0}, normal[3] = {0, 0, 0};
 	bool startSolid = false;
 	int rc = BSPProps::StaticPropTraceHull(params[1], start, end, mins, maxs, frac, endpos, normal, startSolid);
-	cell_t *pFrac, *pSS;
-	pCtx->LocalToPhysAddr(params[6], &pFrac);
-	pCtx->LocalToPhysAddr(params[9], &pSS);
-	*pFrac = sp_ftoc(frac);
+	*phys(pCtx, params[6]) = sp_ftoc(frac);
 	float3_to_cell(pCtx, params[7], endpos);
 	float3_to_cell(pCtx, params[8], normal);
-	*pSS = startSolid ? 1 : 0;
+	*phys(pCtx, params[9]) = startSolid ? 1 : 0;
 	return rc;
 }
 
@@ -177,63 +137,49 @@ cell_t N_TraceHull(IPluginContext *pCtx, const cell_t *params)
 	bool startSolid = false, allSolid = false;
 	int contents = 0, dispFlags = 0, surfProps = 0, surfFlags = 0, hitType = 0;
 
-	int nameLen = out_len(params[19]);
+	int nameLen;
+	if (!size_arg(pCtx, params[19], "nameLen", nameLen))
+	{
+		return 0;
+	}
 	std::vector<char> nameBuf(nameLen > 0 ? nameLen : 1);
 	nameBuf[0] = '\0';
 
 	int rc = BSPProps::TraceHull(start, end, mins, maxs, mask, hitEntities, frac, endpos, normal, startSolid, allSolid, contents, dispFlags,
 								 planeDist, surfProps, surfFlags, hitType, nameBuf.data(), nameLen);
 
-	cell_t *pFrac, *pStartSolid, *pAllSolid, *pContents, *pDispFlags, *pPlaneDist, *pSurfProps, *pSurfFlags, *pHitType;
-	pCtx->LocalToPhysAddr(params[7], &pFrac);
-	pCtx->LocalToPhysAddr(params[10], &pStartSolid);
-	pCtx->LocalToPhysAddr(params[11], &pAllSolid);
-	pCtx->LocalToPhysAddr(params[12], &pContents);
-	pCtx->LocalToPhysAddr(params[13], &pDispFlags);
-	pCtx->LocalToPhysAddr(params[14], &pPlaneDist);
-	pCtx->LocalToPhysAddr(params[15], &pSurfProps);
-	pCtx->LocalToPhysAddr(params[16], &pSurfFlags);
-	pCtx->LocalToPhysAddr(params[17], &pHitType);
-
-	*pFrac = sp_ftoc(frac);
+	*phys(pCtx, params[7]) = sp_ftoc(frac);
 	float3_to_cell(pCtx, params[8], endpos);
 	float3_to_cell(pCtx, params[9], normal);
-	*pStartSolid = startSolid ? 1 : 0;
-	*pAllSolid = allSolid ? 1 : 0;
-	*pContents = contents;
-	*pDispFlags = dispFlags;
-	*pPlaneDist = sp_ftoc(planeDist);
-	*pSurfProps = surfProps;
-	*pSurfFlags = surfFlags;
-	*pHitType = hitType;
+	*phys(pCtx, params[10]) = startSolid ? 1 : 0;
+	*phys(pCtx, params[11]) = allSolid ? 1 : 0;
+	*phys(pCtx, params[12]) = contents;
+	*phys(pCtx, params[13]) = dispFlags;
+	*phys(pCtx, params[14]) = sp_ftoc(planeDist);
+	*phys(pCtx, params[15]) = surfProps;
+	*phys(pCtx, params[16]) = surfFlags;
+	*phys(pCtx, params[17]) = hitType;
 	if (nameLen > 0)
 	{
-		string_to_cell(pCtx, params[18], nameLen, nameBuf.data());
+		pCtx->StringToLocalUTF8(params[18], nameLen, nameBuf.data(), nullptr);
 	}
 
 	return rc;
 }
 
-cell_t N_SurfacePropsReady(IPluginContext *pCtx, const cell_t *params)
+cell_t N_SurfacePropsReady(IPluginContext *, const cell_t *)
 {
 	return BSPProps::SurfacePropsReady() ? 1 : 0;
 }
 
-cell_t N_SurfacePropCount(IPluginContext *pCtx, const cell_t *params)
+cell_t N_SurfacePropCount(IPluginContext *, const cell_t *)
 {
 	return BSPProps::SurfacePropCount();
 }
 
 cell_t N_SurfacePropName(IPluginContext *pCtx, const cell_t *params)
 {
-	int maxlen = out_len(params[3]);
-	if (maxlen <= 0)
-	{
-		return 0;
-	}
-	std::vector<char> tmp(maxlen);
-	BSPProps::SurfacePropName(params[1], tmp.data(), maxlen);
-	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
+	return string_native(pCtx, params, 2, 3, [&](char *buf, int maxlen) { BSPProps::SurfacePropName(params[1], buf, maxlen); });
 }
 
 cell_t N_SurfacePropIndex(IPluginContext *pCtx, const cell_t *params)
@@ -243,7 +189,7 @@ cell_t N_SurfacePropIndex(IPluginContext *pCtx, const cell_t *params)
 	return BSPProps::SurfacePropIndex(name);
 }
 
-cell_t N_SurfacePropAddress(IPluginContext *pCtx, const cell_t *params)
+cell_t N_SurfacePropAddress(IPluginContext *, const cell_t *params)
 {
 	return static_cast<cell_t>(reinterpret_cast<uintptr_t>(BSPProps::SurfacePropAddress(params[1])));
 }
@@ -254,38 +200,14 @@ cell_t N_SurfacePropData(IPluginContext *pCtx, const cell_t *params)
 	int material;
 	bool climbable;
 	bool ok = BSPProps::SurfacePropData(params[1], friction, elasticity, density, thickness, dampening, maxSpeed, jump, material, climbable);
-	cell_t *pFric, *pElas, *pDens, *pThick, *pDamp, *pSpeed, *pJump, *pMat, *pClimb;
-	pCtx->LocalToPhysAddr(params[2], &pFric);
-	pCtx->LocalToPhysAddr(params[3], &pElas);
-	pCtx->LocalToPhysAddr(params[4], &pDens);
-	pCtx->LocalToPhysAddr(params[5], &pThick);
-	pCtx->LocalToPhysAddr(params[6], &pDamp);
-	pCtx->LocalToPhysAddr(params[7], &pSpeed);
-	pCtx->LocalToPhysAddr(params[8], &pJump);
-	pCtx->LocalToPhysAddr(params[9], &pMat);
-	pCtx->LocalToPhysAddr(params[10], &pClimb);
-	*pFric = sp_ftoc(friction);
-	*pElas = sp_ftoc(elasticity);
-	*pDens = sp_ftoc(density);
-	*pThick = sp_ftoc(thickness);
-	*pDamp = sp_ftoc(dampening);
-	*pSpeed = sp_ftoc(maxSpeed);
-	*pJump = sp_ftoc(jump);
-	*pMat = material;
-	*pClimb = climbable ? 1 : 0;
-	return ok ? 1 : 0;
-}
-
-cell_t N_SurfacePropDump(IPluginContext *pCtx, const cell_t *params)
-{
-	int maxlen = out_len(params[3]);
-	if (maxlen <= 0)
+	const float f[7] = {friction, elasticity, density, thickness, dampening, maxSpeed, jump};
+	for (int k = 0; k < 7; ++k)
 	{
-		return 0;
+		*phys(pCtx, params[2 + k]) = sp_ftoc(f[k]);
 	}
-	std::vector<char> tmp(maxlen);
-	BSPProps::SurfacePropDump(params[1], tmp.data(), maxlen);
-	return string_to_cell(pCtx, params[2], maxlen, tmp.data());
+	*phys(pCtx, params[9]) = material;
+	*phys(pCtx, params[10]) = climbable ? 1 : 0;
+	return ok ? 1 : 0;
 }
 
 extern const sp_nativeinfo_t g_PropNatives[] = {
@@ -298,7 +220,6 @@ extern const sp_nativeinfo_t g_PropNatives[] = {
 	{"BSP_RtStaticPropSolidFlags", N_RtStaticPropSolidFlags},
 	{"BSP_RtStaticPropModelName", N_RtStaticPropModelName},
 	{"BSP_RtStaticPropAtRay", N_RtStaticPropAtRay},
-	{"BSP_RtStaticPropProbe", N_RtStaticPropProbe},
 	{"BSP_RtStaticPropTriCount", N_RtStaticPropTriCount},
 	{"BSP_RtStaticPropTri", N_RtStaticPropTri},
 	{"BSP_RtStaticPropNearestTri", N_RtStaticPropNearestTri},
@@ -306,7 +227,6 @@ extern const sp_nativeinfo_t g_PropNatives[] = {
 	// Prop collision queries (engine)
 	{"BSP_StaticPropTraceHull", N_StaticPropTraceHull},
 	{"BSP_RtStaticPropHullSweep", N_RtStaticPropHullSweep},
-	{"BSP_StaticPropDebug", N_StaticPropDebug},
 
 	// World trace
 	{"BSP_TraceHull", N_TraceHull},
@@ -318,7 +238,6 @@ extern const sp_nativeinfo_t g_PropNatives[] = {
 	{"BSP_SurfacePropIndex", N_SurfacePropIndex},
 	{"BSP_SurfacePropData", N_SurfacePropData},
 	{"BSP_SurfacePropAddress", N_SurfacePropAddress},
-	{"BSP_SurfacePropDump", N_SurfacePropDump},
 
 	{nullptr, nullptr},
 };

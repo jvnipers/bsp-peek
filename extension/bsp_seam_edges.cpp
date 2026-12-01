@@ -3,6 +3,7 @@
 #include "bsp_data.h"
 #include "bsp_disp.h"
 #include "bsp_props.h"
+#include "bsp_util.h"
 #include "engine_ifaces.h"
 #include "collide.h"
 
@@ -12,7 +13,6 @@
 #include "engine/ICollideable.h"
 #include "engine/IEngineTrace.h"
 #include "engine/IStaticPropMgr.h"
-#include "engine/ivmodelinfo.h"
 #include "gametrace.h"
 #include "iservernetworkable.h"
 #include "iserverunknown.h"
@@ -387,12 +387,12 @@ namespace BSPSeam
 		void BrushFaceEdges(std::vector<WallEdge> &edges, int b, const matrix3x4_t *xf)
 		{
 			std::vector<std::pair<Vector, std::vector<Vector>>> faces; // outward normal, winding
-			int sides = BSPData::BrushNumSides(b);
+			int sides = BSPData::BrushSideCount(b);
 			if (sides <= 0)
 			{
 				// A box brush has no side list (its solid is in the cboxbrush_t table): its faces are the bounds'.
 				float mn[3], mx[3];
-				if (!BSPData::GetBrushBounds(b, mn, mx))
+				if (!BSPData::BrushBounds(b, mn, mx))
 				{
 					return;
 				}
@@ -559,9 +559,8 @@ namespace BSPSeam
 
 		void EntityEdges(IEngineTrace *et, std::vector<WallEdge> &edges)
 		{
-			IVModelInfo *mi = EngineIfaces::ModelInfo();
 			float mn[3], mx[3];
-			if (!mi || !BSPData::CModelBounds(0, mn, mx))
+			if (!BSPData::CModelBounds(0, mn, mx))
 			{
 				return;
 			}
@@ -574,21 +573,19 @@ namespace BSPSeam
 				{
 					continue;
 				}
-				const model_t *m = c->GetCollisionModel();
-				// Brush models are "*N", cmodel N.
-				const char *name = m ? mi->GetModelName(m) : nullptr;
-				if (!name || name[0] != '*')
+				int model = EngineIfaces::BrushModelIndex(c->GetCollisionModel());
+				if (model < 0)
 				{
 					continue;
 				}
 				matrix3x4_t xf;
 				AngleMatrix(c->GetCollisionAngles(), c->GetCollisionOrigin(), xf);
 				std::vector<int> brushes;
-				BSPData::ModelBrushes(std::atoi(name + 1), brushes);
+				BSPData::ModelBrushes(model, brushes);
 				size_t first = edges.size();
 				for (int b : brushes)
 				{
-					if (BSPData::GetBrushContents(b) & MASK_PLAYERSOLID)
+					if (BSPData::BrushContents(b) & MASK_PLAYERSOLID)
 					{
 						BrushFaceEdges(edges, b, &xf);
 					}
@@ -617,11 +614,11 @@ namespace BSPSeam
 			std::vector<int> vidx;
 			for (int d = from; d < to; ++d)
 			{
-				if (!(BSPDisp::EngineGetContents(d) & MASK_PLAYERSOLID) || !BSPDisp::EngineTriangles(d, tris, &vidx))
+				if (!(BSPDisp::EngineContents(d) & MASK_PLAYERSOLID) || !BSPDisp::EngineTriangles(d, tris, &vidx))
 				{
 					continue;
 				}
-				int side = (int)std::lround(std::sqrt((double)BSPDisp::EngineVertCount(d)));
+				int side = (1 << BSPDisp::EnginePower(d)) + 1;
 				size_t first = edges.size();
 				// Corners are shared bit for bit within a displacement.
 				std::map<std::array<float, 6>, std::vector<size_t>> uses; // the triangles with that side
@@ -823,10 +820,9 @@ namespace BSPSeam
 					for (float sgn : {1.0f, -1.0f})
 					{
 						float s0 = sgn > 0.0f ? 0.0f : span;
-						Vector from(e.a[0] + dir[0] * s0 + e.fn[0], e.a[1] + dir[1] * s0 + e.fn[1], e.z + e.slope * s0 + 0.1f);
-						Vector to = from + Vector(dir[0], dir[1], e.slope) * (sgn * (span + 2.0f));
+						Vector start(e.a[0] + dir[0] * s0 + e.fn[0], e.a[1] + dir[1] * s0 + e.fn[1], e.z + e.slope * s0 + 0.1f);
 						Ray_t ray;
-						ray.Init(from, to);
+						ray.Init(start, start + Vector(dir[0], dir[1], e.slope) * (sgn * (span + 2.0f)));
 						MovementFilter movement;
 						CGameTrace tr;
 						et->TraceRay(ray, MASK_PLAYERSOLID, &movement, &tr);
@@ -837,7 +833,8 @@ namespace BSPSeam
 						}
 						const float wn[2] = {tr.plane.normal.x / wl, tr.plane.normal.y / wl};
 						// Along the wall toward the sheet's front.
-						float d = e.fn[0] * wn[0] + e.fn[1] * wn[1], t[2] = {e.fn[0] - wn[0] * d, e.fn[1] - wn[1] * d}, tl = std::hypot(t[0], t[1]);
+						float dot = e.fn[0] * wn[0] + e.fn[1] * wn[1], t[2] = {e.fn[0] - wn[0] * dot, e.fn[1] - wn[1] * dot},
+							  tl = std::hypot(t[0], t[1]);
 						if (tl < 0.1f)
 						{
 							continue;
@@ -878,10 +875,9 @@ namespace BSPSeam
 			};
 			for (size_t t = 0; t < count; ++t)
 			{
-				Vector a(m[9 * t], m[9 * t + 1], m[9 * t + 2]), b(m[9 * t + 3], m[9 * t + 4], m[9 * t + 5]),
-					cc(m[9 * t + 6], m[9 * t + 7], m[9 * t + 8]);
-				normal[t] = (b - a).Cross(cc - a);
-				normal[t].NormalizeInPlace();
+				const float *q = &m[9 * t];
+				BSPUtil::Vec3 tn = BSPUtil::TriNormal({q[0], q[1], q[2]}, {q[3], q[4], q[5]}, {q[6], q[7], q[8]});
+				normal[t].Init(tn.x, tn.y, tn.z);
 				for (int i = 0; i < 3; ++i)
 				{
 					sides.push_back({key(t, i, (i + 1) % 3), t});
@@ -1026,8 +1022,8 @@ namespace BSPSeam
 					// Only one that goes on past the end: an overlapping or duplicate brush ending there too doesn't.
 					for (const float *q : {t.a, t.c})
 					{
-						float at = (q[0] - e.a[0]) * dir[0] + (q[1] - e.a[1]) * dir[1];
-						if (end ? at > span + 0.5f : at < -0.5f)
+						float along = (q[0] - e.a[0]) * dir[0] + (q[1] - e.a[1]) * dir[1];
+						if (end ? along > span + 0.5f : along < -0.5f)
 						{
 							ends &= ~(1 << end);
 						}
@@ -1195,7 +1191,7 @@ namespace BSPSeam
 					if (b.next < (int)b.world.size())
 					{
 						int brush = b.world[b.next++];
-						if (BSPData::GetBrushContents(brush) & MASK_PLAYERSOLID)
+						if (BSPData::BrushContents(brush) & MASK_PLAYERSOLID)
 						{
 							BrushFaceEdges(b.edges, brush, nullptr);
 						}
@@ -1263,7 +1259,7 @@ namespace BSPSeam
 		{
 			s_build = EdgeBuild();
 			s_build.spacing = spacing;
-			s_build.active = EngineIfaces::EngineTrace() && (BSPData::SelfTest() & 0x3) == 0x3;
+			s_build.active = EngineIfaces::EngineTrace() && BSPData::Ready();
 			if (!s_build.active)
 			{
 				s_edgePoints[spacing];

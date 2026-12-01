@@ -1,16 +1,18 @@
 #include "bsp_disp.h"
 #include "bsp_file.h"
+#include "bsp_lumps.h"
 #include "bsp_util.h"
+#include "gamedata_keys.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 using BSPUtil::DistSqToTri;
-using BSPUtil::GetKeyInt;
 using BSPUtil::kNoHit;
 using BSPUtil::ReadF32;
 using BSPUtil::ReadI32;
@@ -21,59 +23,44 @@ using BSPUtil::Vec3;
 
 namespace BSPDisp
 {
-
 	// ENGINE - reads CDispCollTree array from engine process memory
 	namespace engine
 	{
-
 		// Address-of-globals.
 		// The engine rewrites these slots each map load (CMod_LoadDispInfo), so deref at access time.
 		// Caching the value at init is a use-after-free once the old map's tree arrays are freed.
-		static int *g_pTreeCount = nullptr;
-		static uint8_t **g_ppTreeArrayBase = nullptr;
+		int *g_pTreeCount = nullptr;
+		uint8_t **g_ppTreeArrayBase = nullptr;
 
-		inline uint8_t *TreeArrayBase()
+		int SZ_DISPCOLL_TREE = -1;
+		int OFF_TREE_MINS = -1;
+		int OFF_TREE_MAXS = -1;
+		int OFF_TREE_POWER = -1;
+		int OFF_TREE_VERTS_PTR = -1;
+		int OFF_TREE_VERTS_CNT = -1;
+		int OFF_TREE_TRIS_PTR = -1;
+		int OFF_TREE_TRIS_CNT = -1;
+		int OFF_TREE_CONTENTS = -1;
+		int OFF_TREE_SURFPROPS = -1; // m_nSurfaceProps[4], then $surfacepropalpha
+		int SZ_DISPCOLL_TRI = -1;
+		int OFF_TRI_INDICES = -1;
+		int OFF_TRI_NORMAL = -1; // Vector m_vecNormal within CDispCollTri
+		int SZ_VERT = -1;
+		constexpr uint16_t TRI_VERT_MASK = 0x1FF; // index_t::uiVert is 9 bits
+
+		uint8_t *TreeArrayBase()
 		{
 			return g_ppTreeArrayBase ? *g_ppTreeArrayBase : nullptr;
 		}
 
-		static int SZ_DISPCOLL_TREE = 268;
-		static int OFF_TREE_MINS = 4;
-		static int OFF_TREE_MAXS = 20;
-		static int OFF_TREE_POWER = 40;
-		static int OFF_TREE_VERTS_PTR = 120;
-		static int OFF_TREE_VERTS_CNT = 132;
-		static int OFF_TREE_TRIS_PTR = 140;
-		static int OFF_TREE_TRIS_CNT = 152;
-
-		static int OFF_TREE_CONTENTS = 32;   // m_nContents (0x20)
-		static int OFF_TREE_SURFPROPS = 108; // m_nSurfaceProps[4] (0x6C)
-
-		static int SZ_DISPCOLL_TRI = 24;
-		static int OFF_TRI_INDICES = 0;
-		constexpr uint16_t TRI_VERT_MASK = 0x1FF; // index_t::uiVert is 9 bits
-		static int OFF_TRI_NORMAL = 8;            // Vector m_vecNormal within CDispCollTri
-
-		static int SZ_VERT = 12;
-
-		inline const uint8_t *TreePtr(int idx)
-		{
-			uint8_t *base = TreeArrayBase();
-			if (!base || SZ_DISPCOLL_TREE <= 0)
-			{
-				return nullptr;
-			}
-			return base + (size_t)idx * SZ_DISPCOLL_TREE;
-		}
-
 		// nullptr when the reader is down or idx out of range. Fields unchecked (IsTreeSane).
-		inline const uint8_t *TreeAt(int idx)
+		const uint8_t *TreeAt(int idx)
 		{
-			return EngineReady() && idx >= 0 && idx < EngineCount() ? TreePtr(idx) : nullptr;
+			return EngineReady() && idx >= 0 && idx < EngineCount() ? TreeArrayBase() + (size_t)idx * SZ_DISPCOLL_TREE : nullptr;
 		}
 
 		// True if the tree has plausible struct fields. Guards against stale memory.
-		inline bool IsTreeSane(const uint8_t *tree)
+		bool IsTreeSane(const uint8_t *tree)
 		{
 			if (!tree)
 			{
@@ -84,15 +71,10 @@ namespace BSPDisp
 			{
 				return false;
 			}
+			// power 4: 289 verts, 512 tris.
 			int vertsCnt = ReadI32(tree, OFF_TREE_VERTS_CNT);
 			int trisCnt = ReadI32(tree, OFF_TREE_TRIS_CNT);
-			// power=2 -> 25 verts, 32 tris ; power=3 -> 81/128 ; power=4 -> 289/512
-			// Loose check: count must be > 0 and < a sane cap.
-			if (vertsCnt <= 0 || vertsCnt > 512)
-			{
-				return false;
-			}
-			if (trisCnt <= 0 || trisCnt > 1024)
+			if (vertsCnt <= 0 || vertsCnt > 512 || trisCnt <= 0 || trisCnt > 1024)
 			{
 				return false;
 			}
@@ -102,20 +84,18 @@ namespace BSPDisp
 			return vp >= 0x10000 && tp >= 0x10000;
 		}
 
-		// Read a tree's AABB (mins/maxs, 3 floats each) from its struct fields.
-		inline void ReadTreeAABB(const uint8_t *tree, float mn[3], float mx[3])
+		void ReadTreeAABB(const uint8_t *tree, float mn[3], float mx[3])
 		{
-			mn[0] = ReadF32(tree, OFF_TREE_MINS + 0);
-			mn[1] = ReadF32(tree, OFF_TREE_MINS + 4);
-			mn[2] = ReadF32(tree, OFF_TREE_MINS + 8);
-			mx[0] = ReadF32(tree, OFF_TREE_MAXS + 0);
-			mx[1] = ReadF32(tree, OFF_TREE_MAXS + 4);
-			mx[2] = ReadF32(tree, OFF_TREE_MAXS + 8);
+			for (int k = 0; k < 3; ++k)
+			{
+				mn[k] = ReadF32(tree, OFF_TREE_MINS + 4 * k);
+				mx[k] = ReadF32(tree, OFF_TREE_MAXS + 4 * k);
+			}
 		}
 
-		// Invoke fn(triRec, v0, v1, v2) for every triangle whose indices are in range.
+		// fn(triRec, v0, v1, v2) for every triangle whose indices are in range.
 		template<typename F>
-		inline void ForEachTreeTriangle(const uint8_t *tree, F &&fn)
+		void ForEachTreeTriangle(const uint8_t *tree, F &&fn)
 		{
 			const uint8_t *vertsPtr = (const uint8_t *)ReadPtr(tree, OFF_TREE_VERTS_PTR);
 			int vertsCnt = ReadI32(tree, OFF_TREE_VERTS_CNT);
@@ -138,163 +118,75 @@ namespace BSPDisp
 				fn(triRec, v0, v1, v2);
 			}
 		}
-
-		// Invoke fn(tree index, triRec, z) for every triangle of a sane tree that has a height z at (x, y), in tree and triangle order.
-		template<typename F>
-		inline void ForEachHeightAt(float x, float y, F &&fn)
-		{
-			int count = EngineCount();
-			for (int i = 0; i < count; i++)
-			{
-				const uint8_t *tree = TreePtr(i);
-				if (!IsTreeSane(tree))
-				{
-					continue;
-				}
-				float mn[3], mx[3];
-				ReadTreeAABB(tree, mn, mx);
-				if (x < mn[0] || x > mx[0] || y < mn[1] || y > mx[1])
-				{
-					continue;
-				}
-				ForEachTreeTriangle(tree,
-									[&](const uint8_t *triRec, const Vec3 &v0, const Vec3 &v1, const Vec3 &v2)
-									{
-										float triMinX = std::fmin(v0.x, std::fmin(v1.x, v2.x));
-										float triMaxX = std::fmax(v0.x, std::fmax(v1.x, v2.x));
-										float triMinY = std::fmin(v0.y, std::fmin(v1.y, v2.y));
-										float triMaxY = std::fmax(v0.y, std::fmax(v1.y, v2.y));
-										if (x < triMinX || x > triMaxX || y < triMinY || y > triMaxY)
-										{
-											return;
-										}
-										float z = TriHeightZXY(v0, v1, v2, x, y);
-										if (!std::isnan(z))
-										{
-											fn(i, triRec, z);
-										}
-									});
-			}
-		}
-
 	} // namespace engine
 
-	// DISK - parses BSP file lumps into triangle meshes
+	// DISK - triangle meshes built from BSPLumps' lumps
 	namespace disk
 	{
-
-		constexpr int LUMP_VERTEXES = 3;
-		constexpr int LUMP_FACES = 7;
-		constexpr int LUMP_EDGES = 12;
-		constexpr int LUMP_SURFEDGES = 13;
-		constexpr int LUMP_DISPINFO = 26;
-		constexpr int LUMP_DISP_VERTS = 33;
-
-		constexpr int kSizeofVertex = 12;
-		constexpr int kSizeofEdge = 4;
-		constexpr int kSizeofSurfedge = 4;
-		constexpr int kSizeofFace = 56;
 		constexpr int kSizeofDispInfo = 176;
 		constexpr int kSizeofDispVert = 20;
-
-		constexpr int kFaceOfs_firstedge = 4;
-		constexpr int kFaceOfs_numedges = 8;
-		constexpr int kFaceOfs_dispinfo = 12;
-
 		constexpr int kDispOfs_startPos = 0;
 		constexpr int kDispOfs_dispVertStart = 12;
 		constexpr int kDispOfs_power = 20;
 		constexpr int kDispOfs_mapFace = 36;
 
-		struct Triangle
-		{
-			Vec3 v0, v1, v2;
-			float minX, maxX, minY, maxY;
-		};
-
-		// Defaults = unparsed entry: no tris, inverted bbox.
+		// No triangles and an inverted box: an entry that didn't parse.
 		struct Displacement
 		{
-			float bboxMins[3] = {1e30f, 1e30f, 1e30f};
-			float bboxMaxs[3] = {-1e30f, -1e30f, -1e30f};
-			std::vector<Triangle> tris;
-			float corner0[3] = {0, 0, 0}, corner1[3] = {0, 0, 0}, corner2[3] = {0, 0, 0}, corner3[3] = {0, 0, 0};
-			int sourcePower = 0;
-			int sourceMapFace = -1;
+			float mins[3] = {1e30f, 1e30f, 1e30f};
+			float maxs[3] = {-1e30f, -1e30f, -1e30f};
+			std::vector<Vec3> tris; // 3 a triangle
 		};
 
-		static std::vector<Displacement> g_disps;
-		static char g_loadedMap[128] = {0};
+		std::vector<Displacement> g_disps;
+		std::string g_loadedMap;
 
-		bool ReadLump(FILE *f, const BSPFile::Header &header, int lump, std::vector<uint8_t> &out)
-		{
-			BSPFile::Lump l = header.LumpAt(lump);
-			if (l.uncompressedLen != 0)
-			{
-				return false; // LZMA-compressed lump
-			}
-			if (l.filelen <= 0 || l.fileofs < 0)
-			{
-				out.clear();
-				return true;
-			}
-			return BSPFile::Read(f, l.fileofs, l.filelen, out);
-		}
-
-		inline Vec3 ReadVec3(const uint8_t *p)
+		Vec3 ReadVec3(const uint8_t *p)
 		{
 			Vec3 v;
-			std::memcpy(&v.x, p + 0, 4);
-			std::memcpy(&v.y, p + 4, 4);
-			std::memcpy(&v.z, p + 8, 4);
+			std::memcpy(&v, p, sizeof(v));
 			return v;
 		}
 
-		bool GetBaseQuadCorners(const uint8_t *facesLump, size_t facesLen, const int32_t *surfedges, size_t numSurfedges, const uint16_t *edges,
-								size_t numEdges, const Vec3 *vertexes, size_t numVertexes, int faceIdx, const Vec3 &startPos, Vec3 outCorners[4])
+		// The face's 4 corners, starting at the one nearest startPos (builddisp.cpp).
+		bool BaseQuadCorners(int faceIdx, const Vec3 &startPos, Vec3 out[4])
 		{
-			if (faceIdx < 0 || (size_t)(faceIdx + 1) * kSizeofFace > facesLen)
+			const std::vector<uint8_t> &faces = BSPLumps::Lump(BSPFile::LUMP_FACES);
+			const std::vector<uint8_t> &surfedges = BSPLumps::Lump(BSPFile::LUMP_SURFEDGES);
+			const std::vector<uint8_t> &edges = BSPLumps::Lump(BSPFile::LUMP_EDGES);
+			const std::vector<uint8_t> &verts = BSPLumps::Lump(BSPFile::LUMP_VERTEXES);
+			if (faceIdx < 0 || (size_t)(faceIdx + 1) * BSPFile::kSizeofFace > faces.size())
 			{
 				return false;
 			}
-			const uint8_t *face = facesLump + (size_t)faceIdx * kSizeofFace;
-			int32_t firstedge;
-			int16_t numedges;
-			std::memcpy(&firstedge, face + kFaceOfs_firstedge, 4);
-			std::memcpy(&numedges, face + kFaceOfs_numedges, 2);
-			if (numedges != 4)
+			const uint8_t *face = faces.data() + (size_t)faceIdx * BSPFile::kSizeofFace;
+			int firstedge = ReadI32(face, BSPFile::kFace_FirstEdge);
+			int numedges = BSPUtil::ReadI16(face, BSPFile::kFace_NumEdges);
+			if (numedges != 4 || firstedge < 0 || (size_t)(firstedge + numedges) * BSPFile::kSizeofSurfedge > surfedges.size())
 			{
 				return false;
 			}
-			if (firstedge < 0 || (size_t)(firstedge + numedges) > numSurfedges)
-			{
-				return false;
-			}
-
 			Vec3 quad[4];
 			for (int i = 0; i < 4; i++)
 			{
-				int32_t se = surfedges[firstedge + i];
-				uint32_t eIdx = (uint32_t)(se < 0 ? -se : se);
-				if ((size_t)eIdx >= numEdges)
+				int se = ReadI32(surfedges.data(), (firstedge + i) * BSPFile::kSizeofSurfedge);
+				uint32_t e = (uint32_t)(se < 0 ? -(int64_t)se : se);
+				if ((size_t)(e + 1) * BSPFile::kSizeofEdge > edges.size())
 				{
 					return false;
 				}
-				uint16_t vIdx = edges[eIdx * 2 + (se < 0 ? 1 : 0)];
-				if ((size_t)vIdx >= numVertexes)
+				uint16_t v = ReadU16(edges.data(), (int)e * BSPFile::kSizeofEdge + (se < 0 ? 2 : 0));
+				if ((size_t)(v + 1) * BSPFile::kSizeofVertex > verts.size())
 				{
 					return false;
 				}
-				quad[i] = vertexes[vIdx];
+				quad[i] = ReadVec3(verts.data() + (size_t)v * BSPFile::kSizeofVertex);
 			}
-
 			int best = 0;
 			float bestDistSq = 1e30f;
 			for (int i = 0; i < 4; i++)
 			{
-				float dx = quad[i].x - startPos.x;
-				float dy = quad[i].y - startPos.y;
-				float dz = quad[i].z - startPos.z;
+				float dx = quad[i].x - startPos.x, dy = quad[i].y - startPos.y, dz = quad[i].z - startPos.z;
 				float d = dx * dx + dy * dy + dz * dz;
 				if (d < bestDistSq)
 				{
@@ -304,338 +196,265 @@ namespace BSPDisp
 			}
 			for (int i = 0; i < 4; i++)
 			{
-				outCorners[i] = quad[(best + i) & 3];
+				out[i] = quad[(best + i) & 3];
 			}
 			return true;
 		}
 
-		inline Vec3 BaseAt(const Vec3 corners[4], float u, float v)
+		Vec3 BaseAt(const Vec3 c[4], float u, float v)
 		{
 			float mu = 1.0f - u, mv = 1.0f - v;
 			return {
-				mu * mv * corners[0].x + u * mv * corners[1].x + u * v * corners[2].x + mu * v * corners[3].x,
-				mu * mv * corners[0].y + u * mv * corners[1].y + u * v * corners[2].y + mu * v * corners[3].y,
-				mu * mv * corners[0].z + u * mv * corners[1].z + u * v * corners[2].z + mu * v * corners[3].z,
+				mu * mv * c[0].x + u * mv * c[1].x + u * v * c[2].x + mu * v * c[3].x,
+				mu * mv * c[0].y + u * mv * c[1].y + u * v * c[2].y + mu * v * c[3].y,
+				mu * mv * c[0].z + u * mv * c[1].z + u * v * c[2].z + mu * v * c[3].z,
 			};
 		}
 
-		void BuildDispMesh(const Vec3 corners[4], int power, const uint8_t *dispVertLump, size_t dispVertLen, int dispVertStart, Displacement &out)
+		void BuildMesh(const Vec3 corners[4], int power, int dispVertStart, Displacement &out)
 		{
+			const std::vector<uint8_t> &dispVerts = BSPLumps::Lump(BSPFile::LUMP_DISP_VERTS);
 			int side = (1 << power) + 1;
 			int numVerts = side * side;
-			if (dispVertStart < 0 || (size_t)(dispVertStart + numVerts) * kSizeofDispVert > dispVertLen)
+			if (dispVertStart < 0 || (size_t)(dispVertStart + numVerts) * kSizeofDispVert > dispVerts.size())
 			{
 				return;
 			}
-
 			std::vector<Vec3> grid(numVerts);
 			for (int row = 0; row < side; row++)
 			{
 				for (int col = 0; col < side; col++)
 				{
 					// builddisp.cpp GenerateDispSurf: row runs corner 0 -> 1, col runs corner 0 -> 3.
-					float u = (float)row / (float)(side - 1);
-					float v = (float)col / (float)(side - 1);
-					Vec3 base = BaseAt(corners, u, v);
-					int dvIdx = dispVertStart + row * side + col;
-					const uint8_t *dv = dispVertLump + (size_t)dvIdx * kSizeofDispVert;
+					Vec3 base = BaseAt(corners, (float)row / (float)(side - 1), (float)col / (float)(side - 1));
+					const uint8_t *dv = dispVerts.data() + (size_t)(dispVertStart + row * side + col) * kSizeofDispVert;
 					Vec3 dir = ReadVec3(dv);
-					float dist;
-					std::memcpy(&dist, dv + 12, 4);
-					grid[row * side + col] = {
-						base.x + dir.x * dist,
-						base.y + dir.y * dist,
-						base.z + dir.z * dist,
-					};
+					float dist = ReadF32(dv, 12);
+					grid[row * side + col] = {base.x + dir.x * dist, base.y + dir.y * dist, base.z + dir.z * dist};
 				}
 			}
-
 			int cells = side - 1;
-			out.tris.reserve((size_t)cells * cells * 2);
-			out.bboxMins[0] = out.bboxMins[1] = out.bboxMins[2] = 1e30f;
-			out.bboxMaxs[0] = out.bboxMaxs[1] = out.bboxMaxs[2] = -1e30f;
-
-			auto pushTri = [&](const Vec3 &a, const Vec3 &b, const Vec3 &c)
-			{
-				Triangle t;
-				t.v0 = a;
-				t.v1 = b;
-				t.v2 = c;
-				t.minX = std::fmin(a.x, std::fmin(b.x, c.x));
-				t.maxX = std::fmax(a.x, std::fmax(b.x, c.x));
-				t.minY = std::fmin(a.y, std::fmin(b.y, c.y));
-				t.maxY = std::fmax(a.y, std::fmax(b.y, c.y));
-				out.tris.push_back(t);
-				for (const Vec3 *v : {&a, &b, &c})
-				{
-					if (v->x < out.bboxMins[0])
-					{
-						out.bboxMins[0] = v->x;
-					}
-					if (v->y < out.bboxMins[1])
-					{
-						out.bboxMins[1] = v->y;
-					}
-					if (v->z < out.bboxMins[2])
-					{
-						out.bboxMins[2] = v->z;
-					}
-					if (v->x > out.bboxMaxs[0])
-					{
-						out.bboxMaxs[0] = v->x;
-					}
-					if (v->y > out.bboxMaxs[1])
-					{
-						out.bboxMaxs[1] = v->y;
-					}
-					if (v->z > out.bboxMaxs[2])
-					{
-						out.bboxMaxs[2] = v->z;
-					}
-				}
-			};
-
+			out.tris.reserve((size_t)cells * cells * 6);
 			for (int r = 0; r < cells; r++)
 			{
 				for (int c = 0; c < cells; c++)
 				{
 					int ndx = r * side + c;
-					const Vec3 &v00 = grid[ndx];
-					const Vec3 &v01 = grid[ndx + 1];
-					const Vec3 &v10 = grid[ndx + side];
-					const Vec3 &v11 = grid[ndx + side + 1];
-					bool bOdd = (ndx % 2) == 1;
-					if (bOdd)
+					const Vec3 &v00 = grid[ndx], &v01 = grid[ndx + 1], &v10 = grid[ndx + side], &v11 = grid[ndx + side + 1];
+					if (ndx % 2 == 1)
 					{
-						pushTri(v00, v10, v01);
-						pushTri(v01, v10, v11);
+						out.tris.insert(out.tris.end(), {v00, v10, v01, v01, v10, v11});
 					}
 					else
 					{
-						pushTri(v00, v10, v11);
-						pushTri(v00, v11, v01);
+						out.tris.insert(out.tris.end(), {v00, v10, v11, v00, v11, v01});
 					}
 				}
 			}
-		}
-
-		inline float TriHeightZ(const Triangle &t, float x, float y)
-		{
-			if (x < t.minX || x > t.maxX || y < t.minY || y > t.maxY)
+			for (const Vec3 &v : out.tris)
 			{
-				return NAN;
-			}
-			return TriHeightZXY(t.v0, t.v1, t.v2, x, y);
-		}
-
-		// fn(displacement index, triangle, z) per triangle with a height at (x, y), in order.
-		template<typename F>
-		inline void ForEachHeightAt(float x, float y, F &&fn)
-		{
-			for (size_t i = 0; i < g_disps.size(); i++)
-			{
-				const Displacement &d = g_disps[i];
-				if (x < d.bboxMins[0] || x > d.bboxMaxs[0] || y < d.bboxMins[1] || y > d.bboxMaxs[1])
+				const float p[3] = {v.x, v.y, v.z};
+				for (int k = 0; k < 3; ++k)
 				{
-					continue;
-				}
-				for (const Triangle &t : d.tris)
-				{
-					float z = TriHeightZ(t, x, y);
-					if (!std::isnan(z))
-					{
-						fn(i, t, z);
-					}
+					out.mins[k] = (std::min)(out.mins[k], p[k]);
+					out.maxs[k] = (std::max)(out.maxs[k], p[k]);
 				}
 			}
 		}
+	} // namespace disk
 
-		// (v2-v0) x (v1-v0) normalized, as CDispCollTri::CalcPlane.
-		inline Vec3 TriNormal(const Vec3 &v0, const Vec3 &v1, const Vec3 &v2)
+	namespace
+	{
+		// rec: the engine's CDispCollTri, nullptr for a disk triangle.
+		struct Tri
 		{
-			float ax = v1.x - v0.x, ay = v1.y - v0.y, az = v1.z - v0.z;
-			float bx = v2.x - v0.x, by = v2.y - v0.y, bz = v2.z - v0.z;
-			Vec3 n = {by * az - bz * ay, bz * ax - bx * az, bx * ay - by * ax};
-			float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
-			if (len > 1e-6f)
+			int disp;
+			const Vec3 *v; // 3
+			const uint8_t *rec;
+		};
+
+		// The engine's stored normal; for a disk triangle (v2 - v0) x (v1 - v0) normalized, as CDispCollTri::CalcPlane.
+		Vec3 NormalOf(const Tri &t)
+		{
+			if (!t.rec)
 			{
-				n.x /= len;
-				n.y /= len;
-				n.z /= len;
+				return BSPUtil::TriNormal(t.v[0], t.v[2], t.v[1]);
 			}
+			Vec3 n;
+			std::memcpy(&n, t.rec + engine::OFF_TRI_NORMAL, sizeof(n));
 			return n;
 		}
 
-	} // namespace disk
+		bool BoxesOverlap(const float amn[3], const float amx[3], const float bmn[3], const float bmx[3])
+		{
+			for (int k = 0; k < 3; ++k)
+			{
+				if (amn[k] > bmx[k] || amx[k] < bmn[k])
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
+		// The engine's displacements when ready, else the disk meshes.
+		template<typename F>
+		void ForEachTri(const float mn[3], const float mx[3], F &&fn)
+		{
+			if (EngineReady())
+			{
+				for (int i = 0, n = EngineCount(); i < n; i++)
+				{
+					const uint8_t *tree = engine::TreeAt(i);
+					if (!engine::IsTreeSane(tree))
+					{
+						continue;
+					}
+					float tmn[3], tmx[3];
+					engine::ReadTreeAABB(tree, tmn, tmx);
+					if (!BoxesOverlap(mn, mx, tmn, tmx))
+					{
+						continue;
+					}
+					engine::ForEachTreeTriangle(tree,
+												[&](const uint8_t *rec, const Vec3 &v0, const Vec3 &v1, const Vec3 &v2)
+												{
+													const Vec3 v[3] = {v0, v1, v2};
+													fn(Tri {i, v, rec});
+												});
+				}
+				return;
+			}
+			for (size_t i = 0; i < disk::g_disps.size(); i++)
+			{
+				const disk::Displacement &d = disk::g_disps[i];
+				if (!BoxesOverlap(mn, mx, d.mins, d.maxs))
+				{
+					continue;
+				}
+				for (size_t t = 0; t + 2 < d.tris.size(); t += 3)
+				{
+					fn(Tri {(int)i, &d.tris[t], nullptr});
+				}
+			}
+		}
+
+		template<typename F>
+		void ForEachHeightAt(float x, float y, F &&fn)
+		{
+			const float mn[3] = {x, y, -1e30f}, mx[3] = {x, y, 1e30f};
+			ForEachTri(mn, mx,
+					   [&](const Tri &t)
+					   {
+						   const Vec3 *v = t.v;
+						   if (x < (std::min)({v[0].x, v[1].x, v[2].x}) || x > (std::max)({v[0].x, v[1].x, v[2].x})
+							   || y < (std::min)({v[0].y, v[1].y, v[2].y}) || y > (std::max)({v[0].y, v[1].y, v[2].y}))
+						   {
+							   return;
+						   }
+						   float z = TriHeightZXY(v[0], v[1], v[2], x, y);
+						   if (!std::isnan(z))
+						   {
+							   fn(t, z);
+						   }
+					   });
+		}
+
+		void Put(float *out, const Vec3 &v)
+		{
+			if (out)
+			{
+				out[0] = v.x;
+				out[1] = v.y;
+				out[2] = v.z;
+			}
+		}
+	} // namespace
 
 	// API - lifecycle
-	bool InitEngine(IGameConfig *gc, char *err, size_t errLen)
+	bool Init(IGameConfig *gc, char *err, size_t errLen)
 	{
-		void *addr = nullptr;
-
-		if (!gc->GetAddress("g_DispCollTreeCount", &addr) || !addr)
+		void *count = nullptr, *trees = nullptr;
+		if (!gc->GetAddress("g_DispCollTreeCount", &count) || !count || !gc->GetAddress("g_pDispCollTrees", &trees) || !trees)
 		{
-			std::snprintf(err, errLen, "gamedata Address 'g_DispCollTreeCount' did not resolve");
+			std::snprintf(err, errLen, "gamedata Address 'g_DispCollTreeCount' or 'g_pDispCollTrees' did not resolve");
 			return false;
 		}
-		engine::g_pTreeCount = reinterpret_cast<int *>(addr);
-
-		if (!gc->GetAddress("g_pDispCollTrees", &addr) || !addr)
+		using namespace engine;
+		if (!GameDataKeys::Read(gc,
+								{{"dispcoll_tree_sizeof", &SZ_DISPCOLL_TREE},
+								 {"dispcoll_tree_mins", &OFF_TREE_MINS},
+								 {"dispcoll_tree_maxs", &OFF_TREE_MAXS},
+								 {"dispcoll_tree_power", &OFF_TREE_POWER},
+								 {"dispcoll_tree_verts_ptr", &OFF_TREE_VERTS_PTR},
+								 {"dispcoll_tree_verts_cnt", &OFF_TREE_VERTS_CNT},
+								 {"dispcoll_tree_tris_ptr", &OFF_TREE_TRIS_PTR},
+								 {"dispcoll_tree_tris_cnt", &OFF_TREE_TRIS_CNT},
+								 {"dispcoll_tree_contents", &OFF_TREE_CONTENTS},
+								 {"dispcoll_tree_surfprops", &OFF_TREE_SURFPROPS},
+								 {"dispcoll_tri_sizeof", &SZ_DISPCOLL_TRI},
+								 {"dispcoll_tri_indices", &OFF_TRI_INDICES},
+								 {"dispcoll_tri_normal", &OFF_TRI_NORMAL},
+								 {"dispcoll_vert_stride", &SZ_VERT}},
+								true, err, errLen))
 		{
-			std::snprintf(err, errLen, "gamedata Address 'g_pDispCollTrees' did not resolve");
 			return false;
 		}
-		engine::g_ppTreeArrayBase = reinterpret_cast<uint8_t **>(addr);
-
-		engine::SZ_DISPCOLL_TREE = GetKeyInt(gc, "dispcoll_tree_sizeof", 268);
-		engine::OFF_TREE_MINS = GetKeyInt(gc, "dispcoll_tree_mins", 4);
-		engine::OFF_TREE_MAXS = GetKeyInt(gc, "dispcoll_tree_maxs", 20);
-		engine::OFF_TREE_POWER = GetKeyInt(gc, "dispcoll_tree_power", 40);
-		engine::OFF_TREE_VERTS_PTR = GetKeyInt(gc, "dispcoll_tree_verts_ptr", 120);
-		engine::OFF_TREE_VERTS_CNT = GetKeyInt(gc, "dispcoll_tree_verts_cnt", 132);
-		engine::OFF_TREE_TRIS_PTR = GetKeyInt(gc, "dispcoll_tree_tris_ptr", 140);
-		engine::OFF_TREE_TRIS_CNT = GetKeyInt(gc, "dispcoll_tree_tris_cnt", 152);
-		engine::OFF_TREE_CONTENTS = GetKeyInt(gc, "dispcoll_tree_contents", 32);
-		engine::OFF_TREE_SURFPROPS = GetKeyInt(gc, "dispcoll_tree_surfprops", 108);
-		engine::SZ_DISPCOLL_TRI = GetKeyInt(gc, "dispcoll_tri_sizeof", 24);
-		engine::OFF_TRI_INDICES = GetKeyInt(gc, "dispcoll_tri_indices", 0);
-		engine::OFF_TRI_NORMAL = GetKeyInt(gc, "dispcoll_tri_normal", 8);
-		engine::SZ_VERT = GetKeyInt(gc, "dispcoll_vert_stride", 12);
-
-		if (engine::SZ_DISPCOLL_TREE <= 0 || engine::SZ_DISPCOLL_TRI <= 0)
+		if (SZ_DISPCOLL_TREE <= 0 || SZ_DISPCOLL_TRI <= 0 || SZ_VERT <= 0)
 		{
-			std::snprintf(err, errLen, "gamedata Keys for CDispCollTree layout incomplete");
+			std::snprintf(err, errLen, "gamedata CDispCollTree sizes must be above 0");
 			return false;
 		}
+		g_pTreeCount = reinterpret_cast<int *>(count);
+		g_ppTreeArrayBase = reinterpret_cast<uint8_t **>(trees);
 		return true;
 	}
 
-	void ShutdownEngine()
+	void Shutdown()
 	{
 		engine::g_pTreeCount = nullptr;
 		engine::g_ppTreeArrayBase = nullptr;
+		Clear();
 	}
 
 	void Clear()
 	{
 		disk::g_disps.clear();
-		disk::g_loadedMap[0] = 0;
-	}
-
-	bool EnsureLoaded(const char *mapname, const char *bspPath, char *errOut, size_t errLen)
-	{
-		if (!mapname || !bspPath)
-		{
-			return false;
-		}
-		if (IsLoaded(mapname))
-		{
-			return true;
-		}
-		bool ok = LoadFromMap(bspPath, errOut, errLen);
-		if (ok)
-		{
-			std::strncpy(disk::g_loadedMap, mapname, sizeof(disk::g_loadedMap) - 1);
-			disk::g_loadedMap[sizeof(disk::g_loadedMap) - 1] = 0;
-		}
-		return ok;
+		disk::g_loadedMap.clear();
 	}
 
 	bool IsLoaded(const char *mapname)
 	{
-		return mapname && disk::g_loadedMap[0] && std::strncmp(disk::g_loadedMap, mapname, sizeof(disk::g_loadedMap)) == 0;
+		return mapname && !disk::g_loadedMap.empty() && disk::g_loadedMap == mapname;
 	}
 
-	bool LoadFromMap(const char *bspPath, char *err, size_t errLen)
+	void Load(const char *mapname)
 	{
+		if (!mapname || IsLoaded(mapname) || !BSPLumps::IsLoaded(mapname))
+		{
+			return;
+		}
 		Clear();
-
-		FILE *f = std::fopen(bspPath, "rb");
-		if (!f)
+		disk::g_loadedMap = mapname;
+		const std::vector<uint8_t> &info = BSPLumps::Lump(BSPFile::LUMP_DISPINFO);
+		disk::g_disps.resize(info.size() / disk::kSizeofDispInfo);
+		for (size_t i = 0; i < disk::g_disps.size(); i++)
 		{
-			std::snprintf(err, errLen, "cannot open '%s'", bspPath);
-			return false;
-		}
-
-		BSPFile::Header header;
-		if (!BSPFile::ReadHeader(f, header))
-		{
-			std::snprintf(err, errLen, "short header read");
-			std::fclose(f);
-			return false;
-		}
-		int32_t ident = header.Ident();
-		if (ident != BSPFile::kIdent)
-		{
-			std::snprintf(err, errLen, "bad BSP ident 0x%08x", ident);
-			std::fclose(f);
-			return false;
-		}
-
-		std::vector<uint8_t> vertsLump, edgesLump, surfedgesLump, facesLump, dispInfoLump, dispVertsLump;
-		if (!disk::ReadLump(f, header, disk::LUMP_VERTEXES, vertsLump) || !disk::ReadLump(f, header, disk::LUMP_EDGES, edgesLump)
-			|| !disk::ReadLump(f, header, disk::LUMP_SURFEDGES, surfedgesLump) || !disk::ReadLump(f, header, disk::LUMP_FACES, facesLump)
-			|| !disk::ReadLump(f, header, disk::LUMP_DISPINFO, dispInfoLump) || !disk::ReadLump(f, header, disk::LUMP_DISP_VERTS, dispVertsLump))
-		{
-			std::snprintf(err, errLen, "lump read failed (truncated file, or LZMA-compressed lumps which are not supported)");
-			std::fclose(f);
-			return false;
-		}
-		std::fclose(f);
-
-		if (dispInfoLump.empty())
-		{
-			return true;
-		}
-
-		const Vec3 *vertexes = reinterpret_cast<const Vec3 *>(vertsLump.data());
-		size_t numVerts = vertsLump.size() / disk::kSizeofVertex;
-		const uint16_t *edges = reinterpret_cast<const uint16_t *>(edgesLump.data());
-		size_t numEdges = edgesLump.size() / disk::kSizeofEdge;
-		const int32_t *surfedges = reinterpret_cast<const int32_t *>(surfedgesLump.data());
-		size_t numSurfedges = surfedgesLump.size() / disk::kSizeofSurfedge;
-
-		// One slot per dispinfo, so disk index == engine tree index.
-		size_t numDisps = dispInfoLump.size() / disk::kSizeofDispInfo;
-		disk::g_disps.resize(numDisps);
-
-		for (size_t i = 0; i < numDisps; i++)
-		{
-			const uint8_t *di = dispInfoLump.data() + i * disk::kSizeofDispInfo;
-			Vec3 startPos = disk::ReadVec3(di + disk::kDispOfs_startPos);
-			int32_t dispVertStart, power;
-			uint16_t mapFace;
-			std::memcpy(&dispVertStart, di + disk::kDispOfs_dispVertStart, 4);
-			std::memcpy(&power, di + disk::kDispOfs_power, 4);
-			std::memcpy(&mapFace, di + disk::kDispOfs_mapFace, 2);
-			if (power < 2 || power > 4)
-			{
-				continue;
-			}
-
+			const uint8_t *di = info.data() + i * disk::kSizeofDispInfo;
+			int power = ReadI32(di, disk::kDispOfs_power);
 			Vec3 corners[4];
-			if (!disk::GetBaseQuadCorners(facesLump.data(), facesLump.size(), surfedges, numSurfedges, edges, numEdges, vertexes, numVerts,
-										  (int)mapFace, startPos, corners))
+			if (power >= 2 && power <= 4
+				&& disk::BaseQuadCorners(ReadU16(di, disk::kDispOfs_mapFace), disk::ReadVec3(di + disk::kDispOfs_startPos), corners))
 			{
-				continue;
+				disk::BuildMesh(corners, power, ReadI32(di, disk::kDispOfs_dispVertStart), disk::g_disps[i]);
 			}
-
-			disk::Displacement &d = disk::g_disps[i];
-			disk::BuildDispMesh(corners, (int)power, dispVertsLump.data(), dispVertsLump.size(), dispVertStart, d);
-			d.sourcePower = (int)power;
-			d.sourceMapFace = (int)mapFace;
-			std::memcpy(d.corner0, &corners[0], 12);
-			std::memcpy(d.corner1, &corners[1], 12);
-			std::memcpy(d.corner2, &corners[2], 12);
-			std::memcpy(d.corner3, &corners[3], 12);
 		}
-		return true;
 	}
 
 	// API - Engine queries
 	bool EngineReady()
 	{
-		return engine::g_pTreeCount && engine::TreeArrayBase() && engine::SZ_DISPCOLL_TREE > 0 && EngineCount() > 0;
+		return engine::g_pTreeCount && engine::TreeArrayBase() && EngineCount() > 0;
 	}
 
 	int EngineCount()
@@ -643,423 +462,7 @@ namespace BSPDisp
 		return engine::g_pTreeCount ? *engine::g_pTreeCount : 0;
 	}
 
-	float EngineHeightAt(float x, float y)
-	{
-		int dummy = -1;
-		return EngineHeightAtDebug(x, y, dummy);
-	}
-
-	float EngineHeightAtDebug(float x, float y, int &outIdx)
-	{
-		outIdx = -1;
-		if (!EngineReady())
-		{
-			return kNoHit;
-		}
-
-		float best = kNoHit;
-		engine::ForEachHeightAt(x, y,
-								[&](int i, const uint8_t *, float z)
-								{
-									if (z > best)
-									{
-										best = z;
-										outIdx = i;
-									}
-								});
-		return best;
-	}
-
-	namespace engine
-	{
-		// Invoke fn(tree index, triRec, v0, v1, v2, squared distance to pos)
-		// for every triangle of a sane tree whose AABB is within maxDist of pos, in tree and triangle order.
-		template<typename F>
-		inline void ForEachTriNear(const float pos[3], float maxDist, F &&fn)
-		{
-			const Vec3 p = {pos[0], pos[1], pos[2]};
-			int count = EngineCount();
-			for (int i = 0; i < count; i++)
-			{
-				const uint8_t *tree = TreePtr(i);
-				if (!IsTreeSane(tree))
-				{
-					continue;
-				}
-				float mn[3], mx[3];
-				ReadTreeAABB(tree, mn, mx);
-				if (pos[0] < mn[0] - maxDist || pos[0] > mx[0] + maxDist || pos[1] < mn[1] - maxDist || pos[1] > mx[1] + maxDist
-					|| pos[2] < mn[2] - maxDist || pos[2] > mx[2] + maxDist)
-				{
-					continue;
-				}
-				ForEachTreeTriangle(tree, [&](const uint8_t *triRec, const Vec3 &v0, const Vec3 &v1, const Vec3 &v2)
-									{ fn(i, triRec, v0, v1, v2, DistSqToTri(p, v0, v1, v2)); });
-			}
-		}
-	} // namespace engine
-
-	namespace disk
-	{
-		// Invoke fn(displacement index, triangle, squared distance to pos)
-		// for every triangle of a displacement whose bbox is within maxDist of pos, in displacement and triangle order.
-		template<typename F>
-		inline void ForEachTriNear(const float pos[3], float maxDist, F &&fn)
-		{
-			const Vec3 p = {pos[0], pos[1], pos[2]};
-			for (size_t i = 0; i < g_disps.size(); i++)
-			{
-				const Displacement &d = g_disps[i];
-				if (pos[0] < d.bboxMins[0] - maxDist || pos[0] > d.bboxMaxs[0] + maxDist || pos[1] < d.bboxMins[1] - maxDist
-					|| pos[1] > d.bboxMaxs[1] + maxDist || pos[2] < d.bboxMins[2] - maxDist || pos[2] > d.bboxMaxs[2] + maxDist)
-				{
-					continue;
-				}
-				for (const Triangle &t : d.tris)
-				{
-					fn(i, t, DistSqToTri(p, t.v0, t.v1, t.v2));
-				}
-			}
-		}
-	} // namespace disk
-
-	// Min 3D distance from pos to any engine displacement collision triangle within maxDist.
-	// Returns -1 if no engine disp data or nothing within maxDist.
-	float EngineDistToSurface(const float pos[3], float maxDist)
-	{
-		if (!EngineReady())
-		{
-			return -1.0f;
-		}
-		float bestSq = maxDist * maxDist;
-		bool found = false;
-		engine::ForEachTriNear(pos, maxDist,
-							   [&](int, const uint8_t *, const Vec3 &, const Vec3 &, const Vec3 &, float dsq)
-							   {
-								   if (dsq < bestSq)
-								   {
-									   bestSq = dsq;
-									   found = true;
-								   }
-							   });
-		return found ? std::sqrt(bestSq) : -1.0f;
-	}
-
-	void EngineVertexZsInBox(const float mins[3], const float maxs[3], std::vector<float> &out)
-	{
-		if (!EngineReady())
-		{
-			return;
-		}
-		int count = EngineCount();
-		for (int i = 0; i < count; i++)
-		{
-			const uint8_t *tree = engine::TreePtr(i);
-			if (!engine::IsTreeSane(tree))
-			{
-				continue;
-			}
-			float mn[3], mx[3];
-			engine::ReadTreeAABB(tree, mn, mx);
-			if (mins[0] > mx[0] || maxs[0] < mn[0] || mins[1] > mx[1] || maxs[1] < mn[1] || mins[2] > mx[2] || maxs[2] < mn[2])
-			{
-				continue;
-			}
-			engine::ForEachTreeTriangle(tree,
-										[&](const uint8_t *, const Vec3 &v0, const Vec3 &v1, const Vec3 &v2)
-										{
-											// A triangle reaching over the box: a row passing through it can have its corners far out.
-											if ((std::max)({v0.x, v1.x, v2.x}) < mins[0] || (std::min)({v0.x, v1.x, v2.x}) > maxs[0]
-												|| (std::max)({v0.y, v1.y, v2.y}) < mins[1] || (std::min)({v0.y, v1.y, v2.y}) > maxs[1])
-											{
-												return;
-											}
-											for (const Vec3 *v : {&v0, &v1, &v2})
-											{
-												if (v->z >= mins[2] && v->z <= maxs[2])
-												{
-													out.push_back(v->z);
-												}
-											}
-										});
-		}
-	}
-
-	// EngineDistToSurface + the nearest tri's stored normal (CDispCollTri::m_vecNormal) and 3 world-space verts.
-	// -1 if none in range.
-	float EngineNearestTri(const float pos[3], float maxDist, float outNormal[3], float outV0[3], float outV1[3], float outV2[3])
-	{
-		outNormal[0] = outNormal[1] = outNormal[2] = 0.0f;
-		outV0[0] = outV0[1] = outV0[2] = 0.0f;
-		outV1[0] = outV1[1] = outV1[2] = 0.0f;
-		outV2[0] = outV2[1] = outV2[2] = 0.0f;
-		if (!EngineReady())
-		{
-			return -1.0f;
-		}
-		float bestSq = maxDist * maxDist;
-		bool found = false;
-		Vec3 bN = {0, 0, 0}, bV0 = {0, 0, 0}, bV1 = {0, 0, 0}, bV2 = {0, 0, 0};
-		engine::ForEachTriNear(pos, maxDist,
-							   [&](int, const uint8_t *triRec, const Vec3 &v0, const Vec3 &v1, const Vec3 &v2, float dsq)
-							   {
-								   if (dsq < bestSq)
-								   {
-									   bestSq = dsq;
-									   found = true;
-									   std::memcpy(&bN, triRec + engine::OFF_TRI_NORMAL, sizeof(Vec3));
-									   bV0 = v0;
-									   bV1 = v1;
-									   bV2 = v2;
-								   }
-							   });
-		if (!found)
-		{
-			return -1.0f;
-		}
-		outNormal[0] = bN.x;
-		outNormal[1] = bN.y;
-		outNormal[2] = bN.z;
-		outV0[0] = bV0.x;
-		outV0[1] = bV0.y;
-		outV0[2] = bV0.z;
-		outV1[0] = bV1.x;
-		outV1[1] = bV1.y;
-		outV1[2] = bV1.z;
-		outV2[0] = bV2.x;
-		outV2[1] = bV2.y;
-		outV2[2] = bV2.z;
-		return std::sqrt(bestSq);
-	}
-
-	// Engine disp tree (= displacement face) index nearest to pos within maxDist.
-	// -1 if none. Adjacent displacements are distinct trees.
-	int EngineTreeIndexAt(const float pos[3], float maxDist)
-	{
-		if (!EngineReady())
-		{
-			return -1;
-		}
-		float bestSq = maxDist * maxDist;
-		int bestTree = -1;
-		engine::ForEachTriNear(pos, maxDist,
-							   [&](int i, const uint8_t *, const Vec3 &, const Vec3 &, const Vec3 &, float dsq)
-							   {
-								   if (dsq < bestSq)
-								   {
-									   bestSq = dsq;
-									   bestTree = i;
-								   }
-							   });
-		return bestTree;
-	}
-
-	int EngineDebugTreeInfo(int idx, char *buf, size_t bufLen)
-	{
-		if (!EngineReady() || idx < 0 || idx >= EngineCount())
-		{
-			return std::snprintf(buf, bufLen, "engine disp tree idx %d unavailable (ready=%d count=%d)", idx, EngineReady() ? 1 : 0, EngineCount());
-		}
-		const uint8_t *tree = engine::TreePtr(idx);
-		if (!tree)
-		{
-			return std::snprintf(buf, bufLen, "engine disp tree idx %d: null tree array", idx);
-		}
-		// Fields print raw even if not sane. Only the pointer derefs are guarded.
-		bool sane = engine::IsTreeSane(tree);
-		float mn[3], mx[3];
-		engine::ReadTreeAABB(tree, mn, mx);
-		int power = ReadI32(tree, engine::OFF_TREE_POWER);
-		int vCnt = ReadI32(tree, engine::OFF_TREE_VERTS_CNT);
-		int tCnt = ReadI32(tree, engine::OFF_TREE_TRIS_CNT);
-		void *vp = ReadPtr(tree, engine::OFF_TREE_VERTS_PTR);
-		void *tp = ReadPtr(tree, engine::OFF_TREE_TRIS_PTR);
-
-		auto dumpHex = [sane](const void *p, char *out, size_t outLen, int n)
-		{
-			if (!sane)
-			{
-				std::snprintf(out, outLen, "(tree not sane, not read)");
-				return;
-			}
-			const uint8_t *b = (const uint8_t *)p;
-			int w = 0;
-			for (int i = 0; i < n && w + 4 < (int)outLen; i++)
-			{
-				w += std::snprintf(out + w, outLen - w, "%s%02X", (i && (i % 16 == 0)) ? "|" : (i ? " " : ""), b[i]);
-			}
-		};
-		char triHex[256], vertHex[256];
-		dumpHex(tp, triHex, sizeof(triHex), 48);
-		dumpHex(vp, vertHex, sizeof(vertHex), 48);
-		return std::snprintf(buf, bufLen,
-							 "engine[%d] base=%p power=%d verts=%d tris=%d "
-							 "bbox=(%.3f,%.3f,%.3f)..(%.3f,%.3f,%.3f) vp=%p tp=%p\n"
-							 "    tri0[%s]\n    vp0[%s]",
-							 idx, (const void *)tree, power, vCnt, tCnt, mn[0], mn[1], mn[2], mx[0], mx[1], mx[2], vp, tp, triHex, vertHex);
-	}
-
-	int EngineDiagnoseQuery(float x, float y, char *buf, size_t bufLen)
-	{
-		if (!EngineReady())
-		{
-			return std::snprintf(buf, bufLen, "engine not ready");
-		}
-		int treeCount = EngineCount();
-		int treesAABB = 0, firstTree = -1;
-		for (int i = 0; i < treeCount; i++)
-		{
-			const uint8_t *tree = engine::TreePtr(i);
-			if (!tree)
-			{
-				continue;
-			}
-			float minX = ReadF32(tree, engine::OFF_TREE_MINS + 0);
-			float minY = ReadF32(tree, engine::OFF_TREE_MINS + 4);
-			float maxX = ReadF32(tree, engine::OFF_TREE_MAXS + 0);
-			float maxY = ReadF32(tree, engine::OFF_TREE_MAXS + 4);
-			if (x >= minX && x <= maxX && y >= minY && y <= maxY)
-			{
-				treesAABB++;
-				if (firstTree < 0)
-				{
-					firstTree = i;
-				}
-			}
-		}
-		if (firstTree < 0)
-		{
-			return std::snprintf(buf, bufLen, "diag (%.3f,%.3f): 0/%d trees AABB-cover point", x, y, treeCount);
-		}
-		const uint8_t *tree = engine::TreePtr(firstTree);
-		if (!engine::IsTreeSane(tree))
-		{
-			return std::snprintf(buf, bufLen, "diag (%.3f,%.3f): AABB-trees=%d, first=%d fails the sanity check (bad signature / stale memory?)", x,
-								 y, treesAABB, firstTree);
-		}
-		const uint8_t *vertsPtr = (const uint8_t *)ReadPtr(tree, engine::OFF_TREE_VERTS_PTR);
-		int vertsCnt = ReadI32(tree, engine::OFF_TREE_VERTS_CNT);
-		const uint8_t *trisPtr = (const uint8_t *)ReadPtr(tree, engine::OFF_TREE_TRIS_PTR);
-		int trisCnt = ReadI32(tree, engine::OFF_TREE_TRIS_CNT);
-		int trisBboxPass = 0, trisInvalidIdx = 0, trisDegen = 0, trisBaryFail = 0, trisHit = 0;
-		float bestZ = kNoHit, bestWMin = -2.0f;
-		for (int t = 0; t < trisCnt; t++)
-		{
-			const uint8_t *triRec = trisPtr + (size_t)t * engine::SZ_DISPCOLL_TRI;
-			uint16_t i0 = ReadU16(triRec, engine::OFF_TRI_INDICES + 0) & engine::TRI_VERT_MASK;
-			uint16_t i1 = ReadU16(triRec, engine::OFF_TRI_INDICES + 2) & engine::TRI_VERT_MASK;
-			uint16_t i2 = ReadU16(triRec, engine::OFF_TRI_INDICES + 4) & engine::TRI_VERT_MASK;
-			if (i0 >= vertsCnt || i1 >= vertsCnt || i2 >= vertsCnt)
-			{
-				trisInvalidIdx++;
-				continue;
-			}
-			Vec3 v0, v1, v2;
-			std::memcpy(&v0, vertsPtr + (size_t)i0 * engine::SZ_VERT, sizeof(Vec3));
-			std::memcpy(&v1, vertsPtr + (size_t)i1 * engine::SZ_VERT, sizeof(Vec3));
-			std::memcpy(&v2, vertsPtr + (size_t)i2 * engine::SZ_VERT, sizeof(Vec3));
-			float triMinX = std::fmin(v0.x, std::fmin(v1.x, v2.x));
-			float triMaxX = std::fmax(v0.x, std::fmax(v1.x, v2.x));
-			float triMinY = std::fmin(v0.y, std::fmin(v1.y, v2.y));
-			float triMaxY = std::fmax(v0.y, std::fmax(v1.y, v2.y));
-			if (x < triMinX || x > triMaxX || y < triMinY || y > triMaxY)
-			{
-				continue;
-			}
-			trisBboxPass++;
-			float denom = (v1.y - v2.y) * (v0.x - v2.x) + (v2.x - v1.x) * (v0.y - v2.y);
-			if (std::fabs(denom) < BSPUtil::kTriDegenerateDenom)
-			{
-				trisDegen++;
-				continue;
-			}
-			float wa = ((v1.y - v2.y) * (x - v2.x) + (v2.x - v1.x) * (y - v2.y)) / denom;
-			float wb = ((v2.y - v0.y) * (x - v2.x) + (v0.x - v2.x) * (y - v2.y)) / denom;
-			float wc = 1.0f - wa - wb;
-			float wmin = std::fmin(wa, std::fmin(wb, wc));
-			if (wmin < -1e-4f)
-			{
-				trisBaryFail++;
-				if (wmin > bestWMin)
-				{
-					bestWMin = wmin;
-				}
-				continue;
-			}
-			trisHit++;
-			float z = wa * v0.z + wb * v1.z + wc * v2.z;
-			if (z > bestZ)
-			{
-				bestZ = z;
-			}
-		}
-		return std::snprintf(buf, bufLen,
-							 "diag (%.3f,%.3f): AABB-trees=%d, first=%d (verts=%d tris=%d) -- "
-							 "bbox_pass=%d invalid_idx=%d degen=%d bary_fail=%d hit=%d "
-							 "best_z=%.3f closest_neg_w=%.4f",
-							 x, y, treesAABB, firstTree, vertsCnt, trisCnt, trisBboxPass, trisInvalidIdx, trisDegen, trisBaryFail, trisHit, bestZ,
-							 bestWMin);
-	}
-
-	// API - Disk queries
-	int DiskCount()
-	{
-		return (int)disk::g_disps.size();
-	}
-
-	bool DiskGetBounds(int idx, float mins[3], float maxs[3])
-	{
-		if (idx < 0 || (size_t)idx >= disk::g_disps.size() || disk::g_disps[idx].tris.empty())
-		{
-			return false;
-		}
-		const auto &d = disk::g_disps[idx];
-		std::memcpy(mins, d.bboxMins, 12);
-		std::memcpy(maxs, d.bboxMaxs, 12);
-		return true;
-	}
-
-	float DiskHeightAt(float x, float y)
-	{
-		int dummy = -1;
-		return DiskHeightAtDebug(x, y, dummy);
-	}
-
-	float DiskHeightAtDebug(float x, float y, int &outDispIdx)
-	{
-		float best = kNoHit;
-		outDispIdx = -1;
-		disk::ForEachHeightAt(x, y,
-							  [&](size_t i, const disk::Triangle &, float z)
-							  {
-								  if (z > best)
-								  {
-									  best = z;
-									  outDispIdx = (int)i;
-								  }
-							  });
-		return best;
-	}
-
-	int DiskDebugDispInfo(int idx, char *buf, size_t bufLen)
-	{
-		if (idx < 0 || (size_t)idx >= disk::g_disps.size())
-		{
-			return std::snprintf(buf, bufLen, "disp idx %d out of range (count=%d)", idx, (int)disk::g_disps.size());
-		}
-		const auto &d = disk::g_disps[idx];
-		return std::snprintf(buf, bufLen,
-							 "disp[%d] face=%d power=%d tris=%d "
-							 "bbox=(%.3f,%.3f,%.3f)..(%.3f,%.3f,%.3f) "
-							 "c0=(%.3f,%.3f,%.3f) c1=(%.3f,%.3f,%.3f) "
-							 "c2=(%.3f,%.3f,%.3f) c3=(%.3f,%.3f,%.3f)",
-							 idx, d.sourceMapFace, d.sourcePower, (int)d.tris.size(), d.bboxMins[0], d.bboxMins[1], d.bboxMins[2], d.bboxMaxs[0],
-							 d.bboxMaxs[1], d.bboxMaxs[2], d.corner0[0], d.corner0[1], d.corner0[2], d.corner1[0], d.corner1[1], d.corner1[2],
-							 d.corner2[0], d.corner2[1], d.corner2[2], d.corner3[0], d.corner3[1], d.corner3[2]);
-	}
-
-	// Engine per-tree accessors
-	bool EngineGetBounds(int idx, float mins[3], float maxs[3])
+	bool EngineBounds(int idx, float mins[3], float maxs[3])
 	{
 		const uint8_t *tree = engine::TreeAt(idx);
 		if (!tree)
@@ -1070,27 +473,19 @@ namespace BSPDisp
 		return true;
 	}
 
-	int EngineGetPower(int idx)
+	int EnginePower(int idx)
 	{
 		const uint8_t *tree = engine::TreeAt(idx);
-		if (!tree)
-		{
-			return -1;
-		}
-		return ReadI32(tree, engine::OFF_TREE_POWER);
+		return tree ? ReadI32(tree, engine::OFF_TREE_POWER) : -1;
 	}
 
-	int EngineGetContents(int idx)
+	int EngineContents(int idx)
 	{
 		const uint8_t *tree = engine::TreeAt(idx);
-		if (!tree)
-		{
-			return 0;
-		}
-		return ReadI32(tree, engine::OFF_TREE_CONTENTS);
+		return tree ? ReadI32(tree, engine::OFF_TREE_CONTENTS) : 0;
 	}
 
-	bool EngineGetSurfaceProps(int idx, int props[5])
+	bool EngineSurfaceProps(int idx, int props[5])
 	{
 		const uint8_t *tree = engine::TreeAt(idx);
 		if (!tree)
@@ -1100,9 +495,7 @@ namespace BSPDisp
 		// [4] = $surfacepropalpha. The engine leaves it uninitialized unless the material sets it.
 		for (int i = 0; i < 5; i++)
 		{
-			int16_t v;
-			std::memcpy(&v, tree + engine::OFF_TREE_SURFPROPS + i * 2, 2);
-			props[i] = (int)v;
+			props[i] = BSPUtil::ReadI16(tree, engine::OFF_TREE_SURFPROPS + i * 2);
 		}
 		return true;
 	}
@@ -1110,21 +503,13 @@ namespace BSPDisp
 	int EngineVertCount(int idx)
 	{
 		const uint8_t *tree = engine::TreeAt(idx);
-		if (!tree)
-		{
-			return -1;
-		}
-		return ReadI32(tree, engine::OFF_TREE_VERTS_CNT);
+		return tree ? ReadI32(tree, engine::OFF_TREE_VERTS_CNT) : -1;
 	}
 
 	int EngineTriCount(int idx)
 	{
 		const uint8_t *tree = engine::TreeAt(idx);
-		if (!tree)
-		{
-			return -1;
-		}
-		return ReadI32(tree, engine::OFF_TREE_TRIS_CNT);
+		return tree ? ReadI32(tree, engine::OFF_TREE_TRIS_CNT) : -1;
 	}
 
 	bool EngineTriangles(int idx, std::vector<float> &out, std::vector<int> *verts)
@@ -1142,8 +527,8 @@ namespace BSPDisp
 		engine::ForEachTreeTriangle(tree,
 									[&](const uint8_t *triRec, const Vec3 &v0, const Vec3 &v1, const Vec3 &v2)
 									{
-										Vec3 n;
-										std::memcpy(&n, triRec + engine::OFF_TRI_NORMAL, sizeof(Vec3));
+										const Vec3 v[3] = {v0, v1, v2};
+										Vec3 n = NormalOf(Tri {idx, v, triRec});
 										out.insert(out.end(), {v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z, n.x, n.y, n.z});
 										if (verts)
 										{
@@ -1156,235 +541,141 @@ namespace BSPDisp
 		return true;
 	}
 
-	bool EngineGetVert(int idx, int vertIdx, float pos[3])
+	bool EngineVert(int idx, int vertIdx, float pos[3])
 	{
 		const uint8_t *tree = engine::TreeAt(idx);
-		if (!engine::IsTreeSane(tree))
-		{
-			return false;
-		}
-		const uint8_t *vertsPtr = (const uint8_t *)ReadPtr(tree, engine::OFF_TREE_VERTS_PTR);
-		int vertsCnt = ReadI32(tree, engine::OFF_TREE_VERTS_CNT);
-		if (vertIdx < 0 || vertIdx >= vertsCnt)
+		if (!engine::IsTreeSane(tree) || vertIdx < 0 || vertIdx >= ReadI32(tree, engine::OFF_TREE_VERTS_CNT))
 		{
 			return false;
 		}
 		Vec3 v;
-		std::memcpy(&v, vertsPtr + (size_t)vertIdx * engine::SZ_VERT, sizeof(Vec3));
-		pos[0] = v.x;
-		pos[1] = v.y;
-		pos[2] = v.z;
+		std::memcpy(&v, (const uint8_t *)ReadPtr(tree, engine::OFF_TREE_VERTS_PTR) + (size_t)vertIdx * engine::SZ_VERT, sizeof(Vec3));
+		Put(pos, v);
 		return true;
 	}
 
-	// Engine query with normal output
-	static float EngineSurfaceNormalAt(float x, float y, float outNormal[3])
+	// API - Disk
+	int DiskCount()
 	{
-		outNormal[0] = 0;
-		outNormal[1] = 0;
-		outNormal[2] = 1;
-		if (!EngineReady())
-		{
-			return kNoHit;
-		}
+		return (int)disk::g_disps.size();
+	}
 
-		float best = kNoHit;
-		Vec3 bestNormal = {0, 0, 1};
-		engine::ForEachHeightAt(x, y,
-								[&](int, const uint8_t *triRec, float z)
-								{
-									if (z > best)
-									{
-										best = z;
-										std::memcpy(&bestNormal, triRec + engine::OFF_TRI_NORMAL, sizeof(Vec3));
-									}
-								});
-		if (best > kNoHit)
+	bool DiskBounds(int idx, float mins[3], float maxs[3])
+	{
+		if (idx < 0 || (size_t)idx >= disk::g_disps.size() || disk::g_disps[idx].tris.empty())
 		{
-			outNormal[0] = bestNormal.x;
-			outNormal[1] = bestNormal.y;
-			outNormal[2] = bestNormal.z;
+			return false;
 		}
-		return best;
+		std::memcpy(mins, disk::g_disps[idx].mins, 12);
+		std::memcpy(maxs, disk::g_disps[idx].maxs, 12);
+		return true;
 	}
 
 	// API - Unified (engine-first, disk fallback)
-	float HeightAt(float x, float y)
+	float HeightAt(float x, float y, int *outIdx)
 	{
-		int dummy = -1;
-		return HeightAtDebug(x, y, dummy);
-	}
-
-	// Disk only with the engine reader down: its mesh can show surfaces the engine doesn't collide with.
-	float HeightAtDebug(float x, float y, int &outIdx)
-	{
-		if (EngineReady())
+		float best = kNoHit;
+		int idx = -1;
+		ForEachHeightAt(x, y,
+						[&](const Tri &t, float z)
+						{
+							if (z > best)
+							{
+								best = z;
+								idx = t.disp;
+							}
+						});
+		if (outIdx)
 		{
-			return EngineHeightAtDebug(x, y, outIdx);
+			*outIdx = idx;
 		}
-		return DiskHeightAtDebug(x, y, outIdx);
+		return best;
 	}
 
 	float SurfaceNormalAt(float x, float y, float normal[3])
 	{
-		if (EngineReady())
-		{
-			return EngineSurfaceNormalAt(x, y, normal);
-		}
-		normal[0] = 0;
-		normal[1] = 0;
-		normal[2] = 1;
 		float best = kNoHit;
-		Vec3 bestN = {0, 0, 1};
-		disk::ForEachHeightAt(x, y,
-							  [&](size_t, const disk::Triangle &t, float z)
-							  {
-								  if (z > best)
-								  {
-									  best = z;
-									  bestN = disk::TriNormal(t.v0, t.v1, t.v2);
-								  }
-							  });
-		if (best > kNoHit)
-		{
-			normal[0] = bestN.x;
-			normal[1] = bestN.y;
-			normal[2] = bestN.z;
-		}
+		Vec3 n = {0.0f, 0.0f, 0.0f};
+		ForEachHeightAt(x, y,
+						[&](const Tri &t, float z)
+						{
+							if (z > best)
+							{
+								best = z;
+								n = NormalOf(t);
+							}
+						});
+		Put(normal, n);
 		return best;
-	}
-
-	bool IsPointOnDisp(float x, float y)
-	{
-		int dummy = -1;
-		return HeightAtDebug(x, y, dummy) > kNoHit;
 	}
 
 	int HeightAtMulti(float x, float y, float *results, int maxResults)
 	{
-		if (!results || maxResults <= 0)
-		{
-			return 0;
-		}
 		int count = 0;
-
-		if (EngineReady())
-		{
-			engine::ForEachHeightAt(x, y,
-									[&](int, const uint8_t *, float z)
-									{
-										if (count < maxResults)
-										{
-											results[count++] = z;
-										}
-									});
-			return count;
-		}
-
-		disk::ForEachHeightAt(x, y,
-							  [&](size_t, const disk::Triangle &, float z)
-							  {
-								  if (count < maxResults)
-								  {
-									  results[count++] = z;
-								  }
-							  });
+		ForEachHeightAt(x, y,
+						[&](const Tri &, float z)
+						{
+							if (count < maxResults)
+							{
+								results[count] = z;
+							}
+							++count;
+						});
 		return count;
 	}
 
-	// Unified 3D nearest-displacement-surface distance, -1 if no disp data or nothing within maxDist.
-	float DistToSurface(const float pos[3], float maxDist)
+	float NearestTri(const float pos[3], float maxDist, int *outIdx, float normal[3], float v0[3], float v1[3], float v2[3])
 	{
-		if (EngineReady())
-		{
-			return EngineDistToSurface(pos, maxDist);
-		}
-
-		// Disk fallback: 3D nearest-triangle over parsed disp meshes.
+		const Vec3 p = {pos[0], pos[1], pos[2]};
+		const float mn[3] = {pos[0] - maxDist, pos[1] - maxDist, pos[2] - maxDist};
+		const float mx[3] = {pos[0] + maxDist, pos[1] + maxDist, pos[2] + maxDist};
 		float bestSq = maxDist * maxDist;
 		bool found = false;
-		disk::ForEachTriNear(pos, maxDist,
-							 [&](size_t, const disk::Triangle &, float dsq)
-							 {
-								 if (dsq < bestSq)
-								 {
-									 bestSq = dsq;
-									 found = true;
-								 }
-							 });
+		Vec3 bv[3] = {}, bn = {};
+		int idx = -1;
+		ForEachTri(mn, mx,
+				   [&](const Tri &t)
+				   {
+					   float dsq = DistSqToTri(p, t.v[0], t.v[1], t.v[2]);
+					   if (dsq < bestSq)
+					   {
+						   bestSq = dsq;
+						   found = true;
+						   idx = t.disp;
+						   std::copy(t.v, t.v + 3, bv);
+						   bn = NormalOf(t);
+					   }
+				   });
+		if (outIdx)
+		{
+			*outIdx = idx;
+		}
+		Put(normal, bn);
+		Put(v0, bv[0]);
+		Put(v1, bv[1]);
+		Put(v2, bv[2]);
 		return found ? std::sqrt(bestSq) : -1.0f;
 	}
 
-	// Unified nearest-disp-triangle. Fills the tri's normal + 3 verts.
-	// Disk fallback computes the normal from the verts.
-	// -1 if nothing within maxDist.
-	float DistNearestTri(const float pos[3], float maxDist, float normal[3], float v0[3], float v1[3], float v2[3])
+	void VertexZsInBox(const float mins[3], const float maxs[3], std::vector<float> &out)
 	{
-		if (EngineReady())
-		{
-			return EngineNearestTri(pos, maxDist, normal, v0, v1, v2);
-		}
-
-		normal[0] = normal[1] = normal[2] = 0.0f;
-		v0[0] = v0[1] = v0[2] = 0.0f;
-		v1[0] = v1[1] = v1[2] = 0.0f;
-		v2[0] = v2[1] = v2[2] = 0.0f;
-		float bestSq = maxDist * maxDist;
-		bool found = false;
-		Vec3 bV0 = {0, 0, 0}, bV1 = {0, 0, 0}, bV2 = {0, 0, 0};
-		disk::ForEachTriNear(pos, maxDist,
-							 [&](size_t, const disk::Triangle &t, float dsq)
-							 {
-								 if (dsq < bestSq)
-								 {
-									 bestSq = dsq;
-									 found = true;
-									 bV0 = t.v0;
-									 bV1 = t.v1;
-									 bV2 = t.v2;
-								 }
-							 });
-		if (!found)
-		{
-			return -1.0f;
-		}
-		Vec3 n = disk::TriNormal(bV0, bV1, bV2);
-		normal[0] = n.x;
-		normal[1] = n.y;
-		normal[2] = n.z;
-		v0[0] = bV0.x;
-		v0[1] = bV0.y;
-		v0[2] = bV0.z;
-		v1[0] = bV1.x;
-		v1[1] = bV1.y;
-		v1[2] = bV1.z;
-		v2[0] = bV2.x;
-		v2[1] = bV2.y;
-		v2[2] = bV2.z;
-		return std::sqrt(bestSq);
+		ForEachTri(mins, maxs,
+				   [&](const Tri &t)
+				   {
+					   const Vec3 *v = t.v;
+					   // A triangle reaching over the box: a row passing through it can have its corners far out.
+					   if ((std::max)({v[0].x, v[1].x, v[2].x}) < mins[0] || (std::min)({v[0].x, v[1].x, v[2].x}) > maxs[0]
+						   || (std::max)({v[0].y, v[1].y, v[2].y}) < mins[1] || (std::min)({v[0].y, v[1].y, v[2].y}) > maxs[1])
+					   {
+						   return;
+					   }
+					   for (int k = 0; k < 3; ++k)
+					   {
+						   if (v[k].z >= mins[2] && v[k].z <= maxs[2])
+						   {
+							   out.push_back(v[k].z);
+						   }
+					   }
+				   });
 	}
-
-	// Unified nearest disp tree/face index. -1 if none.
-	// Used to detect the flush boundary between two displacements.
-	int TreeIndexAt(const float pos[3], float maxDist)
-	{
-		if (EngineReady())
-		{
-			return EngineTreeIndexAt(pos, maxDist);
-		}
-
-		float bestSq = maxDist * maxDist;
-		int best = -1;
-		disk::ForEachTriNear(pos, maxDist,
-							 [&](size_t i, const disk::Triangle &, float dsq)
-							 {
-								 if (dsq < bestSq)
-								 {
-									 bestSq = dsq;
-									 best = (int)i;
-								 }
-							 });
-		return best;
-	}
-
 } // namespace BSPDisp

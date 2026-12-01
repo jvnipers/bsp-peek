@@ -1,6 +1,7 @@
 #include "bsp_data.h"
 #include "bsp_util.h"
 #include "collide.h"
+#include "gamedata_keys.h"
 #include "bspflags.h"
 #include <algorithm>
 #include <atomic>
@@ -11,7 +12,6 @@
 #include <thread>
 #include <vector>
 
-using BSPUtil::GetKeyInt;
 using BSPUtil::ReadF32;
 using BSPUtil::ReadI16;
 using BSPUtil::ReadI32;
@@ -23,7 +23,8 @@ namespace BSPData
 	// Globals - base pointer + field offsets (resolved at Init from gamedata)
 	static uint8_t *g_pBSPData = nullptr;
 
-	// CCollisionBSPData field offsets
+	// From gamedata at Init.
+	// CCollisionBSPData
 	static int OFF_NUMPLANES = -1;
 	static int OFF_MAP_PLANES = -1;
 	static int OFF_NUMBRUSHSIDES = -1;
@@ -39,15 +40,15 @@ namespace BSPData
 	static int OFF_MAP_ROOTNODE = -1;
 	static int OFF_NUMBOXBRUSHES = -1;
 	static int OFF_MAP_BOXBRUSHES = -1;
-	static int SZ_CBOXBRUSH = 48;
-	static int OFF_CBOXBRUSH_MINS = 0;
-	static int OFF_CBOXBRUSH_MAXS = 16;
-	static int OFF_CBOXBRUSH_SURFIDX = 32;
+	static int SZ_CBOXBRUSH = -1;
+	static int OFF_CBOXBRUSH_MINS = -1;
+	static int OFF_CBOXBRUSH_MAXS = -1;
+	static int OFF_CBOXBRUSH_SURFIDX = -1;
 	static int OFF_NUMCMODELS = -1;
 	static int OFF_MAP_CMODELS = -1;
-	static int OFF_MAP_PATHNAME = 4;
-	static int OFF_EMPTYLEAF = 160;
-	static int OFF_SOLIDLEAF = 164;
+	static int OFF_MAP_PATHNAME = -1;
+	static int OFF_EMPTYLEAF = -1;
+	static int OFF_SOLIDLEAF = -1;
 	static int OFF_NUMVISIBILITY = -1;
 	static int OFF_MAP_VISIBILITY = -1;
 	static int OFF_NUMAREAS = -1;
@@ -56,58 +57,58 @@ namespace BSPData
 	static int OFF_MAP_AREAPORTALS = -1;
 
 	// darea_t layout
-	static int OFF_DAREA_NUMPORTALS = 0;
-	static int OFF_DAREA_FIRSTPORTAL = 4;
-	static int SZ_DAREA = 8;
+	static int OFF_DAREA_NUMPORTALS = -1;
+	static int OFF_DAREA_FIRSTPORTAL = -1;
+	static int SZ_DAREA = -1;
 
 	// dareaportal_t layout
-	static int OFF_DAP_PORTALKEY = 0;
-	static int OFF_DAP_OTHERAREA = 2;
-	static int OFF_DAP_FIRSTCLIPVERT = 4;
-	static int OFF_DAP_CLIPVERTS = 6;
-	static int OFF_DAP_PLANENUM = 8;
-	static int SZ_DAP = 12;
+	static int OFF_DAP_PORTALKEY = -1;
+	static int OFF_DAP_OTHERAREA = -1;
+	static int OFF_DAP_FIRSTCLIPVERT = -1;
+	static int OFF_DAP_CLIPVERTS = -1;
+	static int OFF_DAP_PLANENUM = -1;
+	static int SZ_DAP = -1;
 
 	// cbrush_t layout
-	static int OFF_CBRUSH_CONTENTS = 0;
-	static int OFF_CBRUSH_NUMSIDES = 4;
-	static int OFF_CBRUSH_FIRSTBRUSHSIDE = 6;
-	static int SZ_CBRUSH = 8;
+	static int OFF_CBRUSH_CONTENTS = -1;
+	static int OFF_CBRUSH_NUMSIDES = -1;
+	static int OFF_CBRUSH_FIRSTBRUSHSIDE = -1;
+	static int SZ_CBRUSH = -1;
 
 	// cbrushside_t layout
-	static int OFF_CBRUSHSIDE_PLANE = 0;
-	static int OFF_CBRUSHSIDE_SURFIDX = 4;
-	static int OFF_CBRUSHSIDE_BEVEL = 6;
-	static int OFF_CBRUSHSIDE_THIN = 7;
-	static int SZ_CBRUSHSIDE = 8;
+	static int OFF_CBRUSHSIDE_PLANE = -1;
+	static int OFF_CBRUSHSIDE_SURFIDX = -1;
+	static int OFF_CBRUSHSIDE_BEVEL = -1;
+	static int OFF_CBRUSHSIDE_THIN = -1;
+	static int SZ_CBRUSHSIDE = -1;
 
 	// cplane_t layout
-	static int OFF_CPLANE_NORMAL = 0;
-	static int OFF_CPLANE_DIST = 12;
-	static int OFF_CPLANE_TYPE = 16;
-	static int SZ_CPLANE = 20;
+	static int OFF_CPLANE_NORMAL = -1;
+	static int OFF_CPLANE_DIST = -1;
+	static int OFF_CPLANE_TYPE = -1;
+	static int SZ_CPLANE = -1;
 
 	// cleaf_t layout
-	static int OFF_CLEAF_CONTENTS = 0;
-	static int OFF_CLEAF_CLUSTER = 4;
-	static int OFF_CLEAF_AREA_FLAGS = 6; // packed: area:9 flags:7 (short)
-	static int OFF_CLEAF_FIRSTLEAFBRUSH = 8;
-	static int OFF_CLEAF_NUMLEAFBRUSHES = 10;
-	static int OFF_CLEAF_DISPLISTSTART = 12;
-	static int OFF_CLEAF_DISPCOUNT = 14;
-	static int SZ_CLEAF = 16;
+	static int OFF_CLEAF_CONTENTS = -1;
+	static int OFF_CLEAF_CLUSTER = -1;
+	static int OFF_CLEAF_AREA_FLAGS = -1; // packed: area:9 flags:7 (short)
+	static int OFF_CLEAF_FIRSTLEAFBRUSH = -1;
+	static int OFF_CLEAF_NUMLEAFBRUSHES = -1;
+	static int OFF_CLEAF_DISPLISTSTART = -1;
+	static int OFF_CLEAF_DISPCOUNT = -1;
+	static int SZ_CLEAF = -1;
 
 	// cnode_t layout
-	static int OFF_CNODE_PLANE = 0;
-	static int OFF_CNODE_CHILDREN = 4;
-	static int SZ_CNODE = 12;
+	static int OFF_CNODE_PLANE = -1;
+	static int OFF_CNODE_CHILDREN = -1;
+	static int SZ_CNODE = -1;
 
 	// cmodel_t layout
-	static int OFF_CMODEL_MINS = 0;
-	static int OFF_CMODEL_MAXS = 12;
-	static int OFF_CMODEL_ORIGIN = 24;
-	static int OFF_CMODEL_HEADNODE = 36;
-	static int SZ_CMODEL = 56;
+	static int OFF_CMODEL_MINS = -1;
+	static int OFF_CMODEL_MAXS = -1;
+	static int OFF_CMODEL_ORIGIN = -1;
+	static int OFF_CMODEL_HEADNODE = -1;
+	static int SZ_CMODEL = -1;
 
 	// Cache state (brush AABB + leaf AABB)
 	// A brush count past this means g_BSPData is garbage.
@@ -167,6 +168,7 @@ namespace BSPData
 	static bool g_collideBuilt = false;
 	static bool g_collideFailed = false;
 	static void BuildBrushCache();
+	static bool EnsureBrushCache();
 	static void BuildLeafCache();
 	static void PopulateBrushCache(std::vector<BrushCacheEntry> &out);
 
@@ -181,97 +183,83 @@ namespace BSPData
 		}
 		g_pBSPData = reinterpret_cast<uint8_t *>(addr);
 
-		// CCollisionBSPData field offsets
-		OFF_NUMPLANES = GetKeyInt(gameconf, "off_numplanes", -1);
-		OFF_MAP_PLANES = GetKeyInt(gameconf, "off_map_planes", -1);
-		OFF_NUMBRUSHSIDES = GetKeyInt(gameconf, "off_numbrushsides", -1);
-		OFF_MAP_BRUSHSIDES = GetKeyInt(gameconf, "off_map_brushsides", -1);
-		OFF_NUMBRUSHES = GetKeyInt(gameconf, "off_numbrushes", -1);
-		OFF_MAP_BRUSHES = GetKeyInt(gameconf, "off_map_brushes", -1);
-		OFF_NUMLEAFBRUSHES = GetKeyInt(gameconf, "off_numleafbrushes", -1);
-		OFF_MAP_LEAFBRUSHES = GetKeyInt(gameconf, "off_map_leafbrushes", -1);
-		OFF_NUMLEAFS = GetKeyInt(gameconf, "off_numleafs", -1);
-		OFF_MAP_LEAFS = GetKeyInt(gameconf, "off_map_leafs", -1);
-		OFF_NUMNODES = GetKeyInt(gameconf, "off_numnodes", -1);
-		OFF_MAP_NODES = GetKeyInt(gameconf, "off_map_nodes", -1);
-		OFF_MAP_ROOTNODE = GetKeyInt(gameconf, "off_map_rootnode", -1);
-		OFF_NUMBOXBRUSHES = GetKeyInt(gameconf, "off_numboxbrushes", -1);
-		OFF_MAP_BOXBRUSHES = GetKeyInt(gameconf, "off_map_boxbrushes", -1);
-		SZ_CBOXBRUSH = GetKeyInt(gameconf, "cboxbrush_sizeof", 48);
-		OFF_CBOXBRUSH_MINS = GetKeyInt(gameconf, "cboxbrush_mins", 0);
-		OFF_CBOXBRUSH_MAXS = GetKeyInt(gameconf, "cboxbrush_maxs", 16);
-		OFF_CBOXBRUSH_SURFIDX = GetKeyInt(gameconf, "cboxbrush_surfidx", 32);
-		OFF_NUMCMODELS = GetKeyInt(gameconf, "off_numcmodels", -1);
-		OFF_MAP_CMODELS = GetKeyInt(gameconf, "off_map_cmodels", -1);
-		OFF_MAP_PATHNAME = GetKeyInt(gameconf, "off_map_pathname", 4);
-		OFF_EMPTYLEAF = GetKeyInt(gameconf, "off_emptyleaf", 160);
-		OFF_SOLIDLEAF = GetKeyInt(gameconf, "off_solidleaf", 164);
-
-		// Visibility / areas / area portals
-		OFF_NUMVISIBILITY = GetKeyInt(gameconf, "off_numvisibility", -1);
-		OFF_MAP_VISIBILITY = GetKeyInt(gameconf, "off_map_visibility", -1);
-		OFF_NUMAREAS = GetKeyInt(gameconf, "off_numareas", -1);
-		OFF_MAP_AREAS = GetKeyInt(gameconf, "off_map_areas", -1);
-		OFF_NUMAREAPORTALS = GetKeyInt(gameconf, "off_numareaportals", -1);
-		OFF_MAP_AREAPORTALS = GetKeyInt(gameconf, "off_map_areaportals", -1);
-
-		// darea_t / dareaportal_t
-		OFF_DAREA_NUMPORTALS = GetKeyInt(gameconf, "darea_numportals", 0);
-		OFF_DAREA_FIRSTPORTAL = GetKeyInt(gameconf, "darea_firstportal", 4);
-		SZ_DAREA = GetKeyInt(gameconf, "darea_sizeof", 8);
-		OFF_DAP_PORTALKEY = GetKeyInt(gameconf, "dareaportal_portalkey", 0);
-		OFF_DAP_OTHERAREA = GetKeyInt(gameconf, "dareaportal_otherarea", 2);
-		OFF_DAP_FIRSTCLIPVERT = GetKeyInt(gameconf, "dareaportal_firstclipvert", 4);
-		OFF_DAP_CLIPVERTS = GetKeyInt(gameconf, "dareaportal_clipverts", 6);
-		OFF_DAP_PLANENUM = GetKeyInt(gameconf, "dareaportal_planenum", 8);
-		SZ_DAP = GetKeyInt(gameconf, "dareaportal_sizeof", 12);
-
-		// cbrush_t / cbrushside_t / cplane_t
-		OFF_CBRUSH_CONTENTS = GetKeyInt(gameconf, "cbrush_contents", 0);
-		OFF_CBRUSH_NUMSIDES = GetKeyInt(gameconf, "cbrush_numsides", 4);
-		OFF_CBRUSH_FIRSTBRUSHSIDE = GetKeyInt(gameconf, "cbrush_firstbrushside", 6);
-		SZ_CBRUSH = GetKeyInt(gameconf, "cbrush_sizeof", 8);
-
-		OFF_CBRUSHSIDE_PLANE = GetKeyInt(gameconf, "cbrushside_plane", 0);
-		OFF_CBRUSHSIDE_SURFIDX = GetKeyInt(gameconf, "cbrushside_surfidx", 4);
-		OFF_CBRUSHSIDE_BEVEL = GetKeyInt(gameconf, "cbrushside_bevel", 6);
-		OFF_CBRUSHSIDE_THIN = GetKeyInt(gameconf, "cbrushside_thin", 7);
-		SZ_CBRUSHSIDE = GetKeyInt(gameconf, "cbrushside_sizeof", 8);
-
-		OFF_CPLANE_NORMAL = GetKeyInt(gameconf, "cplane_normal", 0);
-		OFF_CPLANE_DIST = GetKeyInt(gameconf, "cplane_dist", 12);
-		OFF_CPLANE_TYPE = GetKeyInt(gameconf, "cplane_type", 16);
-		SZ_CPLANE = GetKeyInt(gameconf, "cplane_sizeof", 20);
-
-		// cleaf_t
-		OFF_CLEAF_CONTENTS = GetKeyInt(gameconf, "cleaf_contents", 0);
-		OFF_CLEAF_CLUSTER = GetKeyInt(gameconf, "cleaf_cluster", 4);
-		OFF_CLEAF_AREA_FLAGS = GetKeyInt(gameconf, "cleaf_area_flags", 6);
-		OFF_CLEAF_FIRSTLEAFBRUSH = GetKeyInt(gameconf, "cleaf_firstleafbrush", 8);
-		OFF_CLEAF_NUMLEAFBRUSHES = GetKeyInt(gameconf, "cleaf_numleafbrushes", 10);
-		OFF_CLEAF_DISPLISTSTART = GetKeyInt(gameconf, "cleaf_displiststart", 12);
-		OFF_CLEAF_DISPCOUNT = GetKeyInt(gameconf, "cleaf_dispcount", 14);
-		SZ_CLEAF = GetKeyInt(gameconf, "cleaf_sizeof", 16);
-
-		// cnode_t
-		OFF_CNODE_PLANE = GetKeyInt(gameconf, "cnode_plane", 0);
-		OFF_CNODE_CHILDREN = GetKeyInt(gameconf, "cnode_children", 4);
-		SZ_CNODE = GetKeyInt(gameconf, "cnode_sizeof", 12);
-
-		// cmodel_t
-		OFF_CMODEL_MINS = GetKeyInt(gameconf, "cmodel_mins", 0);
-		OFF_CMODEL_MAXS = GetKeyInt(gameconf, "cmodel_maxs", 12);
-		OFF_CMODEL_ORIGIN = GetKeyInt(gameconf, "cmodel_origin", 24);
-		OFF_CMODEL_HEADNODE = GetKeyInt(gameconf, "cmodel_headnode", 36);
-		SZ_CMODEL = GetKeyInt(gameconf, "cmodel_sizeof", 56);
-
-		// Sanity.
-		if (OFF_NUMBRUSHES < 0 || OFF_MAP_BRUSHES < 0 || OFF_NUMBRUSHSIDES < 0 || OFF_MAP_BRUSHSIDES < 0 || OFF_NUMPLANES < 0 || OFF_MAP_PLANES < 0)
+		// The brush and plane tables and every struct layout are required; the rest disables what reads it.
+		if (!GameDataKeys::Read(gameconf,
+								{{"off_numplanes", &OFF_NUMPLANES},
+								 {"off_map_planes", &OFF_MAP_PLANES},
+								 {"off_numbrushsides", &OFF_NUMBRUSHSIDES},
+								 {"off_map_brushsides", &OFF_MAP_BRUSHSIDES},
+								 {"off_numbrushes", &OFF_NUMBRUSHES},
+								 {"off_map_brushes", &OFF_MAP_BRUSHES},
+								 {"off_map_pathname", &OFF_MAP_PATHNAME},
+								 {"off_emptyleaf", &OFF_EMPTYLEAF},
+								 {"off_solidleaf", &OFF_SOLIDLEAF},
+								 {"cboxbrush_sizeof", &SZ_CBOXBRUSH},
+								 {"cboxbrush_mins", &OFF_CBOXBRUSH_MINS},
+								 {"cboxbrush_maxs", &OFF_CBOXBRUSH_MAXS},
+								 {"cboxbrush_surfidx", &OFF_CBOXBRUSH_SURFIDX},
+								 {"darea_numportals", &OFF_DAREA_NUMPORTALS},
+								 {"darea_firstportal", &OFF_DAREA_FIRSTPORTAL},
+								 {"darea_sizeof", &SZ_DAREA},
+								 {"dareaportal_portalkey", &OFF_DAP_PORTALKEY},
+								 {"dareaportal_otherarea", &OFF_DAP_OTHERAREA},
+								 {"dareaportal_firstclipvert", &OFF_DAP_FIRSTCLIPVERT},
+								 {"dareaportal_clipverts", &OFF_DAP_CLIPVERTS},
+								 {"dareaportal_planenum", &OFF_DAP_PLANENUM},
+								 {"dareaportal_sizeof", &SZ_DAP},
+								 {"cbrush_contents", &OFF_CBRUSH_CONTENTS},
+								 {"cbrush_numsides", &OFF_CBRUSH_NUMSIDES},
+								 {"cbrush_firstbrushside", &OFF_CBRUSH_FIRSTBRUSHSIDE},
+								 {"cbrush_sizeof", &SZ_CBRUSH},
+								 {"cbrushside_plane", &OFF_CBRUSHSIDE_PLANE},
+								 {"cbrushside_surfidx", &OFF_CBRUSHSIDE_SURFIDX},
+								 {"cbrushside_bevel", &OFF_CBRUSHSIDE_BEVEL},
+								 {"cbrushside_thin", &OFF_CBRUSHSIDE_THIN},
+								 {"cbrushside_sizeof", &SZ_CBRUSHSIDE},
+								 {"cplane_normal", &OFF_CPLANE_NORMAL},
+								 {"cplane_dist", &OFF_CPLANE_DIST},
+								 {"cplane_type", &OFF_CPLANE_TYPE},
+								 {"cplane_sizeof", &SZ_CPLANE},
+								 {"cleaf_contents", &OFF_CLEAF_CONTENTS},
+								 {"cleaf_cluster", &OFF_CLEAF_CLUSTER},
+								 {"cleaf_area_flags", &OFF_CLEAF_AREA_FLAGS},
+								 {"cleaf_firstleafbrush", &OFF_CLEAF_FIRSTLEAFBRUSH},
+								 {"cleaf_numleafbrushes", &OFF_CLEAF_NUMLEAFBRUSHES},
+								 {"cleaf_displiststart", &OFF_CLEAF_DISPLISTSTART},
+								 {"cleaf_dispcount", &OFF_CLEAF_DISPCOUNT},
+								 {"cleaf_sizeof", &SZ_CLEAF},
+								 {"cnode_plane", &OFF_CNODE_PLANE},
+								 {"cnode_children", &OFF_CNODE_CHILDREN},
+								 {"cnode_sizeof", &SZ_CNODE},
+								 {"cmodel_mins", &OFF_CMODEL_MINS},
+								 {"cmodel_maxs", &OFF_CMODEL_MAXS},
+								 {"cmodel_origin", &OFF_CMODEL_ORIGIN},
+								 {"cmodel_headnode", &OFF_CMODEL_HEADNODE},
+								 {"cmodel_sizeof", &SZ_CMODEL}},
+								true, error, maxlen))
 		{
-			snprintf(error, maxlen, "gamedata Keys missing required field offsets.");
 			g_pBSPData = nullptr;
 			return false;
 		}
+		GameDataKeys::Read(gameconf,
+						   {{"off_numleafbrushes", &OFF_NUMLEAFBRUSHES},
+							{"off_map_leafbrushes", &OFF_MAP_LEAFBRUSHES},
+							{"off_numleafs", &OFF_NUMLEAFS},
+							{"off_map_leafs", &OFF_MAP_LEAFS},
+							{"off_numnodes", &OFF_NUMNODES},
+							{"off_map_nodes", &OFF_MAP_NODES},
+							{"off_map_rootnode", &OFF_MAP_ROOTNODE},
+							{"off_numboxbrushes", &OFF_NUMBOXBRUSHES},
+							{"off_map_boxbrushes", &OFF_MAP_BOXBRUSHES},
+							{"off_numcmodels", &OFF_NUMCMODELS},
+							{"off_map_cmodels", &OFF_MAP_CMODELS},
+							{"off_numvisibility", &OFF_NUMVISIBILITY},
+							{"off_map_visibility", &OFF_MAP_VISIBILITY},
+							{"off_numareas", &OFF_NUMAREAS},
+							{"off_map_areas", &OFF_MAP_AREAS},
+							{"off_numareaportals", &OFF_NUMAREAPORTALS},
+							{"off_map_areaportals", &OFF_MAP_AREAPORTALS}},
+						   false, error, maxlen);
 		return true;
 	}
 
@@ -317,78 +305,6 @@ namespace BSPData
 		g_mapLive = true;
 	}
 
-	// Debug accessors (used by extension.cpp at load time)
-	void *DebugGetBase()
-	{
-		return g_pBSPData;
-	}
-
-	int DebugGetOff(const char *name)
-	{
-		if (!strcmp(name, "numbrushes"))
-		{
-			return OFF_NUMBRUSHES;
-		}
-		if (!strcmp(name, "map_brushes"))
-		{
-			return OFF_MAP_BRUSHES;
-		}
-		if (!strcmp(name, "numplanes"))
-		{
-			return OFF_NUMPLANES;
-		}
-		if (!strcmp(name, "map_planes"))
-		{
-			return OFF_MAP_PLANES;
-		}
-		if (!strcmp(name, "numleafs"))
-		{
-			return OFF_NUMLEAFS;
-		}
-		if (!strcmp(name, "map_leafs"))
-		{
-			return OFF_MAP_LEAFS;
-		}
-		return -1;
-	}
-
-	void DebugDumpCBSP(int startOff, int endOff)
-	{
-		if (!g_pBSPData)
-		{
-			return;
-		}
-		if (startOff < 0)
-		{
-			startOff = 0;
-		}
-		if (endOff > 4096)
-		{
-			endOff = 4096;
-		}
-		if (endOff <= startOff)
-		{
-			return;
-		}
-		if (endOff - startOff > 2048)
-		{
-			endOff = startOff + 2048;
-		}
-		startOff &= ~3; // dword-align
-		endOff = (endOff + 3) & ~3;
-
-		smutils->LogMessage(myself, "CBSPDump base=%p range=+0x%X..+0x%X", (void *)g_pBSPData, startOff, endOff);
-		for (int off = startOff; off < endOff; off += 4)
-		{
-			const uint8_t *p = g_pBSPData + off;
-			uint32_t v = (uint32_t)ReadI32(p, 0);
-			float f = ReadF32(p, 0);
-			int hasPtrShape = (v >= 0x10000u && v < 0x80000000u) ? 1 : 0;
-			smutils->LogMessage(myself, "  +0x%03X: %02X %02X %02X %02X  int=%-11d float=%-12.4g ptr=0x%08X%s", off, p[0], p[1], p[2], p[3], (int)v,
-								f, v, hasPtrShape ? " *" : "");
-		}
-	}
-
 	// Resolve element `idx` of an array whose base pointer lives at tableOff inside g_BSPData.
 	// Gates null base, unconfigured offset, bad stride, and [0,count).
 	static const uint8_t *TableEntry(int tableOff, int idx, int count, int stride)
@@ -416,12 +332,12 @@ namespace BSPData
 
 	static const uint8_t *brush_at(int idx)
 	{
-		return TableEntry(OFF_MAP_BRUSHES, idx, GetNumBrushes(), SZ_CBRUSH);
+		return TableEntry(OFF_MAP_BRUSHES, idx, BrushCount(), SZ_CBRUSH);
 	}
 
 	static const uint8_t *brushside_at(int idx)
 	{
-		return TableEntry(OFF_MAP_BRUSHSIDES, idx, GetNumBrushSides(), SZ_CBRUSHSIDE);
+		return TableEntry(OFF_MAP_BRUSHSIDES, idx, BrushSideTableCount(), SZ_CBRUSHSIDE);
 	}
 
 	// The cplane_t a brush side points at. nullptr for a null side or plane pointer.
@@ -432,12 +348,22 @@ namespace BSPData
 
 	static const uint8_t *leaf_at(int idx)
 	{
-		return TableEntry(OFF_MAP_LEAFS, idx, GetNumLeaves(), SZ_CLEAF);
+		return TableEntry(OFF_MAP_LEAFS, idx, LeafCount(), SZ_CLEAF);
 	}
 
 	static const uint8_t *node_at(int idx)
 	{
-		return TableEntry(OFF_MAP_NODES, idx, GetNumNodes(), SZ_CNODE);
+		return TableEntry(OFF_MAP_NODES, idx, NodeCount(), SZ_CNODE);
+	}
+
+	static const uint8_t *plane_at(int idx)
+	{
+		return TableEntry(OFF_MAP_PLANES, idx, PlaneCount(), SZ_CPLANE);
+	}
+
+	static const uint8_t *cmodel_at(int idx)
+	{
+		return TableEntry(OFF_MAP_CMODELS, idx, CModelCount(), SZ_CMODEL);
 	}
 
 	// CSGO marks box-optimized brushes with numsides == 0xFFFF and strips their planar sides
@@ -448,7 +374,7 @@ namespace BSPData
 	static uint16_t BrushSideCount(const uint8_t *b)
 	{
 		uint16_t numsides = ReadU16(b, OFF_CBRUSH_NUMSIDES);
-		int total = GetNumBrushSides();
+		int total = BrushSideTableCount();
 		if (numsides == 0xFFFF || (total > 0 && (int)numsides > total))
 		{
 			return 0;
@@ -473,86 +399,62 @@ namespace BSPData
 		return brushside_at((int)first + sideIdx);
 	}
 
-	// Counts
-	int GetNumBrushes()
+	static int ReadCount(int off)
 	{
-		return g_pBSPData ? ReadI32(g_pBSPData, OFF_NUMBRUSHES) : 0;
+		return g_pBSPData && off >= 0 ? ReadI32(g_pBSPData, off) : 0;
 	}
 
-	int GetNumBrushSides()
+	int BrushCount()
 	{
-		return g_pBSPData ? ReadI32(g_pBSPData, OFF_NUMBRUSHSIDES) : 0;
+		return ReadCount(OFF_NUMBRUSHES);
 	}
 
-	int GetNumPlanes()
+	int BrushSideTableCount()
 	{
-		return g_pBSPData ? ReadI32(g_pBSPData, OFF_NUMPLANES) : 0;
+		return ReadCount(OFF_NUMBRUSHSIDES);
 	}
 
-	int GetNumLeafBrushes()
+	int PlaneCount()
 	{
-		if (!g_pBSPData || OFF_NUMLEAFBRUSHES < 0)
-		{
-			return 0;
-		}
-		return ReadI32(g_pBSPData, OFF_NUMLEAFBRUSHES);
+		return ReadCount(OFF_NUMPLANES);
 	}
 
-	int GetNumLeaves()
+	int LeafBrushCount()
 	{
-		if (!g_pBSPData || OFF_NUMLEAFS < 0)
-		{
-			return 0;
-		}
-		return ReadI32(g_pBSPData, OFF_NUMLEAFS);
+		return ReadCount(OFF_NUMLEAFBRUSHES);
 	}
 
-	int GetNumNodes()
+	int LeafCount()
 	{
-		if (!g_pBSPData || OFF_NUMNODES < 0)
-		{
-			return 0;
-		}
-		return ReadI32(g_pBSPData, OFF_NUMNODES);
+		return ReadCount(OFF_NUMLEAFS);
 	}
 
-	int GetNumBoxBrushes()
+	int NodeCount()
 	{
-		if (!g_pBSPData || OFF_NUMBOXBRUSHES < 0)
-		{
-			return 0;
-		}
-		return ReadI32(g_pBSPData, OFF_NUMBOXBRUSHES);
+		return ReadCount(OFF_NUMNODES);
 	}
 
-	int GetNumCModels()
+	int BoxBrushCount()
 	{
-		if (!g_pBSPData || OFF_NUMCMODELS < 0)
-		{
-			return 0;
-		}
-		return ReadI32(g_pBSPData, OFF_NUMCMODELS);
+		return ReadCount(OFF_NUMBOXBRUSHES);
 	}
 
-	int GetNumAreas()
+	int CModelCount()
 	{
-		if (!g_pBSPData || OFF_NUMAREAS < 0)
-		{
-			return 0;
-		}
-		return ReadI32(g_pBSPData, OFF_NUMAREAS);
+		return ReadCount(OFF_NUMCMODELS);
 	}
 
-	int GetNumAreaPortals()
+	int AreaCount()
 	{
-		if (!g_pBSPData || OFF_NUMAREAPORTALS < 0)
-		{
-			return 0;
-		}
-		return ReadI32(g_pBSPData, OFF_NUMAREAPORTALS);
+		return ReadCount(OFF_NUMAREAS);
 	}
 
-	int GetNumClusters()
+	int AreaPortalCount()
+	{
+		return ReadCount(OFF_NUMAREAPORTALS);
+	}
+
+	int ClusterCount()
 	{
 		if (!g_pBSPData || OFF_MAP_VISIBILITY < 0)
 		{
@@ -569,12 +471,12 @@ namespace BSPData
 	// Areas / area portals
 	static const uint8_t *area_at(int idx)
 	{
-		return TableEntry(OFF_MAP_AREAS, idx, GetNumAreas(), SZ_DAREA);
+		return TableEntry(OFF_MAP_AREAS, idx, AreaCount(), SZ_DAREA);
 	}
 
 	static const uint8_t *areaportal_at(int idx)
 	{
-		return TableEntry(OFF_MAP_AREAPORTALS, idx, GetNumAreaPortals(), SZ_DAP);
+		return TableEntry(OFF_MAP_AREAPORTALS, idx, AreaPortalCount(), SZ_DAP);
 	}
 
 	bool AreaInfo(int areaIdx, int &numPortals, int &firstPortal)
@@ -643,7 +545,7 @@ namespace BSPData
 		{
 			return false;
 		}
-		int nc = GetNumClusters();
+		int nc = ClusterCount();
 		if (nc <= 0 || c1 >= nc || c2 >= nc)
 		{
 			return false;
@@ -690,6 +592,11 @@ namespace BSPData
 		return g_pBSPData ? ReadI32(g_pBSPData, OFF_SOLIDLEAF) : -1;
 	}
 
+	bool Ready()
+	{
+		return (SelfTest() & 0x3) == 0x3;
+	}
+
 	int SelfTest()
 	{
 		int mask = 0;
@@ -698,24 +605,24 @@ namespace BSPData
 			return 0;
 		}
 		// Bit 0: base resolved + brush count + table look sane.
-		int nb = GetNumBrushes();
+		int nb = BrushCount();
 		if (nb > 0 && nb <= kMaxBrushes && OFF_MAP_BRUSHES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_BRUSHES) != nullptr)
 		{
 			mask |= 0x1;
 		}
 		// Bit 1: leaf + node tables present.
-		if (GetNumLeaves() > 0 && GetNumNodes() > 0 && OFF_MAP_LEAFS >= 0 && OFF_MAP_NODES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_LEAFS) != nullptr
+		if (LeafCount() > 0 && NodeCount() > 0 && OFF_MAP_LEAFS >= 0 && OFF_MAP_NODES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_LEAFS) != nullptr
 			&& ReadPtr(g_pBSPData, OFF_MAP_NODES) != nullptr)
 		{
 			mask |= 0x2;
 		}
 		// Bit 2: cboxbrush_t SIMD table present.
-		if (GetNumBoxBrushes() > 0 && OFF_MAP_BOXBRUSHES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_BOXBRUSHES) != nullptr)
+		if (BoxBrushCount() > 0 && OFF_MAP_BOXBRUSHES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_BOXBRUSHES) != nullptr)
 		{
 			mask |= 0x4;
 		}
 		// Bit 3: visibility blob present.
-		if (GetNumClusters() > 0)
+		if (ClusterCount() > 0)
 		{
 			mask |= 0x8;
 		}
@@ -725,46 +632,21 @@ namespace BSPData
 	// Point queries
 	int LeafAtPoint(const float pos[3])
 	{
-		// Walk from root: descend children[0] if dist-to-plane >= 0 else children[1].
-		// Negative child = leaf via Source convention: leafIdx = -1 - child.
-		if (!g_pBSPData || OFF_MAP_NODES < 0 || SZ_CNODE == 0)
-		{
-			return -1;
-		}
-		int numnodes = (OFF_NUMNODES >= 0) ? ReadI32(g_pBSPData, OFF_NUMNODES) : 0;
-		if (numnodes <= 0)
-		{
-			return -1;
-		}
-		const uint8_t *nodes = reinterpret_cast<const uint8_t *>(ReadPtr(g_pBSPData, OFF_MAP_NODES));
-		if (!nodes)
-		{
-			return -1;
-		}
-
-		int idx = 0; // root = map_nodes[0]
-		for (int safety = 0; safety < 512; ++safety)
+		// From the root: children[0] in front of the plane (dist >= 0), else children[1]. A negative child is leaf -1 - child.
+		int idx = 0;
+		for (int depth = 0; depth < 512; ++depth)
 		{
 			if (idx < 0)
 			{
-				return -1 - idx; // leaf reached
+				return -1 - idx;
 			}
-			if (idx >= numnodes)
-			{
-				return -1; // out-of-bounds (corrupt)
-			}
-			const uint8_t *node = nodes + (size_t)idx * SZ_CNODE;
-			const uint8_t *plane = reinterpret_cast<const uint8_t *>(ReadPtr(node, OFF_CNODE_PLANE));
-			if (!plane)
+			float n[3], d;
+			int front, back;
+			if (!NodePlane(idx, n, d) || !NodeChildren(idx, front, back))
 			{
 				return -1;
 			}
-			float nx = ReadF32(plane, OFF_CPLANE_NORMAL + 0);
-			float ny = ReadF32(plane, OFF_CPLANE_NORMAL + 4);
-			float nz = ReadF32(plane, OFF_CPLANE_NORMAL + 8);
-			float d = pos[0] * nx + pos[1] * ny + pos[2] * nz - ReadF32(plane, OFF_CPLANE_DIST);
-			int childOff = OFF_CNODE_CHILDREN + (d >= 0.0f ? 0 : 4);
-			idx = ReadI32(node, childOff);
+			idx = pos[0] * n[0] + pos[1] * n[1] + pos[2] * n[2] - d >= 0.0f ? front : back;
 		}
 		return -1;
 	}
@@ -780,7 +662,7 @@ namespace BSPData
 	}
 
 	// Brush accessors
-	int GetBrushContents(int brushIdx)
+	int BrushContents(int brushIdx)
 	{
 		const uint8_t *b = brush_at(brushIdx);
 		if (!b)
@@ -790,7 +672,7 @@ namespace BSPData
 		return ReadI32(b, OFF_CBRUSH_CONTENTS);
 	}
 
-	bool GetBrushBounds(int brushIdx, float mins[3], float maxs[3])
+	bool BrushBounds(int brushIdx, float mins[3], float maxs[3])
 	{
 		const uint8_t *b = brush_at(brushIdx);
 		if (!b)
@@ -881,7 +763,7 @@ namespace BSPData
 		return BoxIndexForBrush(brushIdx) >= 0;
 	}
 
-	int BrushNumSides(int brushIdx)
+	int BrushSideCount(int brushIdx)
 	{
 		const uint8_t *b = brush_at(brushIdx);
 		if (!b)
@@ -893,7 +775,7 @@ namespace BSPData
 
 	// Raw cbrush_t header, UNCLAMPED. Diagnostic for brushes that read as sideless.
 	// rawNumSides == 0xFFFF (65535) marks a CSGO box-optimized brush (real solid in the cboxbrush_t table).
-	// A small count whose firstSide+count overruns GetNumBrushSides() means the cbrush offsets are wrong for this map.
+	// A small count whose firstSide+count overruns BrushSideTableCount() means the cbrush offsets are wrong for this map.
 	// Returns false if brushIdx invalid.
 	bool BrushRaw(int brushIdx, int &rawNumSides, int &firstSide, int &contents)
 	{
@@ -969,7 +851,7 @@ namespace BSPData
 			return -1; // pointer doesn't land on a map_planes entry
 		}
 		int idx = (int)(delta / SZ_CPLANE);
-		if (idx < 0 || idx >= GetNumPlanes())
+		if (idx < 0 || idx >= PlaneCount())
 		{
 			return -1;
 		}
@@ -991,7 +873,7 @@ namespace BSPData
 		}
 		uint16_t first = ReadU16(leaf, OFF_CLEAF_FIRSTLEAFBRUSH);
 		uint16_t count = ReadU16(leaf, OFF_CLEAF_NUMLEAFBRUSHES);
-		if ((int)first + (int)count > GetNumLeafBrushes())
+		if ((int)first + (int)count > LeafBrushCount())
 		{
 			return -1;
 		}
@@ -1001,12 +883,13 @@ namespace BSPData
 
 	void ModelBrushes(int model, std::vector<int> &out)
 	{
-		if (model < 0 || model >= GetNumCModels())
+		const uint8_t *m = cmodel_at(model);
+		if (!m)
 		{
 			return;
 		}
-		std::vector<char> seen((size_t)(std::max)(0, GetNumBrushes()));
-		std::vector<int> stack = {CModelHeadnode(model)};
+		std::vector<char> seen((size_t)(std::max)(0, BrushCount()));
+		std::vector<int> stack = {ReadI32(m, OFF_CMODEL_HEADNODE)};
 		while (!stack.empty())
 		{
 			int n = stack.back();
@@ -1098,7 +981,7 @@ namespace BSPData
 
 	bool LeafBounds(int leafIdx, float mins[3], float maxs[3])
 	{
-		if (leafIdx < 0 || leafIdx >= GetNumLeaves())
+		if (leafIdx < 0 || leafIdx >= LeafCount())
 		{
 			return false;
 		}
@@ -1125,7 +1008,7 @@ namespace BSPData
 
 	bool NodeBounds(int nodeIdx, float mins[3], float maxs[3])
 	{
-		if (nodeIdx < 0 || nodeIdx >= GetNumNodes())
+		if (nodeIdx < 0 || nodeIdx >= NodeCount())
 		{
 			return false;
 		}
@@ -1180,40 +1063,22 @@ namespace BSPData
 	// Plane table access
 	bool PlaneAt(int planeIdx, float normal[3], float &dist)
 	{
-		if (!g_pBSPData || planeIdx < 0 || planeIdx >= GetNumPlanes())
+		const uint8_t *plane = plane_at(planeIdx);
+		if (!plane)
 		{
 			return false;
 		}
-		const uint8_t *table = reinterpret_cast<const uint8_t *>(ReadPtr(g_pBSPData, OFF_MAP_PLANES));
-		if (!table)
-		{
-			return false;
-		}
-		const uint8_t *plane = table + (size_t)planeIdx * SZ_CPLANE;
 		ReadPlane(plane, normal, dist);
 		return true;
 	}
 
 	int PlaneType(int planeIdx)
 	{
-		if (!g_pBSPData || planeIdx < 0 || planeIdx >= GetNumPlanes())
-		{
-			return -1;
-		}
-		const uint8_t *table = reinterpret_cast<const uint8_t *>(ReadPtr(g_pBSPData, OFF_MAP_PLANES));
-		if (!table)
-		{
-			return -1;
-		}
-		return (int)*(table + (size_t)planeIdx * SZ_CPLANE + OFF_CPLANE_TYPE);
+		const uint8_t *plane = plane_at(planeIdx);
+		return plane ? (int)plane[OFF_CPLANE_TYPE] : -1;
 	}
 
 	// Submodel (cmodel_t) accessors.
-	static const uint8_t *cmodel_at(int idx)
-	{
-		return TableEntry(OFF_MAP_CMODELS, idx, GetNumCModels(), SZ_CMODEL);
-	}
-
 	bool CModelBounds(int idx, float mins[3], float maxs[3])
 	{
 		const uint8_t *m = cmodel_at(idx);
@@ -1256,7 +1121,7 @@ namespace BSPData
 	// Box brush (cboxbrush_t) accessors - SIMD-optimized axis-aligned brushes.
 	static const uint8_t *boxbrush_at(int idx)
 	{
-		return TableEntry(OFF_MAP_BOXBRUSHES, idx, GetNumBoxBrushes(), SZ_CBOXBRUSH);
+		return TableEntry(OFF_MAP_BOXBRUSHES, idx, BoxBrushCount(), SZ_CBOXBRUSH);
 	}
 
 	bool BoxBrushBounds(int idx, float mins[3], float maxs[3])
@@ -1311,7 +1176,7 @@ namespace BSPData
 		{
 			return 0;
 		}
-		return GetBrushContents(orig);
+		return BrushContents(orig);
 	}
 
 	// Build the cbrush -> isBoxBrush / cboxbrush-index maps from the CBRUSH side.
@@ -1320,12 +1185,12 @@ namespace BSPData
 	// cboxbrush_t has no link back, so the box -> cbrush map is inverted here.
 	static void EnsureBoxBrushAuthSet()
 	{
-		int nbox = GetNumBoxBrushes();
+		int nbox = BoxBrushCount();
 		if (g_boxBrushAuthBuiltFor == nbox)
 		{
 			return;
 		}
-		int nbrush = GetNumBrushes();
+		int nbrush = BrushCount();
 		g_brushToBoxIdx.assign(nbrush > 0 ? nbrush : 0, -1);
 		g_boxToBrushIdx.assign(nbox > 0 ? nbox : 0, -1);
 		for (int i = 0; i < nbrush; ++i)
@@ -1469,7 +1334,7 @@ namespace BSPData
 		{
 			if (PointInBrush(brushes[i], pos))
 			{
-				contents |= GetBrushContents(brushes[i]);
+				contents |= BrushContents(brushes[i]);
 			}
 		}
 		return contents;
@@ -1667,14 +1532,13 @@ namespace BSPData
 			}
 		}
 
-		int wrote = 0;
-		for (size_t i = 0; i < poly.size() && wrote < maxVerts; ++i, ++wrote)
+		for (size_t i = 0; i < poly.size() && (int)i < maxVerts; ++i)
 		{
-			outVerts[wrote * 3 + 0] = (float)poly[i].v[0];
-			outVerts[wrote * 3 + 1] = (float)poly[i].v[1];
-			outVerts[wrote * 3 + 2] = (float)poly[i].v[2];
+			outVerts[i * 3 + 0] = (float)poly[i].v[0];
+			outVerts[i * 3 + 1] = (float)poly[i].v[1];
+			outVerts[i * 3 + 2] = (float)poly[i].v[2];
 		}
-		return wrote;
+		return (int)poly.size();
 	}
 
 	int BrushClipBox(int brushIdx, const float start[3], const float end[3], const float mins[3], const float maxs[3], float &fraction,
@@ -1764,7 +1628,7 @@ namespace BSPData
 
 	static const collide::Bsp *BuildCollideBsp()
 	{
-		int numNodes = GetNumNodes(), numLeafs = GetNumLeaves();
+		int numNodes = NodeCount(), numLeafs = LeafCount();
 		if (!g_pBSPData || numNodes <= 0 || numLeafs <= 0 || OFF_MAP_ROOTNODE < 0 || OFF_MAP_NODES < 0)
 		{
 			return nullptr;
@@ -1794,7 +1658,7 @@ namespace BSPData
 			}
 			node.plane = &plane;
 		}
-		int numBrushes = GetNumBrushes();
+		int numBrushes = BrushCount();
 		g_collideLeafs.assign(numLeafs, collide::Leaf {});
 		g_collideLeafBrushes.clear();
 		for (int i = 0; i < numLeafs; ++i)
@@ -1816,77 +1680,11 @@ namespace BSPData
 		return &g_collideBsp;
 	}
 
-	int BrushSideOrder(int brushIdx, char *buf, int maxlen)
-	{
-		if (!buf || maxlen <= 0)
-		{
-			return 0;
-		}
-		buf[0] = '\0';
-		uint16_t numsides, first;
-		if (!brush_sides(brushIdx, numsides, first) || numsides == 0)
-		{
-			return 0;
-		}
-		int off = 0;
-		off += snprintf(buf + off, maxlen - off, "brush #%d: %d sides (engine order)", brushIdx, (int)numsides);
-		static const char *kAxis[] = {"+X", "-X", "+Y", "-Y", "+Z", "-Z", "slope"};
-		for (uint16_t i = 0; i < numsides && off < maxlen - 1; ++i)
-		{
-			float n[3], d;
-			if (!side_plane(first, i, n, d))
-			{
-				continue;
-			}
-			int axis = 6; // slope
-			if (n[0] > 0.999f)
-			{
-				axis = 0;
-			}
-			else if (n[0] < -0.999f)
-			{
-				axis = 1;
-			}
-			else if (n[1] > 0.999f)
-			{
-				axis = 2;
-			}
-			else if (n[1] < -0.999f)
-			{
-				axis = 3;
-			}
-			else if (n[2] > 0.999f)
-			{
-				axis = 4;
-			}
-			else if (n[2] < -0.999f)
-			{
-				axis = 5;
-			}
-			int bevel = BrushSideBevel(brushIdx, i);
-			int thin = BrushSideThin(brushIdx, i);
-			int ptype = -1;
-			const uint8_t *plane = PlaneOf(brushside_at((int)first + i));
-			if (plane)
-			{
-				ptype = (int)*(plane + OFF_CPLANE_TYPE);
-			}
-			off += snprintf(buf + off, maxlen - off, "\n [%d] %s n=(%.3f,%.3f,%.3f) d=%.3f type=%d bevel=%d thin=%d", i, kAxis[axis], n[0], n[1],
-							n[2], d, ptype, bevel, thin);
-		}
-		// snprintf returns the untruncated length.
-		return off < maxlen ? off : maxlen - 1;
-	}
-
 	void WorldBrushesInBox(const float mins[3], const float maxs[3], int contentsMask, std::vector<int> &out)
 	{
 		out.clear();
-		int n = GetNumBrushes();
 		std::lock_guard<std::mutex> lk(g_brushCacheMutex);
-		if (!g_brushCacheBuilt || (int)g_brushCache.size() != n)
-		{
-			BuildBrushCache();
-		}
+		EnsureBrushCache();
 		for (int i = 0; i < (int)g_brushCache.size(); ++i)
 		{
 			const BrushCacheEntry &e = g_brushCache[i];
@@ -1900,10 +1698,10 @@ namespace BSPData
 
 	int FindBrushWithContents(int startIdx, int contents)
 	{
-		int n = GetNumBrushes();
+		int n = BrushCount();
 		for (int i = startIdx < 0 ? 0 : startIdx; i < n; ++i)
 		{
-			if (GetBrushContents(i) & contents)
+			if (BrushContents(i) & contents)
 			{
 				return i;
 			}
@@ -1937,47 +1735,16 @@ namespace BSPData
 	{
 		outLower = -1;
 		outUpper = -1;
-		if (!g_pBSPData)
-		{
-			return false;
-		}
-
-		int n = GetNumBrushes();
-		// Sanity: outside [1, 1_000_000] means g_BSPData is garbage, bail.
-		if (n <= 0 || n > kMaxBrushes)
-		{
-			static bool warned = false;
-			if (!warned)
-			{
-				warned = true;
-				smutils->LogError(myself,
-								  "FindBrushPairAtSeam: numbrushes=%d looks bogus, "
-								  "g_BSPData=%p (sanity bail).",
-								  n, (void *)g_pBSPData);
-			}
-			return false;
-		}
-
-		// Lock cache for the rest of this query (covers cache build + read).
 		std::lock_guard<std::mutex> lk(g_brushCacheMutex);
-
-		// Build per-map brush AABB cache on first call.
-		// Auto-invalidate when the brush count changes (map switch).
-		if (!g_brushCacheBuilt || (int)g_brushCache.size() != n)
-		{
-			BuildBrushCache();
-		}
-		if (!g_brushCacheBuilt)
+		if (!EnsureBrushCache())
 		{
 			return false;
 		}
-
-		int cacheN = (int)g_brushCache.size();
-		for (int i = 0; i < cacheN; ++i)
+		for (int i = 0; i < (int)g_brushCache.size(); ++i)
 		{
 			const BrushCacheEntry &e = g_brushCache[i];
 			// A non-solid brush flush with a solid one would hide it: the first match wins.
-			if (e.valid && (e.contents & MASK_PLAYERSOLID) && SeamPairMatch(e.mins, e.maxs, samplePos, seamZ, i, outLower, outUpper))
+			if (e.valid && e.world && (e.contents & MASK_PLAYERSOLID) && SeamPairMatch(e.mins, e.maxs, samplePos, seamZ, i, outLower, outUpper))
 			{
 				return true;
 			}
@@ -1985,25 +1752,22 @@ namespace BSPData
 		return false;
 	}
 
-	// Box-table analog of FindBrushPairAtSeam (see header).
-	// Scans cboxbrush_t directly and reports BOX-table indices.
 	bool FindBoxBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper)
 	{
 		outLower = -1;
 		outUpper = -1;
-		if (!g_pBSPData)
+		EnsureBoxBrushAuthSet();
+		std::lock_guard<std::mutex> lk(g_brushCacheMutex);
+		if (!EnsureBrushCache())
 		{
 			return false;
 		}
-		int nb = GetNumBoxBrushes();
-		if (nb <= 0)
+		for (int i = 0, nb = BoxBrushCount(); i < nb; ++i)
 		{
-			return false;
-		}
-		for (int i = 0; i < nb; ++i)
-		{
+			int brush = i < (int)g_boxToBrushIdx.size() ? g_boxToBrushIdx[i] : -1;
 			float mn[3], mx[3];
-			if (BoxBrushBounds(i, mn, mx) && SeamPairMatch(mn, mx, samplePos, seamZ, i, outLower, outUpper))
+			if (brush >= 0 && brush < (int)g_brushCache.size() && g_brushCache[brush].world && BoxBrushBounds(i, mn, mx)
+				&& SeamPairMatch(mn, mx, samplePos, seamZ, i, outLower, outUpper))
 			{
 				return true;
 			}
@@ -2058,7 +1822,7 @@ namespace BSPData
 	static void PopulateBrushCache(std::vector<BrushCacheEntry> &out)
 	{
 		out.clear();
-		int n = GetNumBrushes();
+		int n = BrushCount();
 		if (n <= 0 || n > kMaxBrushes)
 		{
 			return;
@@ -2067,8 +1831,8 @@ namespace BSPData
 		for (int i = 0; i < n; ++i)
 		{
 			BrushCacheEntry &e = out[i];
-			e.valid = GetBrushBounds(i, e.mins, e.maxs);
-			e.contents = e.valid ? GetBrushContents(i) : 0;
+			e.valid = BrushBounds(i, e.mins, e.maxs);
+			e.contents = e.valid ? BrushContents(i) : 0;
 			e.world = false;
 		}
 		std::vector<int> world;
@@ -2085,6 +1849,16 @@ namespace BSPData
 		g_brushCacheBuilt = !g_brushCache.empty();
 	}
 
+	// Caller holds g_brushCacheMutex.
+	static bool EnsureBrushCache()
+	{
+		if (!g_brushCacheBuilt || (int)g_brushCache.size() != BrushCount())
+		{
+			BuildBrushCache();
+		}
+		return g_brushCacheBuilt;
+	}
+
 	// Per-map leaf AABB cache via BSP tree descent.
 	// cleaf_t has no bounds, and unioning leafbrush AABBs collapses to the huge world-hull filler brush most leaves reference.
 	// Instead walk from root carrying the current AABB, split on axis-aligned node planes, write the box on leaf hit.
@@ -2094,8 +1868,8 @@ namespace BSPData
 		g_leafCache.clear();
 		g_nodeCache.clear();
 		g_leafCacheBuilt = false;
-		int nleaf = GetNumLeaves();
-		int nnode = GetNumNodes();
+		int nleaf = LeafCount();
+		int nnode = NodeCount();
 		if (nleaf <= 0 || nleaf > 200000 || nnode <= 0)
 		{
 			return;

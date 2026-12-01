@@ -1,24 +1,5 @@
 # vim: set sts=2 ts=8 sw=2 tw=99 et ft=python:
-import json, os, sys
-
-
-def ResolveEnvPath(env, folder):
-    if env in os.environ:
-        path = os.environ[env]
-        if os.path.isdir(path):
-            return path
-        return None
-
-    head = os.getcwd()
-    oldhead = None
-    while head != None and head != oldhead:
-        path = os.path.join(head, folder)
-        if os.path.isdir(path):
-            return path
-        oldhead = head
-        head, tail = os.path.split(head)
-
-    return None
+import json, os
 
 
 def Normalize(path):
@@ -63,16 +44,8 @@ class ExtensionConfig(object):
         return "Release"
 
     def detectSDKs(self):
-        if builder.options.sm_path:
-            self.sm_root = builder.options.sm_path
-        else:
-            self.sm_root = ResolveEnvPath("SOURCEMOD112", "sourcemod-1.12")
-            if not self.sm_root:
-                self.sm_root = ResolveEnvPath("SOURCEMOD", "sourcemod")
-            if not self.sm_root:
-                self.sm_root = ResolveEnvPath("SOURCEMOD_DEV", "sourcemod")
-
-        if not self.sm_root or not os.path.isdir(self.sm_root):
+        self.sm_root = builder.options.sm_path
+        if not os.path.isdir(os.path.join(self.sm_root, "public")):
             raise Exception("Could not find a source copy of SourceMod")
         self.sm_root = Normalize(self.sm_root)
 
@@ -81,11 +54,8 @@ class ExtensionConfig(object):
             raise Exception("Could not find a source copy of Metamod:Source 1.12")
         self.mms_root = Normalize(self.mms_root)
 
-        if builder.options.hl2sdk_path:
-            self.hl2sdk_root = builder.options.hl2sdk_path
-        else:
-            self.hl2sdk_root = ResolveEnvPath("HL2SDKCSGO", "hl2sdk-csgo")
-        if not self.hl2sdk_root or not os.path.isdir(self.hl2sdk_root):
+        self.hl2sdk_root = builder.options.hl2sdk_path
+        if not os.path.isdir(os.path.join(self.hl2sdk_root, "public")):
             raise Exception("Could not find a source copy of HL2SDK (CSGO)")
         self.hl2sdk_root = Normalize(self.hl2sdk_root)
 
@@ -128,7 +98,6 @@ class ExtensionConfig(object):
             "-pipe",
             "-fno-strict-aliasing",
             "-Wall",
-            "-Wno-unused",
             "-Wno-switch",
             "-Wno-array-bounds",
             "-fvisibility=hidden",
@@ -153,6 +122,8 @@ class ExtensionConfig(object):
                 "-Wno-implicit-const-int-float-conversion",
                 "-Wno-macro-redefined",
                 "-Wno-implicit-exception-spec-mismatch",
+                # hl2sdk-csgo's threadtools.h.
+                "-Wno-unused-private-field",
             ]
         if builder.options.opt == "1":
             cxx.cflags += ["-O3"]
@@ -205,7 +176,6 @@ class ExtensionConfig(object):
     def ConfigureForExtension(self, context, compiler):
         compiler.cxxincludes += [
             os.path.join(context.currentSourcePath),
-            os.path.join(context.currentSourcePath, "sdk"),
             os.path.join(self.sm_root, "public"),
             os.path.join(self.sm_root, "public", "extensions"),
             os.path.join(self.sm_root, "sourcepawn", "include"),
@@ -239,9 +209,8 @@ class ExtensionConfig(object):
             compiler.defines += ["COMPILER_GCC"]
         return binary
 
-    def HL2Project(self, context, name):
-        project = builder.LibraryProject(name)
-        return project
+    def HL2Project(self, name):
+        return builder.LibraryProject(name)
 
     def HL2Config(self, context, project, name, compiler):
         binary = project.Configure(

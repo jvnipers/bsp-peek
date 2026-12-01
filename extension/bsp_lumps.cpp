@@ -4,6 +4,7 @@
 
 #include "mathlib/mathlib.h"
 
+#include <algorithm>
 #include <cctype>
 #include <climits>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -20,33 +22,13 @@ using BSPUtil::ReadI16;
 using BSPUtil::ReadI32;
 using BSPUtil::ReadU16;
 using BSPUtil::ReadU8;
+using namespace BSPFile;
 
 namespace BSPLumps
 {
 
 	namespace
 	{
-
-		// BSP file format constants (CSGO).
-		constexpr int LUMP_ENTITIES = 0;
-		constexpr int LUMP_VERTEXES = 3;
-		constexpr int LUMP_FACES = 7;
-		constexpr int LUMP_TEXDATA = 2;
-		constexpr int LUMP_EDGES = 12;
-		constexpr int LUMP_SURFEDGES = 13;
-		constexpr int LUMP_LIGHTING = 8;
-		constexpr int LUMP_LEAFS = 10;
-		constexpr int LUMP_MODELS = 14;
-		constexpr int LUMP_WORLDLIGHTS_LDR = 15;
-		constexpr int LUMP_LEAFFACES = 16;
-		constexpr int LUMP_TEXINFO = 6;
-		constexpr int LUMP_LEAFWATERDATA = 36;
-		constexpr int LUMP_CUBEMAPS = 42;
-		constexpr int LUMP_TEXDATA_STRING_DATA = 43;
-		constexpr int LUMP_TEXDATA_STRING_TABLE = 44;
-		constexpr int LUMP_LIGHTING_HDR = 53;
-		constexpr int LUMP_WORLDLIGHTS_HDR = 54;
-		constexpr int LUMP_GAME_LUMP = 35;
 
 		// Game lump directory: int count, then dgamelump_t[count] (16B each).
 		//   int id; uint16 flags; uint16 version; int fileofs; int filelen
@@ -81,21 +63,6 @@ namespace BSPLumps
 		constexpr int kSP_FlagsEx = 72;         // int (v10+)
 		constexpr int kSP_Scale = 76;           // float (v11+)
 
-		// Vertex: Vector (3 floats) = 12B
-		constexpr int kSizeofVertex = 12;
-
-		// dface_t = 56B
-		constexpr int kSizeofFace = 56;
-		constexpr int kFace_PlaneNum = 0;  // uint16
-		constexpr int kFace_FirstEdge = 4; // int32
-		constexpr int kFace_NumEdges = 8;  // int16
-		constexpr int kFace_TexInfo = 10;  // int16
-		constexpr int kFace_DispInfo = 12; // int16
-		constexpr int kFace_Styles = 16;   // uint8[4]
-		constexpr int kFace_LightOfs = 20; // int32
-		constexpr int kFace_Area = 24;     // float
-		constexpr int kFace_OrigFace = 44; // int32
-
 		// dleaf_t = 32B (lump v1) or 56B (v0). The fields read here share offsets.
 		constexpr int kSizeofLeaf = 32;
 		constexpr int kSizeofLeafV0 = 56;
@@ -118,11 +85,6 @@ namespace BSPLumps
 		constexpr int kSizeofCubemap = 16;
 		constexpr int kCubemap_Origin = 0; // int32[3]
 		constexpr int kCubemap_Size = 12;  // uint8
-
-		// dedge_t = 4B: uint16 v[2]
-		constexpr int kSizeofEdge = 4;
-		// surfedges: int32 array, 4B each
-		constexpr int kSizeofSurfedge = 4;
 
 		// texinfo_t: textureVecs[2][4]=32B + lightmapVecs[2][4]=32B + flags=4B + texdata=4B = 72B
 		constexpr int kSizeofTexInfo = 72;
@@ -192,32 +154,16 @@ namespace BSPLumps
 		struct State
 		{
 			bool loaded = false;
-			char loadedMap[128] = {0};
-
-			int32_t version = 0;
-			int32_t revision = 0;
-			BSPFile::Lump lumps[BSPFile::kNumLumps] = {};
+			std::string loadedMap;
+			BSPFile::Header header = {};
+			int64_t fileSize = 0;
 
 			std::string entityRaw;
 			std::vector<Entity> entities;
 
-			std::vector<uint8_t> modelsLump;    // array of dmodel_t
-			std::vector<uint8_t> leafWaterLump; // array of dleafwaterdata_t
-			std::vector<uint8_t> cubemapsLump;  // array of dcubemapsample_t (16B each)
-			std::vector<uint8_t> vertexesLump;  // array of Vector (12B each)
-			std::vector<uint8_t> edgesLump;     // array of dedge_t (4B each)
-			std::vector<uint8_t> surfedgesLump; // array of int32 (4B each)
-			std::vector<uint8_t> facesLump;     // array of dface_t (56B each)
-
-			std::vector<uint8_t> texinfoLump;
-			std::vector<uint8_t> texdataLump;
-			std::vector<uint8_t> texdataStringTable; // array of int32 offsets
-			std::vector<uint8_t> texdataStringData;  // packed null-terminated names
-
-			std::vector<uint8_t> leafsLump;     // array of dleaf_t
-			std::vector<uint8_t> leafFacesLump; // array of uint16
-
-			std::vector<uint8_t> worldlightsLump; // LDR or HDR (LDR preferred)
+			// The lumps read raw, by lump id (see kRawLumps).
+			std::vector<uint8_t> lump[kNumLumps];
+			std::vector<uint8_t> worldlights; // LDR or HDR (LDR preferred), widened to the v1 record
 
 			// Static props (sprp game lump), parsed into structs at load.
 			int staticPropVersion = 0;
@@ -347,7 +293,7 @@ namespace BSPLumps
 		// Empties the list on any mismatch.
 		void ParseStaticProps(FILE *f)
 		{
-			const BSPFile::Lump &gl = g.lumps[LUMP_GAME_LUMP];
+			BSPFile::Lump gl = g.header.LumpAt(LUMP_GAME_LUMP);
 			if (gl.filelen < 4)
 			{
 				return;
@@ -508,38 +454,9 @@ namespace BSPLumps
 
 	} // namespace
 
-	void Shutdown()
-	{
-		Clear();
-	}
-
 	void Clear()
 	{
-		g.loaded = false;
-		g.loadedMap[0] = '\0';
-		g.version = 0;
-		g.revision = 0;
-		std::memset(g.lumps, 0, sizeof(g.lumps));
-		g.entityRaw.clear();
-		g.entities.clear();
-		g.modelsLump.clear();
-		g.leafWaterLump.clear();
-		g.cubemapsLump.clear();
-		g.vertexesLump.clear();
-		g.edgesLump.clear();
-		g.surfedgesLump.clear();
-		g.facesLump.clear();
-		g.texinfoLump.clear();
-		g.texdataLump.clear();
-		g.texdataStringTable.clear();
-		g.texdataStringData.clear();
-		g.leafsLump.clear();
-		g.leafFacesLump.clear();
-		g.worldlightsLump.clear();
-		g.staticPropVersion = 0;
-		g.staticPropNames.clear();
-		g.staticPropLeafs.clear();
-		g.staticProps.clear();
+		g = State();
 	}
 
 	bool Loaded()
@@ -547,12 +464,33 @@ namespace BSPLumps
 		return g.loaded;
 	}
 
-	bool IsLoaded(const char *mapname)
+	const std::vector<uint8_t> &Lump(int id)
 	{
-		return g.loaded && mapname && std::strcmp(g.loadedMap, mapname) == 0;
+		static const std::vector<uint8_t> none;
+		return g.loaded && id >= 0 && id < kNumLumps ? g.lump[id] : none;
 	}
 
-	bool LoadFromMap(const char *mapname, const char *bspPath, char *err, size_t errLen)
+	const BSPFile::Header *Header()
+	{
+		return g.loaded ? &g.header : nullptr;
+	}
+
+	int64_t FileSize()
+	{
+		return g.loaded ? g.fileSize : -1;
+	}
+
+	const std::string &EntityRaw()
+	{
+		return g.entityRaw;
+	}
+
+	bool IsLoaded(const char *mapname)
+	{
+		return g.loaded && mapname && g.loadedMap == mapname;
+	}
+
+	bool Load(const char *mapname, const char *bspPath, char *err, size_t errLen)
 	{
 		if (IsLoaded(mapname))
 		{
@@ -582,16 +520,10 @@ namespace BSPLumps
 			std::fclose(f);
 			return false;
 		}
-		g.version = hdr.Version();
-		for (int i = 0; i < BSPFile::kNumLumps; ++i)
-		{
-			g.lumps[i] = hdr.LumpAt(i);
-		}
-		g.revision = hdr.Revision();
+		g.header = hdr;
+		g.fileSize = BSPFile::Size(f);
 
-		// LZMA-compressed lumps would parse as garbage. Only the lumps read below matter, keep this list in sync with them.
-		static const int kReadLumps[] = {
-			LUMP_ENTITIES,
+		static const int kRawLumps[] = {
 			LUMP_MODELS,
 			LUMP_LEAFWATERDATA,
 			LUMP_CUBEMAPS,
@@ -605,26 +537,39 @@ namespace BSPLumps
 			LUMP_TEXDATA_STRING_DATA,
 			LUMP_LEAFS,
 			LUMP_LEAFFACES,
-			LUMP_WORLDLIGHTS_LDR,
-			LUMP_WORLDLIGHTS_HDR,
-			LUMP_GAME_LUMP,
+			LUMP_DISPINFO,
+			LUMP_DISP_VERTS,
 		};
-		for (int i : kReadLumps)
+		// LZMA-compressed lumps would parse as garbage.
+		auto compressed = [&](int id)
 		{
-			if (g.lumps[i].uncompressedLen != 0)
+			if (hdr.LumpAt(id).uncompressedLen == 0)
 			{
-				std::snprintf(err, errLen, "BSPLumps: '%s' has LZMA-compressed lumps (lump %d), which are not supported", bspPath, i);
-				std::fclose(f);
-				Clear();
 				return false;
 			}
+			std::snprintf(err, errLen, "BSPLumps: '%s' has LZMA-compressed lumps (lump %d), which are not supported", bspPath, id);
+			return true;
+		};
+		bool lzma = std::any_of(std::begin(kRawLumps), std::end(kRawLumps), compressed);
+		for (int id : {LUMP_ENTITIES, LUMP_WORLDLIGHTS_LDR, LUMP_WORLDLIGHTS_HDR, LUMP_GAME_LUMP})
+		{
+			lzma = lzma || compressed(id);
+		}
+		if (lzma)
+		{
+			std::fclose(f);
+			Clear();
+			return false;
+		}
+		for (int id : kRawLumps)
+		{
+			BSPFile::Lump l = hdr.LumpAt(id);
+			BSPFile::Read(f, l.fileofs, l.filelen, g.lump[id]);
 		}
 
-		// Read lumps we care about.
 		std::vector<uint8_t> raw;
-
-		// Entities
-		if (g.lumps[LUMP_ENTITIES].filelen > 0 && BSPFile::Read(f, g.lumps[LUMP_ENTITIES].fileofs, g.lumps[LUMP_ENTITIES].filelen, raw))
+		BSPFile::Lump ents = hdr.LumpAt(LUMP_ENTITIES);
+		if (BSPFile::Read(f, ents.fileofs, ents.filelen, raw))
 		{
 			g.entityRaw.assign((const char *)raw.data(), raw.size());
 			// Strip trailing null byte if present.
@@ -635,47 +580,25 @@ namespace BSPLumps
 			ParseEntities(g.entityRaw, g.entities);
 		}
 
-		// Brush models
-		BSPFile::Read(f, g.lumps[LUMP_MODELS].fileofs, g.lumps[LUMP_MODELS].filelen, g.modelsLump);
-		// Leaf water data
-		BSPFile::Read(f, g.lumps[LUMP_LEAFWATERDATA].fileofs, g.lumps[LUMP_LEAFWATERDATA].filelen, g.leafWaterLump);
-		// Cubemaps
-		BSPFile::Read(f, g.lumps[LUMP_CUBEMAPS].fileofs, g.lumps[LUMP_CUBEMAPS].filelen, g.cubemapsLump);
-		// Vertexes
-		BSPFile::Read(f, g.lumps[LUMP_VERTEXES].fileofs, g.lumps[LUMP_VERTEXES].filelen, g.vertexesLump);
-		// Edges + Surfedges
-		BSPFile::Read(f, g.lumps[LUMP_EDGES].fileofs, g.lumps[LUMP_EDGES].filelen, g.edgesLump);
-		BSPFile::Read(f, g.lumps[LUMP_SURFEDGES].fileofs, g.lumps[LUMP_SURFEDGES].filelen, g.surfedgesLump);
-		// Faces
-		BSPFile::Read(f, g.lumps[LUMP_FACES].fileofs, g.lumps[LUMP_FACES].filelen, g.facesLump);
-
-		// Texinfo
-		BSPFile::Read(f, g.lumps[LUMP_TEXINFO].fileofs, g.lumps[LUMP_TEXINFO].filelen, g.texinfoLump);
-		// Texdata
-		BSPFile::Read(f, g.lumps[LUMP_TEXDATA].fileofs, g.lumps[LUMP_TEXDATA].filelen, g.texdataLump);
-		// Texdata string table + data
-		BSPFile::Read(f, g.lumps[LUMP_TEXDATA_STRING_TABLE].fileofs, g.lumps[LUMP_TEXDATA_STRING_TABLE].filelen, g.texdataStringTable);
-		BSPFile::Read(f, g.lumps[LUMP_TEXDATA_STRING_DATA].fileofs, g.lumps[LUMP_TEXDATA_STRING_DATA].filelen, g.texdataStringData);
-
-		// Leafs + LeafFaces
-		BSPFile::Read(f, g.lumps[LUMP_LEAFS].fileofs, g.lumps[LUMP_LEAFS].filelen, g.leafsLump);
-		BSPFile::Read(f, g.lumps[LUMP_LEAFFACES].fileofs, g.lumps[LUMP_LEAFFACES].filelen, g.leafFacesLump);
-
 		// Worldlights: prefer LDR (most maps), fall back to HDR if no LDR.
-		int wlLump = g.lumps[LUMP_WORLDLIGHTS_LDR].filelen > 0 ? LUMP_WORLDLIGHTS_LDR : LUMP_WORLDLIGHTS_HDR;
-		BSPFile::Read(f, g.lumps[wlLump].fileofs, g.lumps[wlLump].filelen, g.worldlightsLump);
-		if (g.lumps[wlLump].version == 0)
+		BSPFile::Lump wl = hdr.LumpAt(LUMP_WORLDLIGHTS_LDR);
+		if (wl.filelen <= 0)
+		{
+			wl = hdr.LumpAt(LUMP_WORLDLIGHTS_HDR);
+		}
+		BSPFile::Read(f, wl.fileofs, wl.filelen, g.worldlights);
+		if (wl.version == 0)
 		{
 			// v0 lacks shadow_cast_offset (88B). Widen with that field zeroed, as the engine does.
-			std::vector<uint8_t> wide(g.worldlightsLump.size() / kSizeofWorldlightV0 * kSizeofWorldlight, 0);
+			std::vector<uint8_t> wide(g.worldlights.size() / kSizeofWorldlightV0 * kSizeofWorldlight, 0);
 			for (size_t i = 0; i < wide.size() / kSizeofWorldlight; ++i)
 			{
-				const uint8_t *src = g.worldlightsLump.data() + i * kSizeofWorldlightV0;
+				const uint8_t *src = g.worldlights.data() + i * kSizeofWorldlightV0;
 				uint8_t *dst = wide.data() + i * kSizeofWorldlight;
 				std::memcpy(dst, src, kWL_ShadowOffset);
 				std::memcpy(dst + kWL_Cluster, src + kWL_ShadowOffset, kSizeofWorldlightV0 - kWL_ShadowOffset);
 			}
-			g.worldlightsLump.swap(wide);
+			g.worldlights.swap(wide);
 		}
 
 		// Static props (sprp game lump).
@@ -684,20 +607,19 @@ namespace BSPLumps
 
 		std::fclose(f);
 
-		std::strncpy(g.loadedMap, mapname ? mapname : "", sizeof(g.loadedMap) - 1);
-		g.loadedMap[sizeof(g.loadedMap) - 1] = '\0';
+		g.loadedMap = mapname ? mapname : "";
 		g.loaded = true;
 		return true;
 	}
 
 	int BSPVersion()
 	{
-		return g.loaded ? g.version : 0;
+		return g.loaded ? g.header.Version() : 0;
 	}
 
 	int BSPRevision()
 	{
-		return g.loaded ? g.revision : 0;
+		return g.loaded ? g.header.Revision() : 0;
 	}
 
 	bool LumpInfo(int lumpId, int &outOffset, int &outLength, int &outVersion)
@@ -706,9 +628,10 @@ namespace BSPLumps
 		{
 			return false;
 		}
-		outOffset = g.lumps[lumpId].fileofs;
-		outLength = g.lumps[lumpId].filelen;
-		outVersion = g.lumps[lumpId].version;
+		BSPFile::Lump l = g.header.LumpAt(lumpId);
+		outOffset = l.fileofs;
+		outLength = l.filelen;
+		outVersion = l.version;
 		return true;
 	}
 
@@ -718,7 +641,7 @@ namespace BSPLumps
 		{
 			return false;
 		}
-		return g.lumps[LUMP_LIGHTING].filelen > 0 || g.lumps[LUMP_LIGHTING_HDR].filelen > 0;
+		return g.header.LumpAt(LUMP_LIGHTING).filelen > 0 || g.header.LumpAt(LUMP_LIGHTING_HDR).filelen > 0;
 	}
 
 	// Entities
@@ -833,11 +756,11 @@ namespace BSPLumps
 	bool EntityBrushBounds(int idx, float mins[3], float maxs[3])
 	{
 		int model = EntityModelIndex(idx);
-		if (model < 0 || (size_t)model >= g.modelsLump.size() / kSizeofModel)
+		if (model < 0 || (size_t)model >= g.lump[LUMP_MODELS].size() / kSizeofModel)
 		{
 			return false;
 		}
-		const uint8_t *m = g.modelsLump.data() + (size_t)model * kSizeofModel;
+		const uint8_t *m = g.lump[LUMP_MODELS].data() + (size_t)model * kSizeofModel;
 		Vector lo(ReadF32(m, kModel_Mins), ReadF32(m, kModel_Mins + 4), ReadF32(m, kModel_Mins + 8));
 		Vector hi(ReadF32(m, kModel_Maxs), ReadF32(m, kModel_Maxs + 4), ReadF32(m, kModel_Maxs + 8));
 		float org[3] = {0.0f, 0.0f, 0.0f};
@@ -866,7 +789,7 @@ namespace BSPLumps
 	// Texinfo + Texdata
 	int TexInfoCount()
 	{
-		return g.loaded ? (int)(g.texinfoLump.size() / kSizeofTexInfo) : 0;
+		return g.loaded ? (int)(g.lump[LUMP_TEXINFO].size() / kSizeofTexInfo) : 0;
 	}
 
 	int TexInfoFlags(int idx)
@@ -875,7 +798,7 @@ namespace BSPLumps
 		{
 			return 0;
 		}
-		return ReadI32(g.texinfoLump.data() + (size_t)idx * kSizeofTexInfo, kTexInfo_Flags);
+		return ReadI32(g.lump[LUMP_TEXINFO].data() + (size_t)idx * kSizeofTexInfo, kTexInfo_Flags);
 	}
 
 	int TexInfoTexData(int idx)
@@ -884,12 +807,12 @@ namespace BSPLumps
 		{
 			return -1;
 		}
-		return ReadI32(g.texinfoLump.data() + (size_t)idx * kSizeofTexInfo, kTexInfo_TexData);
+		return ReadI32(g.lump[LUMP_TEXINFO].data() + (size_t)idx * kSizeofTexInfo, kTexInfo_TexData);
 	}
 
 	int TexDataCount()
 	{
-		return g.loaded ? (int)(g.texdataLump.size() / kSizeofTexData) : 0;
+		return g.loaded ? (int)(g.lump[LUMP_TEXDATA].size() / kSizeofTexData) : 0;
 	}
 
 	int TexDataMaterialName(int texdataIdx, char *buf, int maxlen)
@@ -903,18 +826,18 @@ namespace BSPLumps
 		{
 			return 0;
 		}
-		int nameStringTableID = ReadI32(g.texdataLump.data() + (size_t)texdataIdx * kSizeofTexData, kTexData_NameStringTableID);
-		if (nameStringTableID < 0 || (size_t)nameStringTableID >= g.texdataStringTable.size() / 4)
+		int nameStringTableID = ReadI32(g.lump[LUMP_TEXDATA].data() + (size_t)texdataIdx * kSizeofTexData, kTexData_NameStringTableID);
+		if (nameStringTableID < 0 || (size_t)nameStringTableID >= g.lump[LUMP_TEXDATA_STRING_TABLE].size() / 4)
 		{
 			return 0;
 		}
-		int32_t stringOffset = ReadI32(g.texdataStringTable.data(), nameStringTableID * 4);
-		if (stringOffset < 0 || (size_t)stringOffset >= g.texdataStringData.size())
+		int32_t stringOffset = ReadI32(g.lump[LUMP_TEXDATA_STRING_TABLE].data(), nameStringTableID * 4);
+		if (stringOffset < 0 || (size_t)stringOffset >= g.lump[LUMP_TEXDATA_STRING_DATA].size())
 		{
 			return 0;
 		}
-		return BSPUtil::CopyString(buf, maxlen, (const char *)g.texdataStringData.data() + stringOffset,
-								   g.texdataStringData.size() - (size_t)stringOffset);
+		return BSPUtil::CopyString(buf, maxlen, (const char *)g.lump[LUMP_TEXDATA_STRING_DATA].data() + stringOffset,
+								   g.lump[LUMP_TEXDATA_STRING_DATA].size() - (size_t)stringOffset);
 	}
 
 	bool TexDataReflectivity(int texdataIdx, float out[3])
@@ -923,7 +846,7 @@ namespace BSPLumps
 		{
 			return false;
 		}
-		const uint8_t *p = g.texdataLump.data() + (size_t)texdataIdx * kSizeofTexData;
+		const uint8_t *p = g.lump[LUMP_TEXDATA].data() + (size_t)texdataIdx * kSizeofTexData;
 		out[0] = ReadF32(p, kTexData_Reflectivity + 0);
 		out[1] = ReadF32(p, kTexData_Reflectivity + 4);
 		out[2] = ReadF32(p, kTexData_Reflectivity + 8);
@@ -933,11 +856,11 @@ namespace BSPLumps
 	// Leaf water data
 	int LeafWaterCount()
 	{
-		if (!g.loaded || g.leafWaterLump.empty())
+		if (!g.loaded || g.lump[LUMP_LEAFWATERDATA].empty())
 		{
 			return 0;
 		}
-		return (int)(g.leafWaterLump.size() / kSizeofLeafWater);
+		return (int)(g.lump[LUMP_LEAFWATERDATA].size() / kSizeofLeafWater);
 	}
 
 	bool LeafWaterData(int idx, float &surfaceZ, float &minZ, int &surfaceTexInfo)
@@ -948,7 +871,7 @@ namespace BSPLumps
 		{
 			return false;
 		}
-		const uint8_t *p = g.leafWaterLump.data() + (size_t)idx * kSizeofLeafWater;
+		const uint8_t *p = g.lump[LUMP_LEAFWATERDATA].data() + (size_t)idx * kSizeofLeafWater;
 		surfaceZ = ReadF32(p, kLeafWater_SurfaceZ);
 		minZ = ReadF32(p, kLeafWater_MinZ);
 		surfaceTexInfo = ReadI16(p, kLeafWater_TexInfo);
@@ -985,7 +908,7 @@ namespace BSPLumps
 	// Cubemaps
 	int CubemapCount()
 	{
-		return g.loaded ? (int)(g.cubemapsLump.size() / kSizeofCubemap) : 0;
+		return g.loaded ? (int)(g.lump[LUMP_CUBEMAPS].size() / kSizeofCubemap) : 0;
 	}
 
 	bool CubemapOrigin(int idx, float out[3])
@@ -994,7 +917,7 @@ namespace BSPLumps
 		{
 			return false;
 		}
-		const uint8_t *p = g.cubemapsLump.data() + (size_t)idx * kSizeofCubemap;
+		const uint8_t *p = g.lump[LUMP_CUBEMAPS].data() + (size_t)idx * kSizeofCubemap;
 		// origin stored as int[3]; cast to float for caller
 		out[0] = (float)ReadI32(p, kCubemap_Origin + 0);
 		out[1] = (float)ReadI32(p, kCubemap_Origin + 4);
@@ -1008,13 +931,13 @@ namespace BSPLumps
 		{
 			return -1;
 		}
-		return ReadU8(g.cubemapsLump.data() + (size_t)idx * kSizeofCubemap, kCubemap_Size);
+		return ReadU8(g.lump[LUMP_CUBEMAPS].data() + (size_t)idx * kSizeofCubemap, kCubemap_Size);
 	}
 
 	// Edges
 	int EdgeCount()
 	{
-		return g.loaded ? (int)(g.edgesLump.size() / kSizeofEdge) : 0;
+		return g.loaded ? (int)(g.lump[LUMP_EDGES].size() / kSizeofEdge) : 0;
 	}
 
 	bool EdgeVertices(int idx, int &v0, int &v1)
@@ -1023,7 +946,7 @@ namespace BSPLumps
 		{
 			return false;
 		}
-		const uint8_t *p = g.edgesLump.data() + (size_t)idx * kSizeofEdge;
+		const uint8_t *p = g.lump[LUMP_EDGES].data() + (size_t)idx * kSizeofEdge;
 		v0 = (int)ReadU16(p, 0);
 		v1 = (int)ReadU16(p, 2);
 		return true;
@@ -1032,7 +955,7 @@ namespace BSPLumps
 	// Surfedges
 	int SurfedgeCount()
 	{
-		return g.loaded ? (int)(g.surfedgesLump.size() / kSizeofSurfedge) : 0;
+		return g.loaded ? (int)(g.lump[LUMP_SURFEDGES].size() / kSizeofSurfedge) : 0;
 	}
 
 	int Surfedge(int idx)
@@ -1041,7 +964,7 @@ namespace BSPLumps
 		{
 			return 0;
 		}
-		return ReadI32(g.surfedgesLump.data(), idx * kSizeofSurfedge);
+		return ReadI32(g.lump[LUMP_SURFEDGES].data(), idx * kSizeofSurfedge);
 	}
 
 	int SurfedgeVertex(int idx)
@@ -1050,13 +973,13 @@ namespace BSPLumps
 		{
 			return -1;
 		}
-		int se = ReadI32(g.surfedgesLump.data(), idx * kSizeofSurfedge);
+		int se = ReadI32(g.lump[LUMP_SURFEDGES].data(), idx * kSizeofSurfedge);
 		int edgeIdx = se >= 0 ? se : (se == INT_MIN ? -1 : -se);
 		if (edgeIdx < 0 || edgeIdx >= EdgeCount())
 		{
 			return -1;
 		}
-		const uint8_t *p = g.edgesLump.data() + (size_t)edgeIdx * kSizeofEdge;
+		const uint8_t *p = g.lump[LUMP_EDGES].data() + (size_t)edgeIdx * kSizeofEdge;
 		// Positive surfedge = forward (v[0] is the start vertex).
 		// Negative surfedge = backward (v[1] is the start vertex).
 		return (int)ReadU16(p, se >= 0 ? 0 : 2);
@@ -1065,7 +988,7 @@ namespace BSPLumps
 	// Vertexes
 	int VertexCount()
 	{
-		return g.loaded ? (int)(g.vertexesLump.size() / kSizeofVertex) : 0;
+		return g.loaded ? (int)(g.lump[LUMP_VERTEXES].size() / kSizeofVertex) : 0;
 	}
 
 	bool VertexPos(int idx, float out[3])
@@ -1074,7 +997,7 @@ namespace BSPLumps
 		{
 			return false;
 		}
-		const uint8_t *p = g.vertexesLump.data() + (size_t)idx * kSizeofVertex;
+		const uint8_t *p = g.lump[LUMP_VERTEXES].data() + (size_t)idx * kSizeofVertex;
 		out[0] = ReadF32(p, 0);
 		out[1] = ReadF32(p, 4);
 		out[2] = ReadF32(p, 8);
@@ -1084,7 +1007,7 @@ namespace BSPLumps
 	// Faces
 	int FaceCount()
 	{
-		return g.loaded ? (int)(g.facesLump.size() / kSizeofFace) : 0;
+		return g.loaded ? (int)(g.lump[LUMP_FACES].size() / kSizeofFace) : 0;
 	}
 
 	static const uint8_t *FacePtr(int idx)
@@ -1093,7 +1016,7 @@ namespace BSPLumps
 		{
 			return nullptr;
 		}
-		return g.facesLump.data() + (size_t)idx * kSizeofFace;
+		return g.lump[LUMP_FACES].data() + (size_t)idx * kSizeofFace;
 	}
 
 	int FacePlaneNum(int idx)
@@ -1108,7 +1031,7 @@ namespace BSPLumps
 		return p ? ReadI32(p, kFace_FirstEdge) : -1;
 	}
 
-	int FaceNumEdges(int idx)
+	int FaceEdgeCount(int idx)
 	{
 		const uint8_t *p = FacePtr(idx);
 		return p ? (int)ReadI16(p, kFace_NumEdges) : -1;
@@ -1162,7 +1085,7 @@ namespace BSPLumps
 	bool FaceVertex(int faceIdx, int slot, float out[3])
 	{
 		int first = FaceFirstEdge(faceIdx);
-		int num = FaceNumEdges(faceIdx);
+		int num = FaceEdgeCount(faceIdx);
 		if (first < 0 || num <= 0 || slot < 0 || slot >= num)
 		{
 			return false;
@@ -1174,7 +1097,7 @@ namespace BSPLumps
 	bool FaceCentroid(int faceIdx, float out[3])
 	{
 		int first = FaceFirstEdge(faceIdx);
-		int num = FaceNumEdges(faceIdx);
+		int num = FaceEdgeCount(faceIdx);
 		if (first < 0 || num <= 0)
 		{
 			return false;
@@ -1346,54 +1269,41 @@ namespace BSPLumps
 	}
 
 	// LeafFaces
-	int LeafFacesCount()
+	int LeafFaceCount()
 	{
-		return g.loaded ? (int)(g.leafFacesLump.size() / 2) : 0;
+		return g.loaded ? (int)(g.lump[LUMP_LEAFFACES].size() / 2) : 0;
 	}
 
 	static const uint8_t *LeafPtr(int leafIdx)
 	{
-		size_t stride = (g.lumps[LUMP_LEAFS].version == 0) ? kSizeofLeafV0 : kSizeofLeaf;
-		if (!g.loaded || leafIdx < 0 || (size_t)leafIdx >= g.leafsLump.size() / stride)
+		size_t stride = (g.header.LumpAt(LUMP_LEAFS).version == 0) ? kSizeofLeafV0 : kSizeofLeaf;
+		if (!g.loaded || leafIdx < 0 || (size_t)leafIdx >= g.lump[LUMP_LEAFS].size() / stride)
 		{
 			return nullptr;
 		}
-		return g.leafsLump.data() + (size_t)leafIdx * stride;
+		return g.lump[LUMP_LEAFS].data() + (size_t)leafIdx * stride;
 	}
 
-	int LeafFaces(int leafIdx, int *outBuf, int maxOut)
+	int LeafFaces(int leafIdx, const std::function<void(int, int)> &each)
 	{
 		const uint8_t *leaf = LeafPtr(leafIdx);
-		if (!leaf || !outBuf || maxOut <= 0)
+		if (!leaf)
 		{
 			return 0;
 		}
 		int first = ReadU16(leaf, kLeaf_FirstLeafFace);
-		int n = ReadU16(leaf, kLeaf_NumLeafFaces);
-		int total = LeafFacesCount();
-		if (first >= total)
-		{
-			return 0;
-		}
-		if (first + n > total)
-		{
-			n = total - first;
-		}
-		if (n > maxOut)
-		{
-			n = maxOut;
-		}
+		int n = (std::min)((int)ReadU16(leaf, kLeaf_NumLeafFaces), LeafFaceCount() - first);
 		for (int i = 0; i < n; ++i)
 		{
-			outBuf[i] = (int)ReadU16(g.leafFacesLump.data(), (first + i) * 2);
+			each(i, ReadU16(g.lump[LUMP_LEAFFACES].data(), (first + i) * 2));
 		}
-		return n;
+		return (std::max)(n, 0);
 	}
 
 	// Worldlights
 	int WorldlightCount()
 	{
-		return g.loaded ? (int)(g.worldlightsLump.size() / kSizeofWorldlight) : 0;
+		return g.loaded ? (int)(g.worldlights.size() / kSizeofWorldlight) : 0;
 	}
 
 	static const uint8_t *WLPtr(int idx)
@@ -1402,7 +1312,7 @@ namespace BSPLumps
 		{
 			return nullptr;
 		}
-		return g.worldlightsLump.data() + (size_t)idx * kSizeofWorldlight;
+		return g.worldlights.data() + (size_t)idx * kSizeofWorldlight;
 	}
 
 	bool WorldlightOrigin(int idx, float out[3])
@@ -1520,7 +1430,7 @@ namespace BSPLumps
 	int WorldlightFlags(int idx)
 	{
 		const uint8_t *p = WLPtr(idx);
-		return p ? ReadI32(p, kWL_Flags) : 0;
+		return p ? ReadI32(p, kWL_Flags) : -1;
 	}
 
 	int WorldlightTexInfo(int idx)
@@ -1670,29 +1580,22 @@ namespace BSPLumps
 		return BSPUtil::CopyString(buf, maxlen, name.data(), name.size());
 	}
 
-	// Fills outBuf with the BSP leaf indices this prop touches.
-	// Returns count written.
-	int StaticPropLeaves(int idx, int *outBuf, int maxOut)
+	int StaticPropLeaves(int idx, const std::function<void(int, int)> &each)
 	{
-		if (idx < 0 || idx >= StaticPropCount() || !outBuf || maxOut <= 0)
+		if (idx < 0 || idx >= StaticPropCount())
 		{
 			return 0;
 		}
 		const StaticProp &sp = g.staticProps[idx];
-		int n = 0;
-		for (int i = 0; i < sp.leafCount && n < maxOut; ++i)
+		int n = (std::min)((int)sp.leafCount, (int)g.staticPropLeafs.size() - sp.firstLeaf);
+		for (int i = 0; i < n; ++i)
 		{
-			size_t li = (size_t)sp.firstLeaf + i;
-			if (li >= g.staticPropLeafs.size())
-			{
-				break;
-			}
-			outBuf[n++] = g.staticPropLeafs[li];
+			each(i, g.staticPropLeafs[sp.firstLeaf + i]);
 		}
-		return n;
+		return (std::max)(n, 0);
 	}
 
-	// Index of the static prop whose origin is nearest to pos within maxDist (<= 0 = unlimited). -1 if none.
+	// Index of the static prop whose origin is nearest to pos within maxDist. -1 if none.
 	int NearestStaticProp(const float pos[3], float maxDist)
 	{
 		int best = -1;

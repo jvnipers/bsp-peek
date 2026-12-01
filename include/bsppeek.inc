@@ -46,6 +46,8 @@ native int BSP_EngineBuild(char[] buf, int maxlen);
 
 // Returned for "no height" (BSP_DispHeightAt and its kin, BSP_WaterSurfaceZAt).
 // Searches return -1 for "nothing found", and their maxDist <= 0 means no limit.
+// Natives filling an array copy up to its given size and return how many values there are, which can be more.
+// A negative buffer or array size is a native error.
 #define BSPP_NO_HEIGHT -1.0e30
 
 #include <bsppeek/data>
@@ -72,20 +74,21 @@ public Extension __ext_bsppeek = {
 
 public void __ext_bsppeek_SetNTVOptional()
 {
-    MarkNativeAsOptional("BSP_MapPathName");
     MarkNativeAsOptional("BSP_SelfTest");
     MarkNativeAsOptional("BSP_EngineBuild");
-    MarkNativeAsOptional("BSP_DebugDumpCBSP");
-    MarkNativeAsOptional("BSP_NumBrushes");
-    MarkNativeAsOptional("BSP_NumBrushSides");
-    MarkNativeAsOptional("BSP_NumLeaves");
-    MarkNativeAsOptional("BSP_NumNodes");
-    MarkNativeAsOptional("BSP_NumPlanes");
-    MarkNativeAsOptional("BSP_NumBoxBrushes");
-    MarkNativeAsOptional("BSP_NumCModels");
-    MarkNativeAsOptional("BSP_NumAreas");
-    MarkNativeAsOptional("BSP_NumAreaPortals");
-    MarkNativeAsOptional("BSP_NumClusters");
+    MarkNativeAsOptional("BSP_MapPathName");
+    MarkNativeAsOptional("BSP_EmptyLeaf");
+    MarkNativeAsOptional("BSP_SolidLeaf");
+    MarkNativeAsOptional("BSP_BrushCount");
+    MarkNativeAsOptional("BSP_BrushSideTableCount");
+    MarkNativeAsOptional("BSP_LeafCount");
+    MarkNativeAsOptional("BSP_NodeCount");
+    MarkNativeAsOptional("BSP_PlaneCount");
+    MarkNativeAsOptional("BSP_BoxBrushCount");
+    MarkNativeAsOptional("BSP_CModelCount");
+    MarkNativeAsOptional("BSP_AreaCount");
+    MarkNativeAsOptional("BSP_AreaPortalCount");
+    MarkNativeAsOptional("BSP_ClusterCount");
     MarkNativeAsOptional("BSP_ClustersVisible");
     MarkNativeAsOptional("BSP_LeavesVisible");
     MarkNativeAsOptional("BSP_VisRowDecompress");
@@ -96,7 +99,7 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_BrushContents");
     MarkNativeAsOptional("BSP_BrushBounds");
     MarkNativeAsOptional("BSP_IsBoxBrush");
-    MarkNativeAsOptional("BSP_BrushNumSides");
+    MarkNativeAsOptional("BSP_BrushSideCount");
     MarkNativeAsOptional("BSP_BrushRaw");
     MarkNativeAsOptional("BSP_BrushSidePlane");
     MarkNativeAsOptional("BSP_BrushSideBevel");
@@ -110,20 +113,6 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_BrushTopZAt");
     MarkNativeAsOptional("BSP_BrushSideWinding");
     MarkNativeAsOptional("BSP_BrushClipBox");
-    MarkNativeAsOptional("BSP_BrushSideOrder");
-    MarkNativeAsOptional("BSP_SeamOrder");
-    MarkNativeAsOptional("BSP_SeamCatch");
-    MarkNativeAsOptional("BSP_WallEdgePoints");
-    MarkNativeAsOptional("BSP_OverlayStart");
-    MarkNativeAsOptional("BSP_OverlayStep");
-    MarkNativeAsOptional("BSP_OverlayKinds");
-    MarkNativeAsOptional("BSP_OverlayQueue");
-    MarkNativeAsOptional("BSP_OverlayNearest");
-    MarkNativeAsOptional("BSP_HeadSeamCatch");
-    MarkNativeAsOptional("BSP_SeamCandidates");
-    MarkNativeAsOptional("BSP_TexturebugCatch");
-    MarkNativeAsOptional("BSP_PixelwalkCatch");
-    MarkNativeAsOptional("BSP_PixelwalkEnd");
     MarkNativeAsOptional("BSP_LeafBrushes");
     MarkNativeAsOptional("BSP_LeafContents");
     MarkNativeAsOptional("BSP_LeafCluster");
@@ -132,8 +121,6 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_LeafDispListStart");
     MarkNativeAsOptional("BSP_LeafDispCount");
     MarkNativeAsOptional("BSP_LeafBounds");
-    MarkNativeAsOptional("BSP_EmptyLeaf");
-    MarkNativeAsOptional("BSP_SolidLeaf");
     MarkNativeAsOptional("BSP_NodePlane");
     MarkNativeAsOptional("BSP_NodeChildren");
     MarkNativeAsOptional("BSP_NodeBounds");
@@ -152,6 +139,20 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_RebuildCache");
     MarkNativeAsOptional("BSP_RebuildCacheAsync");
     MarkNativeAsOptional("BSP_CacheIsBuilding");
+    MarkNativeAsOptional("BSP_FindLadderBrush");
+    MarkNativeAsOptional("BSP_SeamCatch");
+    MarkNativeAsOptional("BSP_HeadSeamCatch");
+    MarkNativeAsOptional("BSP_SeamCandidates");
+    MarkNativeAsOptional("BSP_TexturebugCatch");
+    MarkNativeAsOptional("BSP_PixelwalkCatch");
+    MarkNativeAsOptional("BSP_PixelwalkEnd");
+    MarkNativeAsOptional("BSP_WallEdgePoints");
+    MarkNativeAsOptional("BSP_OverlayStart");
+    MarkNativeAsOptional("BSP_OverlayStep");
+    MarkNativeAsOptional("BSP_OverlayKinds");
+    MarkNativeAsOptional("BSP_OverlayQueue");
+    MarkNativeAsOptional("BSP_OverlayNearest");
+    MarkNativeAsOptional("BSP_SeamOrder");
     MarkNativeAsOptional("BSP_DispHeightAt");
     MarkNativeAsOptional("BSP_DispHeightAtDebug");
     MarkNativeAsOptional("BSP_DispSurfaceNormalAt");
@@ -162,18 +163,15 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_DispTreeIndexAt");
     MarkNativeAsOptional("BSP_DispReady");
     MarkNativeAsOptional("BSP_DispCount");
-    MarkNativeAsOptional("BSP_DispGetBounds");
-    MarkNativeAsOptional("BSP_DispGetPower");
-    MarkNativeAsOptional("BSP_DispGetContents");
-    MarkNativeAsOptional("BSP_DispGetSurfaceProps");
+    MarkNativeAsOptional("BSP_DispBounds");
+    MarkNativeAsOptional("BSP_DispPower");
+    MarkNativeAsOptional("BSP_DispContents");
+    MarkNativeAsOptional("BSP_DispSurfaceProps");
     MarkNativeAsOptional("BSP_DispVertCount");
     MarkNativeAsOptional("BSP_DispTriCount");
-    MarkNativeAsOptional("BSP_DispGetVert");
-    MarkNativeAsOptional("BSP_DispDebugInfo");
-    MarkNativeAsOptional("BSP_DispDiagnoseQuery");
+    MarkNativeAsOptional("BSP_DispVert");
     MarkNativeAsOptional("BSP_DispDiskCount");
     MarkNativeAsOptional("BSP_DispDiskBounds");
-    MarkNativeAsOptional("BSP_DispDiskDebugInfo");
     MarkNativeAsOptional("BSP_BSPVersion");
     MarkNativeAsOptional("BSP_BSPRevision");
     MarkNativeAsOptional("BSP_LumpInfo");
@@ -185,16 +183,13 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_EntityOrigin");
     MarkNativeAsOptional("BSP_EntityKeyValue");
     MarkNativeAsOptional("BSP_EntityModelIndex");
+    MarkNativeAsOptional("BSP_FindEntityByKeyValue");
     MarkNativeAsOptional("BSP_TexInfoCount");
     MarkNativeAsOptional("BSP_TexInfoFlags");
     MarkNativeAsOptional("BSP_TexInfoTexData");
     MarkNativeAsOptional("BSP_TexDataCount");
     MarkNativeAsOptional("BSP_TexDataMaterialName");
     MarkNativeAsOptional("BSP_TexDataReflectivity");
-    MarkNativeAsOptional("BSP_FindEntityByKeyValue");
-    MarkNativeAsOptional("BSP_FaceVertex");
-    MarkNativeAsOptional("BSP_FaceCentroid");
-    MarkNativeAsOptional("BSP_FaceMaterialName");
     MarkNativeAsOptional("BSP_CubemapCount");
     MarkNativeAsOptional("BSP_CubemapOrigin");
     MarkNativeAsOptional("BSP_CubemapSize");
@@ -206,17 +201,20 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_SurfedgeVertex");
     MarkNativeAsOptional("BSP_VertexCount");
     MarkNativeAsOptional("BSP_VertexPos");
+    MarkNativeAsOptional("BSP_FaceVertex");
+    MarkNativeAsOptional("BSP_FaceCentroid");
+    MarkNativeAsOptional("BSP_FaceMaterialName");
     MarkNativeAsOptional("BSP_FaceCount");
     MarkNativeAsOptional("BSP_FacePlaneNum");
     MarkNativeAsOptional("BSP_FaceFirstEdge");
-    MarkNativeAsOptional("BSP_FaceNumEdges");
+    MarkNativeAsOptional("BSP_FaceEdgeCount");
     MarkNativeAsOptional("BSP_FaceTexInfo");
     MarkNativeAsOptional("BSP_FaceDispInfo");
     MarkNativeAsOptional("BSP_FaceArea");
     MarkNativeAsOptional("BSP_FaceLightStyles");
     MarkNativeAsOptional("BSP_FaceOrigFace");
     MarkNativeAsOptional("BSP_FaceLightOfs");
-    MarkNativeAsOptional("BSP_LeafFacesCount");
+    MarkNativeAsOptional("BSP_LeafFaceCount");
     MarkNativeAsOptional("BSP_LeafFaces");
     MarkNativeAsOptional("BSP_WorldlightCount");
     MarkNativeAsOptional("BSP_WorldlightOrigin");
@@ -236,7 +234,7 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_WorldlightFlags");
     MarkNativeAsOptional("BSP_WorldlightTexInfo");
     MarkNativeAsOptional("BSP_WorldlightOwner");
-    MarkNativeAsOptional("BSP_NumStaticProps");
+    MarkNativeAsOptional("BSP_StaticPropCount");
     MarkNativeAsOptional("BSP_StaticPropVersion");
     MarkNativeAsOptional("BSP_StaticPropOrigin");
     MarkNativeAsOptional("BSP_StaticPropAngles");
@@ -248,8 +246,15 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_StaticPropForcedFadeScale");
     MarkNativeAsOptional("BSP_StaticPropLightingOrigin");
     MarkNativeAsOptional("BSP_StaticPropFlagsEx");
+    MarkNativeAsOptional("BSP_StaticPropScale");
     MarkNativeAsOptional("BSP_StaticPropLeaves");
     MarkNativeAsOptional("BSP_NearestStaticProp");
+    MarkNativeAsOptional("BSP_LeafWaterCount");
+    MarkNativeAsOptional("BSP_LeafWaterData");
+    MarkNativeAsOptional("BSP_WaterSurfaceZAt");
+    MarkNativeAsOptional("BSP_EntityBrushBounds");
+    MarkNativeAsOptional("BSP_TriggerPushVelocity");
+    MarkNativeAsOptional("BSP_EntityTargetOrigin");
     MarkNativeAsOptional("BSP_RtStaticPropCount");
     MarkNativeAsOptional("BSP_RtStaticPropBounds");
     MarkNativeAsOptional("BSP_RtStaticPropOrigin");
@@ -258,13 +263,11 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_RtStaticPropSolidFlags");
     MarkNativeAsOptional("BSP_RtStaticPropModelName");
     MarkNativeAsOptional("BSP_RtStaticPropAtRay");
-    MarkNativeAsOptional("BSP_RtStaticPropProbe");
     MarkNativeAsOptional("BSP_RtStaticPropTriCount");
     MarkNativeAsOptional("BSP_RtStaticPropTri");
     MarkNativeAsOptional("BSP_RtStaticPropNearestTri");
     MarkNativeAsOptional("BSP_StaticPropTraceHull");
     MarkNativeAsOptional("BSP_RtStaticPropHullSweep");
-    MarkNativeAsOptional("BSP_StaticPropDebug");
     MarkNativeAsOptional("BSP_TraceHull");
     MarkNativeAsOptional("BSP_SurfacePropsReady");
     MarkNativeAsOptional("BSP_SurfacePropCount");
@@ -272,12 +275,4 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_SurfacePropIndex");
     MarkNativeAsOptional("BSP_SurfacePropData");
     MarkNativeAsOptional("BSP_SurfacePropAddress");
-    MarkNativeAsOptional("BSP_SurfacePropDump");
-    MarkNativeAsOptional("BSP_LeafWaterCount");
-    MarkNativeAsOptional("BSP_LeafWaterData");
-    MarkNativeAsOptional("BSP_WaterSurfaceZAt");
-    MarkNativeAsOptional("BSP_EntityBrushBounds");
-    MarkNativeAsOptional("BSP_TriggerPushVelocity");
-    MarkNativeAsOptional("BSP_EntityTargetOrigin");
-    MarkNativeAsOptional("BSP_FindLadderBrush");
 }

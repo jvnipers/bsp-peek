@@ -1,10 +1,9 @@
 #ifndef _INCLUDE_BSPPEEK_BSP_UTIL_H_
 #define _INCLUDE_BSPPEEK_BSP_UTIL_H_
 
-#include "smsdk_ext.h"
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 
 namespace BSPUtil
@@ -55,12 +54,6 @@ namespace BSPUtil
 	inline uint8_t ReadU8(const uint8_t *p, int off)
 	{
 		return p[off];
-	}
-
-	inline int GetKeyInt(IGameConfig *gc, const char *key, int defaultVal)
-	{
-		const char *s = gc->GetKeyValue(key);
-		return (s && *s) ? std::atoi(s) : defaultVal;
 	}
 
 	// denom = twice the XY area. Small power-4 tris reach ~1, so only truly vertical ones are rejected.
@@ -191,6 +184,16 @@ namespace BSPUtil
 			}
 		}
 		return n;
+	}
+
+	// (b - a) x (c - a) normalized, (0, 0, 0) for a degenerate triangle.
+	inline Vec3 TriNormal(const Vec3 &a, const Vec3 &b, const Vec3 &c)
+	{
+		float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+		float vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+		Vec3 n = {uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
+		float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+		return len > 1e-6f ? Vec3 {n.x / len, n.y / len, n.z / len} : Vec3 {0.0f, 0.0f, 0.0f};
 	}
 
 	inline float DistSqToTri(const Vec3 &p, const Vec3 &a, const Vec3 &b, const Vec3 &c)

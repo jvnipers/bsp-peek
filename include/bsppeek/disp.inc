@@ -7,7 +7,7 @@
 
 // Displacements
 // Primary path: reads the CDispCollTree array from engine memory (canonical post-stitching verts).
-// Fallback: parses BSP lumps (DISPINFO/DISP_VERTS/FACES) at map load.
+// Fallback: meshes built from the BSP file's lumps (DISPINFO/DISP_VERTS/FACES) at map load.
 // Unified queries use the engine reader when BSP_DispReady(), else fall back to disk automatically
 
 // - Unified queries (engine-first, disk fallback) -
@@ -21,14 +21,14 @@ native float BSP_DispHeightAtDebug(float x, float y, int &outIdx);
 
 // Returns surface Z + populates normal[3] with the tri's plane normal at (x,y).
 // The normal points out of the surface (down on a ceiling displacement).
-// Returns BSPP_NO_HEIGHT if no match.
+// Returns BSPP_NO_HEIGHT (and a zero normal) if no match.
 native float BSP_DispSurfaceNormalAt(float x, float y, float normal[3]);
 
 // True if any disp tri actually contains (x,y).
 native bool  BSP_DispIsPointOnDisp(float x, float y);
 
 // Returns ALL Z values at (x,y) (not just max). Useful for stacked disps (e.g., underground shell + ground surface).
-// Returns count written.
+// Copies at most 256.
 native int   BSP_DispHeightAtMulti(float x, float y, float[] results, int maxResults);
 
 // Min 3D distance from pos to any displacement collision surface, searching up to maxDist units (<= 0: no limit).
@@ -53,17 +53,17 @@ native bool  BSP_DispReady();
 native int   BSP_DispCount();
 
 // Engine AABB for disp tree[idx]. false if not ready or out of range.
-native bool  BSP_DispGetBounds(int idx, float mins[3], float maxs[3]);
+native bool  BSP_DispBounds(int idx, float mins[3], float maxs[3]);
 
 // m_nPower from engine tree[idx]. -1 if unavailable.
-native int   BSP_DispGetPower(int idx);
+native int   BSP_DispPower(int idx);
 
 // m_nContents from engine tree[idx] (CONTENTS_* flags). 0 if unavailable.
-native int   BSP_DispGetContents(int idx);
+native int   BSP_DispContents(int idx);
 
 // Physics surfaceprop indices of engine tree[idx]: $surfaceprop..$surfaceprop4. false if unavailable.
 // alphaProp = $surfacepropalpha: garbage unless the material sets it.
-native bool  BSP_DispGetSurfaceProps(int idx, int props[4], int &alphaProp = 0);
+native bool  BSP_DispSurfaceProps(int idx, int props[4], int &alphaProp = 0);
 
 // Vertex/triangle counts from engine tree[idx]. -1 if unavailable.
 native int   BSP_DispVertCount(int idx);
@@ -71,13 +71,7 @@ native int   BSP_DispTriCount(int idx);
 
 // Read a single vertex position from engine tree's m_aVerts buffer.
 // false if out of range or engine not ready.
-native bool  BSP_DispGetVert(int idx, int vertIdx, float pos[3]);
-
-// Diagnostic: dump tree[idx]'s bbox + power + counts + raw bytes for verification.
-native int   BSP_DispDebugInfo(int idx, char[] buf, int maxlen);
-
-// Diagnostic: explain why BSP_DispHeightAt returned its result at (x,y).
-native int   BSP_DispDiagnoseQuery(float x, float y, char[] buf, int maxlen);
+native bool  BSP_DispVert(int idx, int vertIdx, float pos[3]);
 
 // - Disk-only explicit access -
 // Disk-parsed disp data, separate from engine reader.
@@ -85,5 +79,3 @@ native int   BSP_DispDiagnoseQuery(float x, float y, char[] buf, int maxlen);
 
 native int   BSP_DispDiskCount();
 native bool  BSP_DispDiskBounds(int idx, float mins[3], float maxs[3]);
-// Diagnostic: dump disk-parsed disp[idx] (bbox + base quad corners + face/power).
-native int   BSP_DispDiskDebugInfo(int idx, char[] buf, int maxlen);

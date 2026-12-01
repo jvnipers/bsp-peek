@@ -1,5 +1,5 @@
 #include "bsp_overlay.h"
-#include "bsp_file.h"
+#include "bsp_lumps.h"
 #include "engine_ifaces.h"
 #include "bsp_seam.h"
 #include "bsp_seam_filter.h"
@@ -39,7 +39,8 @@ namespace BSPOverlay
 	{
 		constexpr int kFloats = BSPSeam::EDGE_POINT_FLOATS;
 		constexpr float kSlide = 16.0f; // half a hull: how far a point is tested toward its neighbour at a side wall
-		constexpr uint32_t kFormat = 1;
+		constexpr uint32_t kFormat = 2;
+		constexpr int kAllKinds = KIND_PIXELSURF | KIND_HEADSEAM | KIND_TEXTUREBUG | KIND_PIXELWALK | KIND_PIXELWALK_EXACT | KIND_PIXELSURF_WALK_IN;
 		// Per host frame while hibernating, whose every tick sleeps sv_hibernate_ms: a hibernating server answers packets this late.
 		constexpr double kThinkSeconds = 0.25;
 		// Awake: well under a 128-tick frame (7.8 ms).
@@ -407,7 +408,7 @@ namespace BSPOverlay
 			bool ok = fread(&got[0], 1, got.size(), f) == got.size() && got == want
 					  && fread(kinds.data(), sizeof(int), kinds.size(), f) == kinds.size() && fgetc(f) == EOF;
 			fclose(f);
-			if (!ok || std::any_of(kinds.begin(), kinds.end(), [](int k) { return k < 0 || k > 63; }))
+			if (!ok || std::any_of(kinds.begin(), kinds.end(), [](int k) { return k < 0 || (k & ~kAllKinds) != 0; }))
 			{
 				return false;
 			}
@@ -551,27 +552,17 @@ namespace BSPOverlay
 		}
 
 		// The lump directory, the size and the entity lump: a recompile moves lumps, an entity edit changes the entity lump.
-		bool BspKey(const char *path, uint32_t &out)
+		bool BspKey(uint32_t &out)
 		{
-			FILE *f = fopen(path, "rb");
-			if (!f)
+			const BSPFile::Header *header = BSPLumps::Header();
+			int64_t size = BSPLumps::FileSize();
+			if (!header || size < 0)
 			{
 				return false;
 			}
-			BSPFile::Header header = {};
-			bool ok = BSPFile::ReadHeader(f, header);
-			BSPFile::Lump entities = header.LumpAt(0);
-			ok = ok && entities.fileofs > 0 && entities.filelen >= 0 && fseek(f, 0, SEEK_END) == 0;
-			long size = ok ? ftell(f) : 0;
-			std::vector<uint8_t> ents;
-			ok = ok && BSPFile::Read(f, entities.fileofs, entities.filelen, ents);
-			fclose(f);
-			if (!ok)
-			{
-				return false;
-			}
+			const std::string &ents = BSPLumps::EntityRaw();
 			Crc crc;
-			crc.Add(header.raw, sizeof(header.raw));
+			crc.Add(header->raw, sizeof(header->raw));
 			crc.Add(&size, sizeof(size));
 			crc.Add(ents.data(), ents.size());
 			out = crc.Done();
@@ -703,18 +694,18 @@ namespace BSPOverlay
 		SH_REMOVE_HOOK(IServerGameDLL, Think, gamedll, SH_STATIC(OnThink), false);
 	}
 
-	void OnMapStart(const char *mapname, const char *bspPath, const char *cacheDir)
+	void OnMapStart(const char *mapname, const char *cacheDir)
 	{
 		g_map = mapname;
 		std::replace(g_map.begin(), g_map.end(), '/', '_');
 		std::replace(g_map.begin(), g_map.end(), '\\', '_');
 		g_cacheDir = cacheDir;
 		MakeDirs(g_cacheDir);
-		g_cacheOk = g_buildKey != 0 && BspKey(bspPath, g_bspKey);
+		g_cacheOk = g_buildKey != 0 && BSPLumps::IsLoaded(mapname) && BspKey(g_bspKey);
 		if (!g_cacheOk && !g_warnedKey)
 		{
 			g_warnedKey = true;
-			smutils->LogError(myself, "Seam overlay passes of %s not saved: no BSP at %s, or no extension build key", mapname, bspPath);
+			smutils->LogError(myself, "Seam overlay passes of %s not saved: its BSP lumps didn't load, or no extension build key", mapname);
 		}
 		for (QueueEntry &q : g_queue)
 		{

@@ -97,7 +97,8 @@ public void OnPluginStart()
 
 public void OnMapStart()
 {
-    BSP_RebuildCacheAsync();
+    if (BSPPeek_Available())
+        BSP_RebuildCacheAsync();
 }
 
 public Action Cmd_All(int client, int args)
@@ -202,9 +203,9 @@ void Section_Info()
 
     Hdr("COUNTS");
     P("Brushes=%d BrushSides=%d Leaves=%d Nodes=%d Planes=%d",
-      BSP_NumBrushes(), BSP_NumBrushSides(), BSP_NumLeaves(), BSP_NumNodes(), BSP_NumPlanes());
+      BSP_BrushCount(), BSP_BrushSideTableCount(), BSP_LeafCount(), BSP_NodeCount(), BSP_PlaneCount());
     P("BoxBrushes=%d CModels=%d Areas=%d AreaPortals=%d Clusters=%d",
-      BSP_NumBoxBrushes(), BSP_NumCModels(), BSP_NumAreas(), BSP_NumAreaPortals(), BSP_NumClusters());
+      BSP_BoxBrushCount(), BSP_CModelCount(), BSP_AreaCount(), BSP_AreaPortalCount(), BSP_ClusterCount());
     P("EmptyLeaf=%d SolidLeaf=%d", BSP_EmptyLeaf(), BSP_SolidLeaf());
 
     // Areas / area portals
@@ -230,17 +231,13 @@ void Section_Info()
     P("RebuildCache       : %d brushes", BSP_RebuildCache());
     P("CacheIsBuilding    : %d", BSP_CacheIsBuilding());
 
-    // Debug hex-dump of CCollisionBSPData head (range clamped server-side -> log)
-    BSP_DebugDumpCBSP(0, 64);
-    P("DebugDumpCBSP(0,64): dumped to SourceMod log");
-
     Hdr("BSP FILE LUMPS");
     P("BSPVersion=%d Revision=%d HasLighting=%d", BSP_BSPVersion(), BSP_BSPRevision(), BSP_HasLighting());
     int ofs, len, lv;
     if (BSP_LumpInfo(0, ofs, len, lv))
         P("LumpInfo[0]        : ofs=%d len=%d ver=%d", ofs, len, lv);
     P("Counts: Verts=%d Edges=%d Surfedges=%d Faces=%d LeafFaces=%d",
-      BSP_VertexCount(), BSP_EdgeCount(), BSP_SurfedgeCount(), BSP_FaceCount(), BSP_LeafFacesCount());
+      BSP_VertexCount(), BSP_EdgeCount(), BSP_SurfedgeCount(), BSP_FaceCount(), BSP_LeafFaceCount());
     P("Counts: TexInfo=%d TexData=%d Cubemaps=%d Worldlights=%d LeafWater=%d",
       BSP_TexInfoCount(), BSP_TexDataCount(), BSP_CubemapCount(), BSP_WorldlightCount(), BSP_LeafWaterCount());
 
@@ -258,7 +255,7 @@ void Section_Info()
     if (BSP_FaceCount() > 0)
     {
         P("Face[0]            : plane=%d firstEdge=%d numEdges=%d texinfo=%d disp=%d area=%.1f origFace=%d lightOfs=%d",
-          BSP_FacePlaneNum(0), BSP_FaceFirstEdge(0), BSP_FaceNumEdges(0), BSP_FaceTexInfo(0),
+          BSP_FacePlaneNum(0), BSP_FaceFirstEdge(0), BSP_FaceEdgeCount(0), BSP_FaceTexInfo(0),
           BSP_FaceDispInfo(0), BSP_FaceArea(0), BSP_FaceOrigFace(0), BSP_FaceLightOfs(0));
         int styles[4];
         BSP_FaceLightStyles(0, styles);
@@ -355,7 +352,7 @@ void Section_Point()
     }
 
     // Node walk (root)
-    if (BSP_NumNodes() > 0)
+    if (BSP_NodeCount() > 0)
     {
         float n[3], d;
         int   lc, rc;
@@ -382,7 +379,7 @@ void Section_Point()
     }
 
     // Box brush 0
-    if (BSP_NumBoxBrushes() > 0)
+    if (BSP_BoxBrushCount() > 0)
     {
         float bmin[3], bmax[3];
         int   surf[6];
@@ -412,7 +409,7 @@ void Section_Point()
 void Section_Brush(int b)
 {
     Hdr("BRUSH");
-    int nb = BSP_NumBrushes();
+    int nb = BSP_BrushCount();
     if (nb <= 0)
     {
         P("no brushes");
@@ -422,7 +419,7 @@ void Section_Brush(int b)
 
     float mins[3], maxs[3];
     BSP_BrushBounds(b, mins, maxs);
-    int sides = BSP_BrushNumSides(b);
+    int sides = BSP_BrushSideCount(b);
     P("Brush %d           : contents=0x%X sides=%d isBox=%d",
       b, BSP_BrushContents(b), sides, BSP_IsBoxBrush(b));
     P("Bounds             : (%.1f %.1f %.1f)-(%.1f %.1f %.1f)", mins[0], mins[1], mins[2], maxs[0], maxs[1], maxs[2]);
@@ -468,10 +465,6 @@ void Section_Brush(int b)
     bmax     = view_as<float>({ 16.0, 16.0, 72.0 });
     int hit  = BSP_BrushClipBox(b, start, end, bmin, bmax, frac, hn, ss);
     P("BrushClipBox       : %d frac=%.3f normal=(%.2f %.2f %.2f) startSolid=%d", hit, frac, hn[0], hn[1], hn[2], ss);
-
-    char ord[512];
-    BSP_BrushSideOrder(b, ord, sizeof ord);
-    P("SideOrder          :\n%s", ord);
 }
 
 void Section_Disp()
@@ -503,32 +496,24 @@ void Section_Disp()
     {
         float emin[3], emax[3];
         int   props[4];
-        BSP_DispGetBounds(0, emin, emax);
+        BSP_DispBounds(0, emin, emax);
         int alphaProp;
-        BSP_DispGetSurfaceProps(0, props, alphaProp);
+        BSP_DispSurfaceProps(0, props, alphaProp);
         P("DispTree[0]        : power=%d contents=0x%X verts=%d tris=%d surfProps={%d,%d,%d,%d} alpha=%d",
-          BSP_DispGetPower(0), BSP_DispGetContents(0), BSP_DispVertCount(0), BSP_DispTriCount(0),
+          BSP_DispPower(0), BSP_DispContents(0), BSP_DispVertCount(0), BSP_DispTriCount(0),
           props[0], props[1], props[2], props[3], alphaProp);
         P("DispTree[0] bounds : (%.0f %.0f %.0f)-(%.0f %.0f %.0f)", emin[0], emin[1], emin[2], emax[0], emax[1], emax[2]);
         float dv[3];
-        if (BSP_DispGetVert(0, 0, dv))
+        if (BSP_DispVert(0, 0, dv))
             P("DispTree[0] vert0  : (%.1f %.1f %.1f)", dv[0], dv[1], dv[2]);
-        char buf[256];
-        BSP_DispDebugInfo(0, buf, sizeof buf);
-        P("DispDebugInfo[0]   : %s", buf);
     }
     if (BSP_DispDiskCount() > 0)
     {
         float dmin[3], dmax[3];
         BSP_DispDiskBounds(0, dmin, dmax);
-        char buf[256];
-        BSP_DispDiskDebugInfo(0, buf, sizeof buf);
-        P("DispDisk[0]        : (%.0f %.0f %.0f)-(%.0f %.0f %.0f) %s",
-          dmin[0], dmin[1], dmin[2], dmax[0], dmax[1], dmax[2], buf);
+        P("DispDisk[0]        : (%.0f %.0f %.0f)-(%.0f %.0f %.0f)",
+          dmin[0], dmin[1], dmin[2], dmax[0], dmax[1], dmax[2]);
     }
-    char dq[256];
-    BSP_DispDiagnoseQuery(pos[0], pos[1], dq, sizeof dq);
-    P("DispDiagnoseQuery  : %s", dq);
 }
 
 void Section_Props()
@@ -537,8 +522,8 @@ void Section_Props()
     float pos[3];
     QueryPos(pos);
 
-    int n = BSP_NumStaticProps();
-    P("NumStaticProps=%d version=%d RtStaticPropCount=%d", n, BSP_StaticPropVersion(), BSP_RtStaticPropCount());
+    int n = BSP_StaticPropCount();
+    P("StaticPropCount=%d version=%d RtStaticPropCount=%d", n, BSP_StaticPropVersion(), BSP_RtStaticPropCount());
 
     if (n > 0)
     {
@@ -556,13 +541,10 @@ void Section_Props()
         P("Prop[0] fade=%.0f..%.0f forcedScale=%.2f flagsEx=0x%X lightOrg=(%.0f %.0f %.0f)",
           fmin, fmax, BSP_StaticPropForcedFadeScale(0), BSP_StaticPropFlagsEx(0), lo[0], lo[1], lo[2]);
         int leaves[32];
-        P("Prop[0] leaves     : %d", BSP_StaticPropLeaves(0, leaves, sizeof leaves));
+        P("Prop[0] leaves     : %d  scale=%.2f", BSP_StaticPropLeaves(0, leaves, sizeof leaves), BSP_StaticPropScale(0));
     }
 
     // Runtime props
-    char dbg[256];
-    BSP_StaticPropDebug(dbg, sizeof dbg);
-    P("StaticPropDebug    : %s", dbg);
     if (BSP_RtStaticPropCount() > 0)
     {
         float rmin[3], rmax[3], ro[3], ra[3];
@@ -574,9 +556,6 @@ void Section_Props()
         P("RtProp[0]          : org=(%.0f %.0f %.0f) solid=%d fsolid=0x%X model=%s",
           ro[0], ro[1], ro[2], BSP_RtStaticPropSolid(0), BSP_RtStaticPropSolidFlags(0), rmodel);
 
-        char probe[256];
-        BSP_RtStaticPropProbe(0, probe, sizeof probe);
-        P("Probe[0]           : %s", probe);
         int tc = BSP_RtStaticPropTriCount(0);
         P("Prop[0] triCount   : %d", tc);
         if (tc > 0)
@@ -734,16 +713,6 @@ void Section_Surf()
 
     int concrete = BSP_SurfacePropIndex("concrete");
     P("Index(\"concrete\")  : %d", concrete);
-
-    // Raw surfacedata_t dump for surface 0 (RE the runtime game.* offsets).
-    // Print line-split so the per-line P() buffer never truncates it.
-    char dump[4096];
-    BSP_SurfacePropDump(0, dump, sizeof dump);
-    char lines[64][96];
-    int  nl = ExplodeString(dump, "\n", lines, sizeof lines, sizeof lines[]);
-    for (int i = 0; i < nl; i++)
-        if (lines[i][0])
-            P("%s", lines[i]);
 
     int show = BSP_SurfacePropCount();
     if (show > 8) show = 8;

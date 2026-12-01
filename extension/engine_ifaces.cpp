@@ -7,6 +7,7 @@
 #include "vphysics_interface.h"
 
 #include <cstdio>
+#include <cstdlib>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -138,5 +139,11 @@ namespace EngineIfaces
 		using Fn = float (*)(ICollideable *);
 #endif
 		return (*reinterpret_cast<Fn **>(c))[g_slotCollisionScale](c);
+	}
+
+	int BrushModelIndex(const model_t *m)
+	{
+		const char *name = m && g_modelinfo ? g_modelinfo->GetModelName(m) : nullptr;
+		return name && name[0] == '*' ? std::atoi(name + 1) : -1;
 	}
 } // namespace EngineIfaces

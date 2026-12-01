@@ -21,18 +21,14 @@ namespace BSPProps
 	bool Ready();
 	// enginetrace + staticpropmgr resolved.
 	bool SweepReady();
-	// Fill buf with the resolved interface pointers + their first-deref vtable pointers (sanity check that the sigscanned globals are real).
-	// Returns length.
-	int Debug(char *buf, size_t buflen);
-	// Drop the per-map model->vcollide cache (engine reloads collide on map change).
-	void OnMapClear();
-	void Shutdown();
+	// Drops the per-map caches (engine reloads collide on map change).
+	void Clear();
 
 	// Sweep an AABB [mins,maxs] from start to end against static prop `propIdx` (sprp index), at the prop's origin/angles.
 	// Fills the trace outputs.
 	//   return: -1 = unavailable (no interfaces / prop has no collide), 0 = no hit, 1 = hit (fraction < 1).
 	// outStartSolid is set when the box began inside the prop's collision.
-	// NOTE: by-name vcollide path. Does NOT work on prop-combine (autocombine) maps; scaled props use the runtime prop.
+	// NOTE: by-name vcollide path. Does NOT work on prop-combine (autocombine) maps; a scaled prop clips its RuntimePropOf.
 	int StaticPropTraceHull(int propIdx, const float start[3], const float end[3], const float mins[3], const float maxs[3], float &outFraction,
 							float outEndPos[3], float outNormal[3], bool &outStartSolid);
 
@@ -57,8 +53,8 @@ namespace BSPProps
 
 	// Surface physics properties (friction / elasticity / movement modifiers).
 	// Resolved from the live IPhysicsSurfaceProps singleton in the already-loaded vphysics module.
-	// The index is a PHYSICS surfaceprop-database index, the kind returned by WorldTraceHull's surfaceProps
-	// and BSP_DispGetSurfaceProps. NOT a texdata index (BSP_BoxBrushSurfaceIndex / BSP_BrushSideTexData are).
+	// The index is a PHYSICS surfaceprop-database index, the kind returned by TraceHull's surfaceProps and BSP_DispSurfaceProps.
+	// NOT a texdata index (BSP_BoxBrushSurfaceIndex / BSP_BrushSideTexData are).
 
 	// True once the IPhysicsSurfaceProps interface resolved.
 	bool SurfacePropsReady();
@@ -77,10 +73,6 @@ namespace BSPProps
 	// The live surfacedata_t of surfaceprop[idx], as the player's m_pSurfaceData points to it. nullptr if unavailable / OOB.
 	const void *SurfacePropAddress(int idx);
 
-	// Diagnostic: hex+float dump of the live surfacedata_t for surfaceprop[idx] (the struct GetSurfaceData returns).
-	// Used to RE the runtime field layout. (friction=+0 is the known anchor). Returns length written.
-	int SurfacePropDump(int idx, char *buf, size_t buflen);
-
 	// Runtime (post-combine) static props, via IStaticPropMgr + ICollideable (the BSP_RtStaticProp* natives).
 	// These are the actual props the engine collides, indexed by the static-prop-manager index (same index PropAtRay returns).
 	// All return 0/false/-1 when unavailable or idx is out of range.
@@ -94,16 +86,12 @@ namespace BSPProps
 	// Static-prop index hit by a ray from start to end, or -1 if the ray hits a brush / nothing. Identifies the prop under an aim.
 	int PropAtRay(const float start[3], const float end[3]);
 
-	// Diagnostic:
-	// Runs the collision-mesh pipeline (GetCollisionModel -> GetVCollide -> CreateDebugMesh) for runtime prop `idx`,
-	// writes model/vcollide/solid/vert counts into buf.
-	// Confirms the mesh is reachable (esp. on prop-combine maps). Returns length.
-	int ProbeMesh(int idx, char *buf, size_t buflen);
-
 	// World-space collision triangles of c (9 floats each) as the engine traces it: its vcollide's first solid at the collision
 	// scale, a SOLID_BBOX's unrotated box, nothing for SOLID_VPHYSICS without a vcollide, else its OBB.
 	void CollisionMesh(ICollideable *c, std::vector<float> &out);
 	ICollideable *StaticProp(int idx);
+	// The runtime prop standing where sprp-lump prop lumpIdx stands, with its model; nullptr when combined away or unavailable.
+	ICollideable *RuntimePropOf(int lumpIdx);
 
 	// Runtime prop collision mesh, CollisionMesh's triangles, built on first access and cached.
 	int TriCount(int idx);

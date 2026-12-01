@@ -6,25 +6,24 @@
 // The engine's collision BSP (CCollisionBSPData): brushes, leaves, nodes, planes, visibility, areas, submodels.
 
 // Counts
-native int  BSP_NumBrushes();
-native int  BSP_NumBrushSides();
-native int  BSP_NumLeaves();
-native int  BSP_NumNodes();
-native int  BSP_NumPlanes();
-native int  BSP_NumBoxBrushes();     // CSGO SIMD box-brush table (cboxbrush_t)
-native int  BSP_NumCModels();        // Submodels (func_brush, doors, breakables, etc.)
-native int  BSP_NumAreas();          // darea_t count (area-portal groupings)
-native int  BSP_NumAreaPortals();    // dareaportal_t count
-native int  BSP_NumClusters();       // PVS cluster count (from dvis_t header, 0 if no vis data)
+native int  BSP_BrushCount();
+native int  BSP_BrushSideTableCount();    // cbrushside_t table (BSP_BrushSideCount is one brush's)
+native int  BSP_LeafCount();
+native int  BSP_NodeCount();
+native int  BSP_PlaneCount();
+native int  BSP_BoxBrushCount();      // CSGO SIMD box-brush table (cboxbrush_t)
+native int  BSP_CModelCount();        // Submodels (func_brush, doors, breakables, etc.)
+native int  BSP_AreaCount();          // darea_t count (area-portal groupings)
+native int  BSP_AreaPortalCount();    // dareaportal_t count
+native int  BSP_ClusterCount();       // PVS cluster count (from dvis_t header, 0 if no vis data)
 
 // Visibility (PVS) - compressed per-cluster bit-vectors.
 // True if c1 can see c2. Auto-true when c1==c2. False if either idx invalid.
 native bool BSP_ClustersVisible(int c1, int c2);
 // BSP_LeafCluster(leaf1) + BSP_LeafCluster(leaf2) + ClustersVisible.
 native bool BSP_LeavesVisible(int leaf1, int leaf2);
-// Decompress cluster's PVS row into buf as a bit-vector.
-// Output is (BSP_NumClusters()+7)/8 bytes (or maxBytes, whichever smaller).
-// Returns bytes written. Bit `c2` set iff c1 can see c2.
+// Decompress cluster's PVS row into buf as a bit-vector, a byte per cell, up to maxBytes.
+// Returns the row's length, (BSP_ClusterCount()+7)/8 bytes (0 for an invalid cluster). Bit `c2` set iff c1 can see c2.
 native int  BSP_VisRowDecompress(int cluster, int[] buf, int maxBytes);
 
 // Areas (darea_t) - area-portal grouping.
@@ -52,12 +51,13 @@ native int  BSP_BrushContents(int brushIdx);
 native bool BSP_BrushBounds(int brushIdx, float mins[3], float maxs[3]);
 // Box-optimized brush (numsides 0xFFFF): its solid a cboxbrush_t, its sides stripped.
 native bool BSP_IsBoxBrush(int brushIdx);
-native int  BSP_BrushNumSides(int brushIdx);
+// Side count, 0 for a box-optimized brush, -1 if brushIdx is invalid.
+native int  BSP_BrushSideCount(int brushIdx);
 // Raw cbrush_t header, UNCLAMPED (diagnostic). rawNumSides==0xFFFF (65535) => box-optimized brush (solid in cboxbrush_t).
 // A small count that overruns the side table => wrong offsets.
 // Fills rawNumSides/firstSide/contents. Returns false (and -1/-1/0) if brushIdx invalid.
 native bool BSP_BrushRaw(int brushIdx, int &rawNumSides, int &firstSide, int &contents);
-// Read one side's plane normal + signed distance. sideIdx in [0, BSP_BrushNumSides(brushIdx)).
+// Read one side's plane normal + signed distance. sideIdx in [0, BSP_BrushSideCount(brushIdx)).
 native bool BSP_BrushSidePlane(int brushIdx, int sideIdx, float normal[3], float &dist);
 // Is this side a bevel plane? (0=no, 1=yes, -1=invalid).
 native int  BSP_BrushSideBevel(int brushIdx, int sideIdx);
@@ -91,23 +91,19 @@ native bool BSP_BrushColumnSpan(int brushIdx, float x, float y, float &zMin, flo
 native bool BSP_BrushTopZAt(int brushIdx, float x, float y, float &z);
 
 // World-space polygon of brush side sideIdx (canonical brush-face winding).
-// Writes up to maxVerts verts into verts[][3]. Returns vert count (0 if degenerate / invalid).
+// Writes up to maxVerts verts into verts[][3]. Returns the polygon's vert count (0 if degenerate / invalid).
 // Returns 0 for box-optimized brushes (sides stripped), use BSP_BoxBrushBounds for those.
 native int  BSP_BrushSideWinding(int brushIdx, int sideIdx, float verts[][3], int maxVerts);
 
 // Sweep an AABB [mins,maxs] (relative to its center) from start to end against brushIdx.
 // Port of the engine's CM_ClipBoxToBrush / IntersectRayWithBoxBrush (DIST_EPSILON = 1/32),
 // so the result matches a real player-hull trace against this one brush.
-// mins == maxs == 0 is a point trace (bevel sides skipped).
+// mins == maxs is a point trace, bevel sides skipped.
 // Fills fraction (1.0 = no hit), hit plane normal, startSolid.
 // Returns -1 = invalid brush, 0 = no contact, 1 = contact (or startSolid).
 native int  BSP_BrushClipBox(int brushIdx, const float start[3], const float end[3],
                              const float mins[3], const float maxs[3],
                              float &fraction, float normal[3], bool &startSolid);
-
-// Diagnostic: dump each side of brushIdx in engine iteration order (the order CM_ClipBoxToBrush processes them):
-// per side, plane normal/dist, PLANE_* type, axis class, bevel/thin. Returns length.
-native int  BSP_BrushSideOrder(int brushIdx, char[] buf, int maxlen);
 
 // True if the brush-accurate contents at pos include CONTENTS_LADDER.
 stock bool  BSP_IsLadder(const float pos[3])
@@ -117,7 +113,7 @@ stock bool  BSP_IsLadder(const float pos[3])
 
 // Leaf accessors
 // Brushes belonging to a leaf in BSP visit order (first SOLID hit wins).
-// Copies up to max; returns the leaf's brush count (above max when cut), -1 for an invalid leaf; max < 0 is a native error.
+// Returns the leaf's brush count, -1 for an invalid leaf.
 native int  BSP_LeafBrushes(int leaf, int[] buf, int max);
 
 native int  BSP_LeafContents(int leafIdx);
@@ -132,7 +128,7 @@ native int  BSP_LeafDispCount(int leafIdx);
 // World tree only: brush-entity submodel leaves/nodes return false (also BSP_NodeBounds).
 native bool BSP_LeafBounds(int leafIdx, float mins[3], float maxs[3]);
 
-// Sentinel leaf indices. EmptyLeaf = void leaf, SolidLeaf = fully-solid leaf.
+// Sentinel leaf indices. EmptyLeaf = void leaf, SolidLeaf = fully-solid leaf. -1 without the engine's BSP data.
 native int  BSP_EmptyLeaf();
 native int  BSP_SolidLeaf();
 
@@ -144,13 +140,13 @@ native bool BSP_NodeChildren(int nodeIdx, int &leftChild, int &rightChild);
 native bool BSP_NodeBounds(int nodeIdx, float mins[3], float maxs[3]);
 
 // Plane table access
-// planeIdx in [0, BSP_NumPlanes())
+// planeIdx in [0, BSP_PlaneCount())
 native bool BSP_PlaneAt(int planeIdx, float normal[3], float &dist);
 // PLANE_X(0)/Y(1)/Z(2)/ANYX(3)/ANYY(4)/ANYZ(5). -1 if invalid.
 native int  BSP_PlaneType(int planeIdx);
 
 // Box brush (cboxbrush_t) - SIMD-optimized axis-aligned brushes.
-// idx in [0, BSP_NumBoxBrushes()). VectorAligned mins/maxs (16B each).
+// idx in [0, BSP_BoxBrushCount()).
 native bool BSP_BoxBrushBounds(int idx, float mins[3], float maxs[3]);
 // Original cbrush_t index this box brush was derived from. -1 if invalid.
 native int  BSP_BoxBrushOriginalBrush(int idx);
@@ -161,20 +157,21 @@ native bool BSP_BoxBrushSurfaceIndex(int idx, int surf[6]);
 native int  BSP_BoxBrushContents(int idx);
 
 // Submodels (cmodel_t) - for func_brush, doors, breakables etc.
-// idx in [0, BSP_NumCModels()). idx 0 is the world model.
+// idx in [0, BSP_CModelCount()). idx 0 is the world model.
 // Bounds are model-local, padded 1 unit per side by the engine.
 native bool BSP_CModelBounds(int idx, float mins[3], float maxs[3]);
 native bool BSP_CModelOrigin(int idx, float origin[3]);
 // Root BSP node for this submodel's collision tree. -1 if invalid.
 native int  BSP_CModelHeadnode(int idx);
 
-// "High-level" pixelsurf. Searches the player-solid brushes (BSPP_MASK_PLAYERCOLLIDE) whose XY AABB contains samplePos.
+// "High-level" pixelsurf. Searches the world's player-solid brushes (BSPP_MASK_PLAYERCOLLIDE) whose XY AABB contains samplePos
+// (a brush entity's brushes are in its model space).
 // outLower = brush w/ maxs.z == seamZ, outUpper = brush w/ mins.z == seamZ.
 // Returns true if both found.
 native bool BSP_FindBrushPairAtSeam(const float samplePos[3], float seamZ,
                                     int &outLowerBrush, int &outUpperBrush);
 
-// Box-table analog of BSP_FindBrushPairAtSeam for CSGO box-optimized walls. Scans cboxbrush_t directly.
+// Box-table analog of BSP_FindBrushPairAtSeam for CSGO box-optimized walls: the world's box brushes.
 // outLower/outUpper are BOX-table indices (use BSP_BoxBrush* accessors):
 // outLower w/ maxs.z == seamZ, outUpper w/ mins.z == seamZ. true if both found.
 native bool BSP_FindBoxBrushPairAtSeam(const float samplePos[3], float seamZ,
@@ -207,7 +204,3 @@ native int  BSP_RebuildCacheAsync();
 
 // True between BSP_RebuildCacheAsync() and the worker's swap-in.
 native bool BSP_CacheIsBuilding();
-
-// Debug: hex-dump CCollisionBSPData bytes from [startOff, endOff) to SourceMod log.
-// Used to RE field offsets. Range clamped server-side.
-native void BSP_DebugDumpCBSP(int startOff, int endOff);

@@ -10,7 +10,7 @@
 
 // BSP file header
 native int   BSP_BSPVersion();
-native int   BSP_BSPRevision();    // map revision (vbsp -revision)
+native int   BSP_BSPRevision();    // map revision
 // Returns lump fileofs/length/version into out vars. lumpId in [0, 64).
 native bool  BSP_LumpInfo(int lumpId, int &fileofs, int &length, int &version);
 
@@ -52,7 +52,7 @@ native bool  BSP_TexDataReflectivity(int texdataIdx, float refl[3]);
 // Returns -1 if not found. Enumerate by calling again with lastResult+1.
 native int   BSP_FindEntityByKeyValue(const char[] key, const char[] value, int startIdx = 0);
 
-// Face vertex at polygon slot [0, BSP_FaceNumEdges(faceIdx)).
+// Face vertex at polygon slot [0, BSP_FaceEdgeCount(faceIdx)).
 // Shorthand for FirstEdge→SurfedgeVertex→VertexPos. false if OOB.
 native bool  BSP_FaceVertex(int faceIdx, int slot, float pos[3]);
 // Average world-space position of all face vertices. false if face invalid.
@@ -78,11 +78,11 @@ native bool  BSP_EdgeVertices(int idx, int &v0, int &v1);
 // Surfedges (LUMP_SURFEDGES = 13, signed int32 array)
 // Positive = edge forward (v[0] -> v[1]), negative = edge backward.
 native int   BSP_SurfedgeCount();
-// Raw signed surfedge value at index idx. 0 if OOB.
+// Raw signed surfedge value at index idx. 0 if OOB (no surfedge uses edge 0: its sign could not be told).
 native int   BSP_Surfedge(int idx);
 // Resolves surfedge[idx] to the "start" vertex of that directed edge.
 // Accounts for sign - use this to enumerate face vertices in winding order:
-//   for (int i = 0; i < BSP_FaceNumEdges(f); i++)
+//   for (int i = 0; i < BSP_FaceEdgeCount(f); i++)
 //       vertIdx = BSP_SurfedgeVertex(BSP_FaceFirstEdge(f) + i);
 // Returns -1 if OOB or bad edge reference.
 native int   BSP_SurfedgeVertex(int idx);
@@ -102,7 +102,7 @@ native int   BSP_FacePlaneNum(int idx);
 // First index into the surfedge table (for edge/vertex reconstruction). -1 if OOB.
 native int   BSP_FaceFirstEdge(int idx);
 // Number of surfedges (= polygon vertex count) for this face. -1 if OOB.
-native int   BSP_FaceNumEdges(int idx);
+native int   BSP_FaceEdgeCount(int idx);
 // Texinfo index. -1 if skip/nodraw or out of range.
 native int   BSP_FaceTexInfo(int idx);
 // Dispinfo index if this face is a displacement, -1 otherwise.
@@ -111,15 +111,15 @@ native int   BSP_FaceDispInfo(int idx);
 native float BSP_FaceArea(int idx);
 // Fills styles[4] with lightstyle indices (255 = unused slot). false if OOB.
 native bool  BSP_FaceLightStyles(int idx, int styles[4]);
-// Original (pre-split) face index. -1 if this face was never split.
+// Original (pre-split) face index (LUMP_ORIGINALFACES). -1 if out of range.
 native int   BSP_FaceOrigFace(int idx);
 // Byte offset into the lighting lump for this face's lightmap samples. -1 if none.
 native int   BSP_FaceLightOfs(int idx);
 
 // LeafFaces (LUMP_LEAFFACES, uint16 face index table)
 // Total leaf-face entries (sum across all leaves).
-native int   BSP_LeafFacesCount();
-// This leaf's face indices, from the on-disk leaf lump. leafIdx as from BSP_LeafAtPoint. Returns count written.
+native int   BSP_LeafFaceCount();
+// This leaf's face indices, from the on-disk leaf lump. leafIdx as from BSP_LeafAtPoint.
 native int   BSP_LeafFaces(int leafIdx, int[] buf, int max);
 
 // Worldlights (LDR preferred, HDR fallback)
@@ -138,7 +138,7 @@ native float BSP_WorldlightRadius(int idx);           // max effective radius (0
 native float BSP_WorldlightConstantAttn(int idx);     // attenuation: constant term
 native float BSP_WorldlightLinearAttn(int idx);       // attenuation: linear term
 native float BSP_WorldlightQuadraticAttn(int idx);    // attenuation: quadratic term
-native int   BSP_WorldlightFlags(int idx);            // DWL_FLAGS_* bitmask
+native int   BSP_WorldlightFlags(int idx);            // DWL_FLAGS_* bitmask, -1 if OOB
 native int   BSP_WorldlightTexInfo(int idx);          // associated texinfo index for surface lights (0 otherwise), -1 if OOB
 native int   BSP_WorldlightOwner(int idx);            // entity index owning this light (0 otherwise), -1 if OOB
 
@@ -147,8 +147,8 @@ native int   BSP_WorldlightOwner(int idx);            // entity index owning thi
 // NOTE: this is the prop PLACEMENT (origin/angles/model), NOT its collision mesh.
 // Static props collide via VPhysics (the model's .phy), which is not in the BSP.
 
-// Number of static props. 0 if none / ext absent.
-native int   BSP_NumStaticProps();
+// Number of static props. 0 if none.
+native int   BSP_StaticPropCount();
 // sprp game-lump version (commonly 10 or 11). 0 if no static props.
 native int   BSP_StaticPropVersion();
 // World-space placement origin. false if OOB.
@@ -168,7 +168,9 @@ native bool  BSP_StaticPropFadeDist(int idx, float &fadeMin, float &fadeMax);
 native float BSP_StaticPropForcedFadeScale(int idx);
 native bool  BSP_StaticPropLightingOrigin(int idx, float origin[3]);
 native int   BSP_StaticPropFlagsEx(int idx);    // STATIC_PROP_FLAGS_EX_* bitmask
-// BSP leaf indices this prop touches. Returns count written (clamped to max).
+// Uniform scale (v11), 1.0 before or if OOB.
+native float BSP_StaticPropScale(int idx);
+// BSP leaf indices this prop touches.
 native int   BSP_StaticPropLeaves(int idx, int[] buf, int max);
 // Index of the prop whose origin is nearest pos within maxDist (<= 0: no limit). -1 if none.
 native int   BSP_NearestStaticProp(const float pos[3], float maxDist = 0.0);

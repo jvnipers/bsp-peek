@@ -32,6 +32,8 @@ namespace EngineIfaces
 	const model_t *FindOrLoadModel(const char *name);
 	// ICollideable::GetCollisionScale (gamedata Offsets).
 	float CollisionScale(ICollideable *c);
+	// N of a brush model ("*N", cmodel N), -1 for another model, none or without modelinfo.
+	int BrushModelIndex(const model_t *m);
 } // namespace EngineIfaces
 
 #endif

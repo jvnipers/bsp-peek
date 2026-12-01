@@ -32,12 +32,10 @@ cell_t N_SelfTest(IPluginContext *, const cell_t *)
 }
 
 // Engine build / patch version from the game dir's steam.inf (plain text, no engine interface).
-// The datum for diagnosing gamedata sig drift after an update.
 // Returns ServerVersion (0 if unreadable), writes a summary into buf.
 cell_t N_EngineBuild(IPluginContext *pCtx, const cell_t *params)
 {
-	int maxlen = out_len(params[2]);
-	char path[300];
+	char path[PLATFORM_MAX_PATH];
 	smutils->BuildPath(Path_Game, path, sizeof(path), "steam.inf");
 	int serverVersion = 0;
 	char patch[64] = {0};
@@ -64,13 +62,12 @@ cell_t N_EngineBuild(IPluginContext *pCtx, const cell_t *params)
 		}
 		fclose(f);
 	}
-	if (maxlen > 0)
-	{
-		char buf[256];
-		snprintf(buf, sizeof(buf), "ServerVersion=%d PatchVersion=%s ProductName=%s", serverVersion, patch[0] ? patch : "?",
-				 product[0] ? product : "?");
-		string_to_cell(pCtx, params[1], maxlen, buf);
-	}
+	string_native(pCtx, params, 1, 2,
+				  [&](char *buf, int maxlen)
+				  {
+					  snprintf(buf, maxlen, "ServerVersion=%d PatchVersion=%s ProductName=%s", serverVersion, patch[0] ? patch : "?",
+							   product[0] ? product : "?");
+				  });
 	return serverVersion;
 }
 

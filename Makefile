@@ -93,7 +93,7 @@ release: clean-dist
 		fi; \
 		[ -f $$bin ] || continue; \
 		found=1; \
-		if [ -n "$$(find extension include gamedata -newer $$bin -type f | head -n 1)" ]; then \
+		if [ -n "$$(find extension -newer $$bin -type f | head -n 1)" ]; then \
 			echo "release: warning, $$bin is older than the sources: run make build"; \
 		fi; \
 		stage=dist/stage-$$plat/addons/sourcemod; \
@@ -121,4 +121,4 @@ format:
 	fi; \
 	if [ -z "$$cf" ]; then echo "format: no clang-format (CLANG_FORMAT, PATH, or Visual Studio's C++ Clang tools)"; exit 1; fi; \
 	"$$cf" --version; \
-	find extension \( -name '*.cpp' -o -name '*.h' \) -not -path 'extension/sdk/*' -exec "$$cf" -i {} +
+	find extension \( -name '*.cpp' -o -name '*.h' \) -exec "$$cf" -i {} +

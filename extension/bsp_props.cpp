@@ -2,6 +2,7 @@
 #include "bsp_lumps.h"
 #include "engine_ifaces.h"
 #include "bsp_util.h"
+#include "gamedata_keys.h"
 
 #include "bspflags.h"        // MASK_SOLID, MASK_PLAYERSOLID
 #include "const.h"           // SolidType_t
@@ -29,22 +30,12 @@ namespace BSPProps
 {
 	namespace
 	{
-		// hl2sdk-csgo's IVModelInfo is off from CS:GO 740's (a method missing after GetAnimBlock; on Linux the float GetVCollide
-		// overloads sit near the end): GetModelType is wrong on Linux, FindOrLoadModel on both.
-		bool IsBrushModel(const model_t *m)
-		{
-			const char *name = m ? EngineIfaces::ModelInfo()->GetModelName(m) : nullptr;
-			return name && name[0] == '*';
-		}
-
-		// Byte offsets of surfacedata_t::game.* in the live struct.
-		// The hl2sdk-csgo header mislocates `game` (CSGO's audio block is larger and surfacegameprops_t has two extra floats before `material`),
-		// so the SDK struct reads maxSpeedFactor/jumpFactor as 0.
-		// The physics block at +0x00 is correct. Overridable via gamedata (decimal).
-		int OFF_SD_MAXSPEED = 0x50;
-		int OFF_SD_JUMP = 0x54;
-		int OFF_SD_MATERIAL = 0x60;
-		int OFF_SD_CLIMBABLE = 0x62;
+		// Byte offsets of surfacedata_t::game.* in the live struct (gamedata):
+		// hl2sdk-csgo's header mislocates `game`. The physics block at +0x00 is right.
+		int OFF_SD_MAXSPEED = -1;
+		int OFF_SD_JUMP = -1;
+		int OFF_SD_MATERIAL = -1;
+		int OFF_SD_CLIMBABLE = -1;
 
 		// model path -> vcollide_t* (engine-owned, not freed here).
 		// Props commonly share a model, so cache per name.
@@ -89,12 +80,8 @@ namespace BSPProps
 				{
 					return true;
 				}
-				if (!EngineIfaces::ModelInfo())
-				{
-					return false;
-				}
 				ICollideable *c = static_cast<IServerUnknown *>(ent)->GetCollideable();
-				return c && IsBrushModel(c->GetCollisionModel());
+				return c && EngineIfaces::BrushModelIndex(c->GetCollisionModel()) >= 0;
 			}
 
 			TraceType_t GetTraceType() const override
@@ -136,11 +123,15 @@ namespace BSPProps
 
 	bool Init(IGameConfig *gc, char *err, size_t errLen)
 	{
-		// surfacedata_t::game.* offsets (see decl). Decimal in gamedata.
-		OFF_SD_MAXSPEED = BSPUtil::GetKeyInt(gc, "surfacedata_maxspeedfactor", 0x50);
-		OFF_SD_JUMP = BSPUtil::GetKeyInt(gc, "surfacedata_jumpfactor", 0x54);
-		OFF_SD_MATERIAL = BSPUtil::GetKeyInt(gc, "surfacedata_material", 0x60);
-		OFF_SD_CLIMBABLE = BSPUtil::GetKeyInt(gc, "surfacedata_climbable", 0x62);
+		if (!GameDataKeys::Read(gc,
+								{{"surfacedata_maxspeedfactor", &OFF_SD_MAXSPEED},
+								 {"surfacedata_jumpfactor", &OFF_SD_JUMP},
+								 {"surfacedata_material", &OFF_SD_MATERIAL},
+								 {"surfacedata_climbable", &OFF_SD_CLIMBABLE}},
+								true, err, errLen))
+		{
+			return false;
+		}
 
 		// Runtime prop-hull path (enginetrace + staticpropmgr) handles autocombine maps.
 		// Vcollide path (modelinfo + physcollision) is the by-name fallback. Succeed if either pair resolved.
@@ -166,39 +157,13 @@ namespace BSPProps
 		return EngineIfaces::EngineTrace() && EngineIfaces::StaticPropMgr();
 	}
 
-	int Debug(char *buf, size_t buflen)
-	{
-		if (!buf || buflen == 0)
-		{
-			return 0;
-		}
-		// One deref each: a valid interface ptr -> vtable ptr. Garbage here = bad sig.
-		uintptr_t mi = reinterpret_cast<uintptr_t>(EngineIfaces::ModelInfo());
-		uintptr_t pc = reinterpret_cast<uintptr_t>(EngineIfaces::PhysCollision());
-		uintptr_t et = reinterpret_cast<uintptr_t>(EngineIfaces::EngineTrace());
-		uintptr_t sp = reinterpret_cast<uintptr_t>(EngineIfaces::StaticPropMgr());
-		uintptr_t etVt = et ? *reinterpret_cast<uintptr_t *>(et) : 0;
-		uintptr_t spVt = sp ? *reinterpret_cast<uintptr_t *>(sp) : 0;
-		uintptr_t pp = reinterpret_cast<uintptr_t>(EngineIfaces::SurfaceProps());
-		return std::snprintf(buf, buflen,
-							 "modelinfo=0x%zx physcollision=0x%zx | enginetrace=0x%zx vtbl=0x%zx | "
-							 "staticpropmgr=0x%zx vtbl=0x%zx | physprops=0x%zx surfaces=%d | props=%d",
-							 (size_t)mi, (size_t)pc, (size_t)et, (size_t)etVt, (size_t)sp, (size_t)spVt, (size_t)pp,
-							 EngineIfaces::SurfaceProps() ? EngineIfaces::SurfaceProps()->SurfacePropCount() : 0, BSPLumps::StaticPropCount());
-	}
-
-	void OnMapClear()
+	void Clear()
 	{
 		g_vcollideCache.clear();
 		g_rtPropCount = -1;
 		g_collToIndex.clear();
 		g_collMapBuilt = false;
 		g_meshCache.clear();
-	}
-
-	void Shutdown()
-	{
-		OnMapClear();
 	}
 
 	bool SurfacePropsReady()
@@ -281,38 +246,6 @@ namespace BSPProps
 			return nullptr;
 		}
 		return sp->GetSurfaceData(idx);
-	}
-
-	int SurfacePropDump(int idx, char *buf, size_t buflen)
-	{
-		if (!buf || buflen == 0)
-		{
-			return 0;
-		}
-		buf[0] = '\0';
-		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
-		if (!sp || idx < 0 || idx >= sp->SurfacePropCount())
-		{
-			return 0;
-		}
-		surfacedata_t *d = sp->GetSurfaceData(idx);
-		if (!d)
-		{
-			return 0;
-		}
-		const uint8_t *p = reinterpret_cast<const uint8_t *>(d);
-		const char *name = sp->GetPropName(idx);
-		// 0xC0 bytes covers physics+audio+sounds+game+soundhandles on any layout.
-		int off = std::snprintf(buf, buflen, "surfacedata_t[%d] '%s' (friction=+0):\n", idx, name ? name : "?");
-		for (int o = 0; o + 4 <= 0xC0 && off < (int)buflen - 1; o += 4)
-		{
-			uint32_t u;
-			float f;
-			std::memcpy(&u, p + o, 4);
-			std::memcpy(&f, p + o, 4);
-			off += std::snprintf(buf + off, buflen - off, "  +0x%02X: %08X  f=%g\n", o, u, f);
-		}
-		return off;
 	}
 
 	namespace
@@ -496,10 +429,10 @@ namespace BSPProps
 		SetMiss(end, outFraction, outEndPos, outNormal);
 		outStartSolid = false;
 
-		// The engine scales the vcollide (CM_VCollideForModel): clip the runtime prop, same index as the lump's.
+		// The engine scales the vcollide (CM_VCollideForModel): clip the runtime prop.
 		if (BSPLumps::StaticPropScale(propIdx) != 1.0f)
 		{
-			ICollideable *c = SweepReady() ? StaticProp(propIdx) : nullptr;
+			ICollideable *c = RuntimePropOf(propIdx);
 			if (!c)
 			{
 				return -1;
@@ -564,6 +497,31 @@ namespace BSPProps
 	}
 
 	// Runtime (post-combine) static props, via IStaticPropMgr + ICollideable
+	ICollideable *RuntimePropOf(int lumpIdx)
+	{
+		float o[3];
+		char name[256];
+		if (!SweepReady() || !EngineIfaces::ModelInfo() || !BSPLumps::StaticPropOrigin(lumpIdx, o)
+			|| BSPLumps::StaticPropModelName(lumpIdx, name, sizeof(name)) <= 0)
+		{
+			return nullptr;
+		}
+		Vector at(o[0], o[1], o[2]), pad(0.1f, 0.1f, 0.1f);
+		CUtlVector<ICollideable *> around;
+		EngineIfaces::StaticPropMgr()->GetAllStaticPropsInAABB(at - pad, at + pad, &around);
+		for (int i = 0; i < around.Count(); ++i)
+		{
+			ICollideable *c = around[i];
+			const model_t *m = c ? c->GetCollisionModel() : nullptr;
+			const char *mn = m ? EngineIfaces::ModelInfo()->GetModelName(m) : nullptr;
+			if (mn && !std::strcmp(mn, name) && c->GetCollisionOrigin().DistToSqr(at) < 0.01f)
+			{
+				return c;
+			}
+		}
+		return nullptr;
+	}
+
 	int RtCount()
 	{
 		if (!EngineIfaces::StaticPropMgr())
@@ -747,41 +705,6 @@ namespace BSPProps
 		EnsureCollMap();
 		auto it = g_collToIndex.find(best);
 		return (it != g_collToIndex.end()) ? it->second : -1;
-	}
-
-	int ProbeMesh(int idx, char *buf, size_t buflen)
-	{
-		if (!buf || buflen == 0)
-		{
-			return 0;
-		}
-		buf[0] = '\0';
-		ICollideable *c = StaticProp(idx);
-		if (!c)
-		{
-			return std::snprintf(buf, buflen, "prop %d: no collideable (rtCount=%d)", idx, RtCount());
-		}
-		const model_t *m = c->GetCollisionModel();
-		int solid = (int)c->GetSolid();
-		const char *mdl = (m && EngineIfaces::ModelInfo()) ? EngineIfaces::ModelInfo()->GetModelName(m) : nullptr;
-		vcollide_t *vc = (m && EngineIfaces::ModelInfo()) ? EngineIfaces::ModelInfo()->GetVCollide(m) : nullptr;
-		int solidCount = vc ? (int)vc->solidCount : -1;
-		// Run CreateDebugMesh on the first solid to confirm the full mesh pipeline.
-		int vertCount = -1;
-		if (vc && vc->solidCount > 0 && vc->solids && vc->solids[0] && EngineIfaces::PhysCollision())
-		{
-			Vector *verts = nullptr;
-			vertCount = EngineIfaces::PhysCollision()->CreateDebugMesh(vc->solids[0], &verts);
-			if (verts)
-			{
-				EngineIfaces::PhysCollision()->DestroyDebugMesh(vertCount, verts);
-			}
-		}
-		return std::snprintf(buf, buflen,
-							 "prop %d: model=%p solid=%d vcollide=%p solidCount=%d solid0verts=%d "
-							 "tris=%d scale=%g model='%s'",
-							 idx, (void *)m, solid, (void *)vc, solidCount, vertCount, vertCount > 0 ? vertCount / 3 : 0,
-							 EngineIfaces::CollisionScale(c), mdl ? mdl : "");
 	}
 
 	// Collision mesh (world-space triangles), via CreateDebugMesh
@@ -983,18 +906,10 @@ namespace BSPProps
 		v2[0] = bc.x;
 		v2[1] = bc.y;
 		v2[2] = bc.z;
-		Vector n = (bb - ba).Cross(bc - ba);
-		float len = n.Length();
-		if (len > 1e-6f)
-		{
-			outNormal[0] = n.x / len;
-			outNormal[1] = n.y / len;
-			outNormal[2] = n.z / len;
-		}
-		else
-		{
-			outNormal[0] = outNormal[1] = outNormal[2] = 0.0f;
-		}
+		BSPUtil::Vec3 n = BSPUtil::TriNormal({ba.x, ba.y, ba.z}, {bb.x, bb.y, bb.z}, {bc.x, bc.y, bc.z});
+		outNormal[0] = n.x;
+		outNormal[1] = n.y;
+		outNormal[2] = n.z;
 		return std::sqrt(bestSq);
 	}
 

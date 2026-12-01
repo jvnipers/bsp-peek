@@ -35,7 +35,8 @@ namespace BSPOverlay
 	void Init(IGameConfig *gc);
 	void OnLoad(const char *extensionPath);
 	void OnUnload();
-	void OnMapStart(const char *mapname, const char *bspPath, const char *cacheDir);
+	// After BSPLumps loaded mapname: the cache key comes from it.
+	void OnMapStart(const char *mapname, const char *cacheDir);
 	void OnMapEnd();
 } // namespace BSPOverlay
 

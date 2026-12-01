@@ -5,7 +5,8 @@
 
 // Runtime static props, world hull traces and surface properties.
 
-// Runtime (post-combine) static props via IStaticPropMgr, the actual props the engine collides (the sprp-lump accessors above are pre-combine).
+// Runtime (post-combine) static props via IStaticPropMgr, the actual props the engine collides
+// (the sprp-lump accessors in bsppeek/lumps.inc are pre-combine).
 // Indexed by static-prop-manager index (same as BSP_RtStaticPropAtRay returns).
 // All return 0 / false / -1 when unavailable or idx is out of range.
 native int     BSP_RtStaticPropCount();
@@ -18,13 +19,6 @@ native int     BSP_RtStaticPropModelName(int idx, char[] buf, int maxlen);
 // Static-prop index hit by a ray from start to end (identifies the prop under an aim).
 // -1 if the ray hits a brush / nothing.
 native int     BSP_RtStaticPropAtRay(const float start[3], const float end[3]);
-
-// Diagnostic:
-// Runs the collision-mesh pipeline (GetCollisionModel -> GetVCollide -> CreateDebugMesh) for runtime prop `idx`,
-// writes the model and vcollide pointers, SOLID_* type, solid count, first solid's vertex and triangle counts,
-// collision scale and model name into buf.
-// Confirms the mesh is reachable (esp. on prop-combine maps). Returns the full text's length, which can exceed maxlen.
-native int     BSP_RtStaticPropProbe(int idx, char[] buf, int maxlen);
 
 // Runtime prop collision mesh, world-space triangles, as the engine traces the prop:
 // the first solid of its collision model at its collision scale (CreateDebugMesh, transformed to world);
@@ -44,7 +38,8 @@ native float   BSP_RtStaticPropNearestTri(const float pos[3], float maxDist, int
 // Returns: -1 = unavailable (interfaces unresolved or no collision model), 0 = no hit, 1 = hit.
 // NOTE: `idx` is the sprp-lump index (as BSP_StaticPropOrigin), not the runtime one.
 // By-name resolution, does NOT work for prop-combine (autocombine) models.
-// A scaled prop (lump v11) is clipped through the engine's own runtime prop instead (needs the BSP_RtStaticPropHullSweep interfaces).
+// A scaled prop (lump v11) is clipped through the engine's own runtime prop at its place with its model instead
+// (needs the BSP_RtStaticPropHullSweep interfaces; -1 when prop combine merged it).
 // Prefer BSP_RtStaticPropHullSweep, which uses the runtime props.
 native int     BSP_StaticPropTraceHull(int idx, const float start[3], const float end[3],
                                        const float mins[3], const float maxs[3],
@@ -59,10 +54,6 @@ native int     BSP_RtStaticPropHullSweep(const float start[3], const float end[3
                                          const float mins[3], const float maxs[3], float refZ,
                                          float &fraction, float endpos[3], float normal[3],
                                          bool &startSolid);
-
-// Writes the resolved interface pointers + vtable pointers + static-prop count into buf.
-// Confirms the gamedata-resolved globals are real. Returns length.
-native int     BSP_StaticPropDebug(char[] buf, int maxlen);
 
 // Unified world hull trace.
 // Sweeps an AABB [mins,maxs] against the WHOLE collision world via IEngineTrace::TraceRay (the player's collision path).
@@ -95,7 +86,7 @@ native int     BSP_TraceHull(const float start[3], const float end[3],
 
 // Surface physics properties (friction / surfaceprop).
 // Resolved from the live IPhysicsSurfaceProps singleton in loaded vphysics.
-// `idx` is a PHYSICS surfaceprop-database index (as returned by BSP_TraceHull's surfaceProps, BSP_DispGetSurfaceProps).
+// `idx` is a PHYSICS surfaceprop-database index (as returned by BSP_TraceHull's surfaceProps, BSP_DispSurfaceProps).
 // NOT a texdata index (BSP_BrushSideTexData / BSP_BoxBrushSurfaceIndex / BSP_TexDataMaterialName differ).
 
 // True once the IPhysicsSurfaceProps interface resolved (vphysics mapped).
@@ -124,7 +115,3 @@ native bool    BSP_SurfacePropData(int idx, float &friction, float &elasticity,
 // Address of the live surfacedata_t for surfaceprop[idx], what a player's m_pSurfaceData points to.
 // Address_Null if unavailable / OOB.
 native Address BSP_SurfacePropAddress(int idx);
-// Diagnostic: hex+float dump of the live surfacedata_t for surfaceprop[idx].
-// friction is the +0x00 anchor, used to locate the runtime game.* offsets when the SDK struct layout drifts.
-// Returns length.
-native int     BSP_SurfacePropDump(int idx, char[] buf, int maxlen);

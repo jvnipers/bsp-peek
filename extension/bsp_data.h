@@ -21,12 +21,6 @@ namespace BSPData
 	// Clears what a native built from the old map after OnMapEnd.
 	void OnLevelInit();
 
-	void *DebugGetBase();
-	int DebugGetOff(const char *name);
-	// Hex dump of `g_pBSPData + [startOff, endOff)` for offset RE.
-	// Range clamped to [0, 4096] and (end-start) <= 2048.
-	void DebugDumpCBSP(int startOff, int endOff);
-
 	int MapPathName(char *buf, int maxlen);
 	int EmptyLeaf();
 	int SolidLeaf();
@@ -38,20 +32,22 @@ namespace BSPData
 	// Bit 3 (0x8): visibility blob present.
 	// 0 = base unresolved or g_BSPData points at garbage (post-update sig break).
 	int SelfTest();
+	// The brush, leaf and node tables are readable (SelfTest bits 0 and 1).
+	bool Ready();
 
 	// Counts
-	int GetNumBrushes();
-	int GetNumBrushSides();
-	int GetNumPlanes();
-	int GetNumLeafBrushes();
-	int GetNumLeaves();
-	int GetNumNodes();
-	int GetNumBoxBrushes();
-	int GetNumCModels();     // Submodels (func_brush etc.)
-	int GetNumAreas();       // Area-portal groupings (engine `numareas`).
-	int GetNumAreaPortals(); // dareaportal_t count.
+	int BrushCount();
+	int BrushSideTableCount();
+	int PlaneCount();
+	int LeafBrushCount();
+	int LeafCount();
+	int NodeCount();
+	int BoxBrushCount();
+	int CModelCount();     // Submodels (func_brush etc.)
+	int AreaCount();       // Area-portal groupings (engine `numareas`).
+	int AreaPortalCount(); // dareaportal_t count.
 	// Cluster count from dvis_t header. 0 if no vis data.
-	int GetNumClusters();
+	int ClusterCount();
 
 	// Visibility (PVS)
 	// True if cluster c1 can see c2. Auto-true when c1==c2.
@@ -76,11 +72,11 @@ namespace BSPData
 	int PointContents(const float pos[3]);
 
 	// Brush accessors
-	int GetBrushContents(int brushIdx);
-	bool GetBrushBounds(int brushIdx, float mins[3], float maxs[3]);
+	int BrushContents(int brushIdx);
+	bool BrushBounds(int brushIdx, float mins[3], float maxs[3]);
 	// Box-optimized (numsides 0xFFFF): its solid is a cboxbrush_t, its sides stripped.
 	bool IsBoxBrush(int brushIdx);
-	int BrushNumSides(int brushIdx);
+	int BrushSideCount(int brushIdx);
 	// Raw cbrush_t header (unclamped). rawNumSides==0xFFFF marks a box-optimized brush.
 	bool BrushRaw(int brushIdx, int &rawNumSides, int &firstSide, int &contents);
 	// Read one side's plane normal + signed distance.
@@ -115,7 +111,7 @@ namespace BSPData
 
 	// World-space polygon of brush side sideIdx, built by clipping the side's plane against all other sides of the brush.
 	// Writes up to maxVerts verts into outVerts (flat float[maxVerts*3], CCW about the side normal).
-	// Returns vert count (0 if degenerate / invalid).
+	// Returns the polygon's vert count, which can exceed maxVerts (0 if degenerate / invalid).
 	int BrushSideWinding(int brushIdx, int sideIdx, float *outVerts, int maxVerts);
 
 	// Sweep an AABB [mins,maxs] (relative to its center) from start to end against brush brushIdx.
@@ -128,12 +124,6 @@ namespace BSPData
 
 	// Without displacements, which don't change the brush order. nullptr when the tables are unreadable.
 	const collide::Bsp *CollideBsp();
-
-	// Diagnostic: dump each side of brushIdx in engine iteration order
-	//(the order CM_ClipBoxToBrush processes them, which the pixelsurf gate depends on):
-	// per side, plane normal/dist, PLANE_* type, axis classification, bevel/thin.
-	// Writes into buf, returns length.
-	int BrushSideOrder(int brushIdx, char *buf, int maxlen);
 
 	// Leaf accessors
 	// A leaf's brushes in BSP visit order (first SOLID hit wins), the engine's own list. -1 for an invalid leaf.
@@ -186,13 +176,13 @@ namespace BSPData
 	int CModelHeadnode(int idx);
 
 	// "High-level" pixelsurf.
-	// For a sample point and seam Z, search the player-solid (MASK_PLAYERSOLID) brushes for:
+	// For a sample point and seam Z, search the world's player-solid (MASK_PLAYERSOLID) brushes for:
 	//   lowerBrush: maxs.z == seamZ AND XY AABB contains samplePos
 	//   upperBrush: mins.z == seamZ AND XY AABB contains samplePos
 	// Returns true and fills outLower/outUpper on success.
 	bool FindBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper);
 
-	// Box-table analog of FindBrushPairAtSeam for CSGO box-optimized walls. Scans cboxbrush_t directly.
+	// Box-table analog of FindBrushPairAtSeam for CSGO box-optimized walls: the world's box brushes.
 	// Returns BOX-TABLE indices (NOT cbrush indices).
 	// Caller applies the contents/order policy.
 	bool FindBoxBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper);
