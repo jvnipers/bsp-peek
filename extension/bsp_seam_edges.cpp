@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <map>
 #include <tuple>
 #include <vector>
@@ -143,7 +144,7 @@ namespace BSPSeam
 			return fn[0] * x + fn[1] * y + lean * z;
 		}
 
-		// The build as steps: brushes, entities, displacements, static props, dynamic props, indexes, then each edge's points.
+		// The build as steps: brushes, brush entities, displacements, static props, dynamic props, indexes, then each edge's points.
 		struct EdgeBuild
 		{
 			bool active = false;
@@ -151,6 +152,8 @@ namespace BSPSeam
 			int phase = 0;
 			int next = 0;
 			std::vector<int> world;
+			// The entities of the running entity phase, by reference: one removed between frames is skipped.
+			std::vector<int32_t> ents;
 			std::vector<WallEdge> edges;
 			std::map<std::tuple<int, int, int>, std::vector<WallFace>> wallFaces;
 			std::map<std::tuple<int, int, int>, std::vector<int>> onPlane;
@@ -415,12 +418,13 @@ namespace BSPSeam
 			}
 			for (int s = 0; s < sides; ++s)
 			{
-				float n[3], d, v[64 * 3];
+				float n[3], d;
 				if (BSPData::BrushSideBevel(b, s) || !BSPData::BrushSidePlane(b, s, n, d))
 				{
 					continue;
 				}
-				int nv = BSPData::BrushSideWinding(b, s, v, 64);
+				std::vector<float> v;
+				int nv = BSPData::BrushSideWinding(b, s, v);
 				if (nv < 3)
 				{
 					continue;
@@ -528,74 +532,64 @@ namespace BSPSeam
 			}
 		}
 
-		// Entities of these classes that block movement, static props aside, in enumeration order.
-		class SolidEntities : public IEntityEnumerator
+		// References to the world's entities of these classes that block movement.
+		std::vector<int32_t> SolidEntities(std::initializer_list<const char *> classes)
 		{
-		public:
-			SolidEntities(std::initializer_list<const char *> classes) : m_classes(classes) {}
-
-			std::vector<ICollideable *> found;
-
-			bool EnumEntity(IHandleEntity *ent) override
-			{
-				MovementFilter movement;
-				if ((EngineIfaces::StaticPropMgr() && EngineIfaces::StaticPropMgr()->IsStaticProp(ent))
-					|| !movement.ShouldHitEntity(ent, MASK_PLAYERSOLID))
-				{
-					return true;
-				}
-				IServerNetworkable *net = static_cast<IServerUnknown *>(ent)->GetNetworkable();
-				const char *cls = net ? net->GetClassName() : nullptr;
-				if (cls && std::any_of(m_classes.begin(), m_classes.end(), [cls](const char *c) { return !std::strcmp(cls, c); }))
-				{
-					found.push_back(static_cast<IServerUnknown *>(ent)->GetCollideable());
-				}
-				return true;
-			}
-
-		private:
-			std::vector<const char *> m_classes;
-		};
-
-		void EntityEdges(IEngineTrace *et, std::vector<WallEdge> &edges)
-		{
+			std::vector<int32_t> refs;
 			float mn[3], mx[3];
 			if (!BSPData::CModelBounds(0, mn, mx))
 			{
+				return refs;
+			}
+			auto ents =
+				MovementEntities(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]),
+								 [classes](IHandleEntity *ent, ICollideable *)
+								 {
+									 IServerNetworkable *net = static_cast<IServerUnknown *>(ent)->GetNetworkable();
+									 const char *cls = net ? net->GetClassName() : nullptr;
+									 return cls && std::any_of(classes.begin(), classes.end(), [cls](const char *c) { return !std::strcmp(cls, c); });
+								 });
+			for (ICollideable *c : ents)
+			{
+				refs.push_back(EngineIfaces::EntityRef(c->GetEntityHandle()));
+			}
+			return refs;
+		}
+
+		// Brush entities that stay put, or stay put until used, broken or touched.
+		std::vector<int32_t> BrushEntities()
+		{
+			return SolidEntities({"func_brush", "func_wall", "func_wall_toggle", "func_button", "func_breakable", "func_door", "func_movelinear"});
+		}
+
+		void EntityEdges(IEngineTrace *et, ICollideable *c, std::vector<WallEdge> &edges)
+		{
+			if (c->GetSolid() != SOLID_BSP && c->GetSolid() != SOLID_VPHYSICS)
+			{
 				return;
 			}
-			// Brush entities that stay put, or stay put until used, broken or touched.
-			SolidEntities ents({"func_brush", "func_wall", "func_wall_toggle", "func_button", "func_breakable", "func_door", "func_movelinear"});
-			et->EnumerateEntities(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), &ents);
-			for (ICollideable *c : ents.found)
+			int model = EngineIfaces::BrushModelIndex(c->GetCollisionModel());
+			if (model < 0)
 			{
-				if (!c || (c->GetSolid() != SOLID_BSP && c->GetSolid() != SOLID_VPHYSICS))
+				return;
+			}
+			matrix3x4_t xf;
+			AngleMatrix(c->GetCollisionAngles(), c->GetCollisionOrigin(), xf);
+			std::vector<int> brushes;
+			BSPData::ModelBrushes(model, brushes);
+			size_t first = edges.size();
+			for (int b : brushes)
+			{
+				if (BSPData::BrushContents(b) & MASK_PLAYERSOLID)
 				{
-					continue;
+					BrushFaceEdges(edges, b, &xf);
 				}
-				int model = EngineIfaces::BrushModelIndex(c->GetCollisionModel());
-				if (model < 0)
+			}
+			if (c->GetSolid() == SOLID_VPHYSICS)
+			{
+				for (size_t i = first; i < edges.size(); ++i)
 				{
-					continue;
-				}
-				matrix3x4_t xf;
-				AngleMatrix(c->GetCollisionAngles(), c->GetCollisionOrigin(), xf);
-				std::vector<int> brushes;
-				BSPData::ModelBrushes(model, brushes);
-				size_t first = edges.size();
-				for (int b : brushes)
-				{
-					if (BSPData::BrushContents(b) & MASK_PLAYERSOLID)
-					{
-						BrushFaceEdges(edges, b, &xf);
-					}
-				}
-				if (c->GetSolid() == SOLID_VPHYSICS)
-				{
-					for (size_t i = first; i < edges.size(); ++i)
-					{
-						SettleEdge(et, c->GetEntityHandle(), edges[i]);
-					}
+					SettleEdge(et, c->GetEntityHandle(), edges[i]);
 				}
 			}
 		}
@@ -963,7 +957,7 @@ namespace BSPSeam
 			std::vector<float> m;
 			for (int i = from; i < to; ++i)
 			{
-				ICollideable *c = BSPProps::StaticProp(i);
+				ICollideable *c = BSPProps::RtProp(i);
 				if (c && c->GetSolid() != SOLID_NONE && !(c->GetSolidFlags() & FSOLID_NOT_SOLID))
 				{
 					BSPProps::CollisionMesh(c, m);
@@ -972,24 +966,27 @@ namespace BSPSeam
 			}
 		}
 
-		void DynamicPropEdges(IEngineTrace *et, std::vector<WallEdge> &edges)
+		void DynamicPropEdges(IEngineTrace *et, ICollideable *c, std::vector<WallEdge> &edges)
 		{
 			std::vector<float> m;
-			float mn[3], mx[3];
-			if (!BSPData::CModelBounds(0, mn, mx))
+			BSPProps::CollisionMesh(c, m);
+			MeshTopEdges(et, c, m, edges);
+		}
+
+		// One entity of the running entity phase, false when none is left.
+		template<typename F>
+		bool NextEntity(F &&edges)
+		{
+			EdgeBuild &b = s_build;
+			if (b.next >= (int)b.ents.size())
 			{
-				return;
+				return false;
 			}
-			SolidEntities ents({"prop_dynamic", "prop_dynamic_override"});
-			et->EnumerateEntities(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), &ents);
-			for (ICollideable *c : ents.found)
+			if (ICollideable *c = EngineIfaces::RefCollideable(b.ents[b.next++]))
 			{
-				if (c)
-				{
-					BSPProps::CollisionMesh(c, m);
-					MeshTopEdges(et, c, m, edges);
-				}
+				edges(c);
 			}
+			return true;
 		}
 
 		std::array<int, 3> EndKey(const float q[2], float z)
@@ -1199,9 +1196,15 @@ namespace BSPSeam
 					}
 					break;
 				case 2:
-					EntityEdges(et, b.edges);
+					b.ents = BrushEntities();
 					break;
 				case 3:
+					if (NextEntity([&](ICollideable *c) { EntityEdges(et, c, b.edges); }))
+					{
+						return true;
+					}
+					break;
+				case 4:
 					if (BSPDisp::EngineReady() && b.next < BSPDisp::EngineCount())
 					{
 						DispEdges(et, b.edges, b.next, b.next + 1);
@@ -1209,7 +1212,7 @@ namespace BSPSeam
 						return true;
 					}
 					break;
-				case 4:
+				case 5:
 					if (b.next < BSPProps::RtCount())
 					{
 						PropEdges(et, b.edges, b.next, b.next + 1);
@@ -1217,23 +1220,35 @@ namespace BSPSeam
 						return true;
 					}
 					break;
-				case 5:
-					DynamicPropEdges(et, b.edges);
-					break;
 				case 6:
-					for (int i = 0; i < (int)b.edges.size(); ++i)
-					{
-						const WallEdge &e = b.edges[i];
-						b.onPlane[PlaneKey(e)].push_back(i);
-						b.nearBy[NearKey(e.z, e.fn[0], e.fn[1])].push_back(i);
-						if (e.top && !e.floor)
-						{
-							b.topEnds[EndKey(e.a, e.z)].push_back(i);
-							b.topEnds[EndKey(e.c, e.z)].push_back(i);
-						}
-					}
+					b.ents = SolidEntities({"prop_dynamic", "prop_dynamic_override"});
 					break;
 				case 7:
+					if (NextEntity([&](ICollideable *c) { DynamicPropEdges(et, c, b.edges); }))
+					{
+						return true;
+					}
+					break;
+				case 8:
+					// A batch a unit: a big map has a hundred thousand edges.
+					if (b.next < (int)b.edges.size())
+					{
+						for (int end = (std::min)((int)b.edges.size(), b.next + 256); b.next < end; ++b.next)
+						{
+							int i = b.next;
+							const WallEdge &e = b.edges[i];
+							b.onPlane[PlaneKey(e)].push_back(i);
+							b.nearBy[NearKey(e.z, e.fn[0], e.fn[1])].push_back(i);
+							if (e.top && !e.floor)
+							{
+								b.topEnds[EndKey(e.a, e.z)].push_back(i);
+								b.topEnds[EndKey(e.c, e.z)].push_back(i);
+							}
+						}
+						return true;
+					}
+					break;
+				case 9:
 					if (b.next < (int)b.edges.size())
 					{
 						EdgeSamples(et, b.next++);
@@ -1299,15 +1314,13 @@ namespace BSPSeam
 		return it != s_edgePoints.end() ? &it->second : nullptr;
 	}
 
-	bool EdgeBuildStep(double seconds)
+	bool EdgeBuildStep(std::chrono::steady_clock::time_point until)
 	{
 		IEngineTrace *et = EngineIfaces::EngineTrace();
 		if (!s_build.active || !et)
 		{
 			return false;
 		}
-		auto until = std::chrono::steady_clock::now()
-					 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
 		while (s_build.active)
 		{
 			if (!BuildUnit(et))
@@ -1319,6 +1332,11 @@ namespace BSPSeam
 				break;
 			}
 		}
+		return s_build.active;
+	}
+
+	bool EdgeBuilding()
+	{
 		return s_build.active;
 	}
 

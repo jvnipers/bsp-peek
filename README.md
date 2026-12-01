@@ -19,7 +19,6 @@ Disk-parsed BSP file lumps:
 - entities
 - texinfo
 - texdata (material names, reflectivity)
-- planes
 - leaffaces
 - leaf water
 - worldlights

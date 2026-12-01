@@ -192,8 +192,26 @@ jobs:
           name: bsp-peek-linux--sm-${{ matrix.version.sm_label }}
           path: staging/*
 
+  plugin:
+    strategy:
+      matrix:
+        sm_label: ["1.12", "1.13"]
+      fail-fast: false
+    runs-on: ubuntu-latest
+    name: plugin--sm-${{ matrix.sm_label }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup SourcePawn Compiler ${{ matrix.sm_label }}
+        uses: rumblefrog/setup-sp@f5399e916e670072b272bfe6f673c5054d8735da # master
+        with:
+          version: ${{ matrix.sm_label }}
+
+      - name: Compile the test plugin against the includes
+        run: make plugin SPCOMP="spcomp -O2 -v2"
+
   release:
-    needs: [build, build-docker]
+    needs: [build, build-docker, plugin]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:

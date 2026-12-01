@@ -6,6 +6,7 @@
 class BSPPeek : public SDKExtension
 {
 public:
+	bool SDK_OnMetamodLoad(ISmmAPI *ismm, char *error, size_t maxlen, bool late) override;
 	bool SDK_OnLoad(char *error, size_t maxlen, bool late) override;
 	void SDK_OnUnload() override;
 
@@ -21,8 +22,5 @@ extern const sp_nativeinfo_t g_DispNatives[];
 extern const sp_nativeinfo_t g_LumpNatives[];
 extern const sp_nativeinfo_t g_PropNatives[];
 extern const sp_nativeinfo_t g_SeamNatives[];
-// Load this map's file data, once per map: at map start, else on first use by a native.
-void EnsureLumpsLoaded();
-void EnsureDispLoaded();
 
 #endif

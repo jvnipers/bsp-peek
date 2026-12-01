@@ -20,7 +20,6 @@
 
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -111,7 +110,8 @@ namespace BSPProps
 			}
 			vc = EngineIfaces::ModelInfo()->GetVCollide(m);
 			// solidCount is a 15-bit field, reject absurd values / null array so a bogus vcollide can't drive the trace loop off into garbage.
-			if (vc && (vc->solidCount == 0 || vc->solidCount > 64 || !vc->solids))
+			// The engine traces the first solid only: without it there's no collision model.
+			if (vc && (vc->solidCount == 0 || vc->solidCount > 64 || !vc->solids || !vc->solids[0]))
 			{
 				vc = nullptr;
 			}
@@ -123,28 +123,12 @@ namespace BSPProps
 
 	bool Init(IGameConfig *gc, char *err, size_t errLen)
 	{
-		if (!GameDataKeys::Read(gc,
-								{{"surfacedata_maxspeedfactor", &OFF_SD_MAXSPEED},
-								 {"surfacedata_jumpfactor", &OFF_SD_JUMP},
-								 {"surfacedata_material", &OFF_SD_MATERIAL},
-								 {"surfacedata_climbable", &OFF_SD_CLIMBABLE}},
-								true, err, errLen))
-		{
-			return false;
-		}
-
-		// Runtime prop-hull path (enginetrace + staticpropmgr) handles autocombine maps.
-		// Vcollide path (modelinfo + physcollision) is the by-name fallback. Succeed if either pair resolved.
-		if (!SweepReady() && !Ready())
-		{
-			std::snprintf(err, errLen,
-						  "no interfaces resolved (modelinfo=%d physcollision=%d "
-						  "enginetrace=%d staticpropmgr=%d)",
-						  EngineIfaces::ModelInfo() != nullptr, EngineIfaces::PhysCollision() != nullptr, EngineIfaces::EngineTrace() != nullptr,
-						  EngineIfaces::StaticPropMgr() != nullptr);
-			return false;
-		}
-		return true;
+		return GameDataKeys::Read(gc,
+								  {{"surfacedata_maxspeedfactor", &OFF_SD_MAXSPEED},
+								   {"surfacedata_jumpfactor", &OFF_SD_JUMP},
+								   {"surfacedata_material", &OFF_SD_MATERIAL},
+								   {"surfacedata_climbable", &OFF_SD_CLIMBABLE}},
+								  true, err, errLen);
 	}
 
 	bool Ready()
@@ -212,10 +196,10 @@ namespace BSPProps
 	{
 		friction = elasticity = density = thickness = dampening = 0.0f;
 		maxSpeedFactor = jumpFactor = 0.0f;
-		material = 0;
+		material = -1;
 		climbable = false;
 		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
-		if (!sp || idx < 0 || idx >= sp->SurfacePropCount())
+		if (!sp || idx < 0 || idx >= sp->SurfacePropCount() || OFF_SD_MAXSPEED < 0 || OFF_SD_JUMP < 0 || OFF_SD_MATERIAL < 0 || OFF_SD_CLIMBABLE < 0)
 		{
 			return false;
 		}
@@ -260,6 +244,20 @@ namespace BSPProps
 			outNormal[0] = outNormal[1] = outNormal[2] = 0.0f;
 		}
 
+		void InitBoxRay(Ray_t &ray, const float start[3], const float end[3], const float mins[3], const float maxs[3])
+		{
+			ray.Init(Vector(start[0], start[1], start[2]), Vector(end[0], end[1], end[2]), Vector(mins[0], mins[1], mins[2]),
+					 Vector(maxs[0], maxs[1], maxs[2]));
+		}
+
+		// The trace hit an entity other than the world or a static prop.
+		bool HitsEntity(const CGameTrace &tr)
+		{
+			IHandleEntity *ent = reinterpret_cast<IHandleEntity *>(tr.m_pEnt);
+			return ent && ent->GetRefEHandle().GetEntryIndex() != 0
+				   && !(EngineIfaces::StaticPropMgr() && EngineIfaces::StaticPropMgr()->IsStaticProp(ent));
+		}
+
 		void SetHit(const CGameTrace &tr, float &outFraction, float outEndPos[3], float outNormal[3])
 		{
 			outFraction = tr.fraction;
@@ -272,8 +270,8 @@ namespace BSPProps
 		}
 	} // namespace
 
-	int HullSweep(const float start[3], const float end[3], const float mins[3], const float maxs[3], float refZ, float &outFraction,
-				  float outEndPos[3], float outNormal[3], bool &outStartSolid)
+	int RtTraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], float refZ, float &outFraction,
+					float outEndPos[3], float outNormal[3], bool &outStartSolid)
 	{
 		SetMiss(end, outFraction, outEndPos, outNormal);
 		outStartSolid = false;
@@ -281,11 +279,6 @@ namespace BSPProps
 		{
 			return -1;
 		}
-
-		Vector vstart(start[0], start[1], start[2]);
-		Vector vend(end[0], end[1], end[2]);
-		Vector vmins(mins[0], mins[1], mins[2]);
-		Vector vmaxs(maxs[0], maxs[1], maxs[2]);
 
 		// Swept-hull AABB: every static prop the moving box could touch.
 		Vector boxMin, boxMax;
@@ -305,10 +298,10 @@ namespace BSPProps
 		}
 
 		Ray_t ray;
-		ray.Init(vstart, vend, vmins, vmaxs);
+		InitBoxRay(ray, start, end, mins, maxs);
 
 		// Each prop is clipped independently, so the box can contact several.
-		// Pick the contact whose surface (endpos.z + maxs.z) is NEAREST refZ, not the lowest.
+		// Pick the contact whose hull top (endpos.z + maxs.z) is NEAREST refZ, not the lowest.
 		float bestDelta = 1.0e30f;
 		bool haveHit = false;
 		for (int i = 0; i < props.Count(); ++i)
@@ -356,7 +349,7 @@ namespace BSPProps
 		outPlaneDist = 0.0f;
 		outSurfaceProps = 0;
 		outSurfaceFlags = 0;
-		outHitType = 0;
+		outHitType = HIT_NONE;
 		if (outSurfName && surfNameLen > 0)
 		{
 			outSurfName[0] = '\0';
@@ -367,12 +360,8 @@ namespace BSPProps
 			return -1;
 		}
 
-		Vector vstart(start[0], start[1], start[2]);
-		Vector vend(end[0], end[1], end[2]);
-		Vector vmins(mins[0], mins[1], mins[2]);
-		Vector vmaxs(maxs[0], maxs[1], maxs[2]);
 		Ray_t ray;
-		ray.Init(vstart, vend, vmins, vmaxs);
+		InitBoxRay(ray, start, end, mins, maxs);
 
 		CGameTrace tr;
 		tr.fraction = 1.0f;
@@ -403,15 +392,17 @@ namespace BSPProps
 		{
 			if (tr.dispFlags != 0)
 			{
-				outHitType = 2; // displacement
+				outHitType = HIT_DISP;
 			}
-			else if (tr.surface.name && std::strcmp(tr.surface.name, "**studio**") == 0)
+			// Every vphysics hit names its surface "**studio**", a vphysics brush entity's too: by the entity hit,
+			// which for a static prop is the world (entity 0).
+			else if (tr.surface.name && std::strcmp(tr.surface.name, "**studio**") == 0 && !HitsEntity(tr))
 			{
-				outHitType = 3; // static prop
+				outHitType = HIT_PROP;
 			}
 			else
 			{
-				outHitType = 1; // world brush or brush-model entity
+				outHitType = HIT_BRUSH;
 			}
 		}
 
@@ -438,15 +429,14 @@ namespace BSPProps
 				return -1;
 			}
 			Ray_t ray;
-			ray.Init(Vector(start[0], start[1], start[2]), Vector(end[0], end[1], end[2]), Vector(mins[0], mins[1], mins[2]),
-					 Vector(maxs[0], maxs[1], maxs[2]));
+			InitBoxRay(ray, start, end, mins, maxs);
 			CGameTrace tr;
 			tr.fraction = 1.0f;
 			tr.startsolid = false;
 			tr.allsolid = false;
-			EngineIfaces::EngineTrace()->ClipRayToCollideable(ray, MASK_SOLID, c, &tr);
+			EngineIfaces::EngineTrace()->ClipRayToCollideable(ray, MASK_PLAYERSOLID, c, &tr);
 			outStartSolid = tr.startsolid;
-			if (tr.fraction >= 1.0f)
+			if (tr.fraction >= 1.0f && !tr.startsolid)
 			{
 				return 0;
 			}
@@ -477,18 +467,13 @@ namespace BSPProps
 		Vector vorg(po[0], po[1], po[2]);
 		QAngle vang(pa[0], pa[1], pa[2]); // QAngle(pitch, yaw, roll)
 
-		// The engine traces the first solid only.
-		if (!vc->solids[0])
-		{
-			return 0;
-		}
 		CGameTrace tr;
 		tr.fraction = 1.0f;
 		tr.startsolid = false;
 		tr.allsolid = false;
 		EngineIfaces::PhysCollision()->TraceBox(vstart, vend, vmins, vmaxs, vc->solids[0], vorg, vang, &tr);
 		outStartSolid = tr.startsolid;
-		if (tr.fraction >= 1.0f)
+		if (tr.fraction >= 1.0f && !tr.startsolid)
 		{
 			return 0;
 		}
@@ -537,7 +522,7 @@ namespace BSPProps
 		return g_rtPropCount;
 	}
 
-	ICollideable *StaticProp(int idx)
+	ICollideable *RtProp(int idx)
 	{
 		if (!EngineIfaces::StaticPropMgr() || idx < 0 || idx >= RtCount())
 		{
@@ -570,7 +555,7 @@ namespace BSPProps
 
 	bool RtBounds(int idx, float outMins[3], float outMaxs[3])
 	{
-		ICollideable *c = StaticProp(idx);
+		ICollideable *c = RtProp(idx);
 		if (!c)
 		{
 			return false;
@@ -588,7 +573,7 @@ namespace BSPProps
 
 	bool RtOrigin(int idx, float out[3])
 	{
-		ICollideable *c = StaticProp(idx);
+		ICollideable *c = RtProp(idx);
 		if (!c)
 		{
 			return false;
@@ -602,7 +587,7 @@ namespace BSPProps
 
 	bool RtAngles(int idx, float out[3])
 	{
-		ICollideable *c = StaticProp(idx);
+		ICollideable *c = RtProp(idx);
 		if (!c)
 		{
 			return false;
@@ -616,14 +601,14 @@ namespace BSPProps
 
 	int RtSolid(int idx)
 	{
-		ICollideable *c = StaticProp(idx);
+		ICollideable *c = RtProp(idx);
 		return c ? (int)c->GetSolid() : -1;
 	}
 
 	int RtSolidFlags(int idx)
 	{
-		ICollideable *c = StaticProp(idx);
-		return c ? c->GetSolidFlags() : -1;
+		ICollideable *c = RtProp(idx);
+		return c ? c->GetSolidFlags() : 0;
 	}
 
 	int RtModelName(int idx, char *buf, int maxlen)
@@ -633,7 +618,7 @@ namespace BSPProps
 			return 0;
 		}
 		buf[0] = '\0';
-		ICollideable *c = StaticProp(idx);
+		ICollideable *c = RtProp(idx);
 		if (!c || !EngineIfaces::ModelInfo())
 		{
 			return 0;
@@ -651,16 +636,14 @@ namespace BSPProps
 		return BSPUtil::CopyString(buf, maxlen, name);
 	}
 
-	int PropAtRay(const float start[3], const float end[3])
+	int RtAtRay(const float start[3], const float end[3])
 	{
 		if (!EngineIfaces::EngineTrace() || !EngineIfaces::StaticPropMgr())
 		{
 			return -1;
 		}
-		Vector vstart(start[0], start[1], start[2]);
-		Vector vend(end[0], end[1], end[2]);
 		Ray_t ray;
-		ray.Init(vstart, vend);
+		ray.Init(Vector(start[0], start[1], start[2]), Vector(end[0], end[1], end[2]));
 
 		// Trace world + static props to find where (and whether) a prop is hit.
 		WorldPropsFilter filter;
@@ -691,7 +674,7 @@ namespace BSPProps
 			CGameTrace ct;
 			ct.fraction = 1.0f;
 			EngineIfaces::EngineTrace()->ClipRayToCollideable(ray, MASK_SOLID, c, &ct);
-			if (ct.fraction < bestFrac)
+			if ((ct.fraction < 1.0f || ct.startsolid) && ct.fraction < bestFrac)
 			{
 				bestFrac = ct.fraction;
 				best = c;
@@ -728,8 +711,12 @@ namespace BSPProps
 	void CollisionMesh(ICollideable *c, std::vector<float> &mesh)
 	{
 		mesh.clear();
-		const matrix3x4_t &xform = c->CollisionToWorldTransform();
 		SolidType_t solid = c->GetSolid();
+		if (solid == SOLID_NONE)
+		{
+			return; // nothing collides with it
+		}
+		const matrix3x4_t &xform = c->CollisionToWorldTransform();
 		const Vector &mn = c->OBBMins();
 		const Vector &mx = c->OBBMaxs();
 		Vector w[8];
@@ -742,14 +729,16 @@ namespace BSPProps
 				w[i].Init(o.x + ((i & 1) ? mx.x : mn.x), o.y + ((i & 2) ? mx.y : mn.y), o.z + ((i & 4) ? mx.z : mn.z));
 			}
 		}
-		else
+		else if (solid == SOLID_VPHYSICS || solid == SOLID_BSP)
 		{
+			// SOLID_OBB and SOLID_OBB_YAW are their OBB, whatever model they have.
 			const model_t *model = c->GetCollisionModel();
 			vcollide_t *vc = (model && EngineIfaces::ModelInfo()) ? EngineIfaces::ModelInfo()->GetVCollide(model) : nullptr;
-			if (vc && vc->solidCount > 0 && vc->solids && vc->solids[0] && EngineIfaces::PhysCollision())
+			// Without its scale the mesh would be wrong for a scaled prop: none, as for no vcollide.
+			float scale = vc ? EngineIfaces::CollisionScale(c) : NAN;
+			if (vc && vc->solidCount > 0 && vc->solids && vc->solids[0] && EngineIfaces::PhysCollision() && !std::isnan(scale))
 			{
 				// The engine traces the first solid only; a scale of 0 or less means unscaled.
-				float scale = EngineIfaces::CollisionScale(c);
 				if (scale <= 0.0f)
 				{
 					scale = 1.0f;
@@ -768,12 +757,11 @@ namespace BSPProps
 				{
 					EngineIfaces::PhysCollision()->DestroyDebugMesh(n, verts);
 				}
-				return;
 			}
-			if (solid == SOLID_VPHYSICS)
-			{
-				return;
-			}
+			return;
+		}
+		else
+		{
 			for (int i = 0; i < 8; ++i)
 			{
 				Vector l((i & 1) ? mx.x : mn.x, (i & 2) ? mx.y : mn.y, (i & 4) ? mx.z : mn.z);
@@ -800,7 +788,7 @@ namespace BSPProps
 			{
 				return &it->second;
 			}
-			ICollideable *c = StaticProp(idx);
+			ICollideable *c = RtProp(idx);
 			if (!c)
 			{
 				return nullptr;
@@ -812,13 +800,13 @@ namespace BSPProps
 
 	} // namespace
 
-	int TriCount(int idx)
+	int RtTriCount(int idx)
 	{
 		const std::vector<float> *m = GetPropMesh(idx);
-		return m ? (int)(m->size() / 9) : 0;
+		return m ? (int)(m->size() / 9) : -1;
 	}
 
-	bool Triangle(int idx, int triIdx, float v0[3], float v1[3], float v2[3])
+	bool RtTri(int idx, int triIdx, float v0[3], float v1[3], float v2[3])
 	{
 		const std::vector<float> *m = GetPropMesh(idx);
 		if (!m)
@@ -842,17 +830,20 @@ namespace BSPProps
 		return true;
 	}
 
-	float NearestTri(const float pos[3], float maxDist, int &outPropIdx, float outNormal[3], float v0[3], float v1[3], float v2[3])
+	float RtNearestTri(const float pos[3], float maxDist, int &outPropIdx, float outNormal[3], float v0[3], float v1[3], float v2[3])
 	{
 		outPropIdx = -1;
-		if (!EngineIfaces::StaticPropMgr() || !EngineIfaces::PhysCollision())
+		for (float *v : {outNormal, v0, v1, v2})
+		{
+			v[0] = v[1] = v[2] = 0.0f;
+		}
+		if (!EngineIfaces::StaticPropMgr())
 		{
 			return -1.0f;
 		}
-		Vector p(pos[0], pos[1], pos[2]);
 		const BSPUtil::Vec3 pv = {pos[0], pos[1], pos[2]};
-		Vector bmin(p.x - maxDist, p.y - maxDist, p.z - maxDist);
-		Vector bmax(p.x + maxDist, p.y + maxDist, p.z + maxDist);
+		Vector bmin(pos[0] - maxDist, pos[1] - maxDist, pos[2] - maxDist);
+		Vector bmax(pos[0] + maxDist, pos[1] + maxDist, pos[2] + maxDist);
 		CUtlVector<ICollideable *> cands;
 		EngineIfaces::StaticPropMgr()->GetAllStaticPropsInAABB(bmin, bmax, &cands);
 		if (cands.Count() == 0)
@@ -862,8 +853,7 @@ namespace BSPProps
 		EnsureCollMap();
 
 		float bestSq = maxDist * maxDist;
-		bool found = false;
-		Vector ba, bb, bc;
+		const float *best = nullptr; // into g_meshCache, whose entries stay put as later props are added
 		for (int ci = 0; ci < cands.Count(); ++ci)
 		{
 			auto it = g_collToIndex.find(cands[ci]);
@@ -880,33 +870,26 @@ namespace BSPProps
 			for (size_t t = 0; t < triN; ++t)
 			{
 				const float *q = &(*m)[t * 9];
-				Vector a(q[0], q[1], q[2]), b(q[3], q[4], q[5]), c(q[6], q[7], q[8]);
 				float d2 = BSPUtil::DistSqToTri(pv, {q[0], q[1], q[2]}, {q[3], q[4], q[5]}, {q[6], q[7], q[8]});
 				if (d2 < bestSq)
 				{
 					bestSq = d2;
-					found = true;
+					best = q;
 					outPropIdx = it->second;
-					ba = a;
-					bb = b;
-					bc = c;
 				}
 			}
 		}
-		if (!found)
+		if (!best)
 		{
 			return -1.0f;
 		}
-		v0[0] = ba.x;
-		v0[1] = ba.y;
-		v0[2] = ba.z;
-		v1[0] = bb.x;
-		v1[1] = bb.y;
-		v1[2] = bb.z;
-		v2[0] = bc.x;
-		v2[1] = bc.y;
-		v2[2] = bc.z;
-		BSPUtil::Vec3 n = BSPUtil::TriNormal({ba.x, ba.y, ba.z}, {bb.x, bb.y, bb.z}, {bc.x, bc.y, bc.z});
+		for (int k = 0; k < 3; ++k)
+		{
+			v0[k] = best[k];
+			v1[k] = best[3 + k];
+			v2[k] = best[6 + k];
+		}
+		BSPUtil::Vec3 n = BSPUtil::TriNormal({v0[0], v0[1], v0[2]}, {v1[0], v1[1], v1[2]}, {v2[0], v2[1], v2[2]});
 		outNormal[0] = n.x;
 		outNormal[1] = n.y;
 		outNormal[2] = n.z;

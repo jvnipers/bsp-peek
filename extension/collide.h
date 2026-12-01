@@ -1,4 +1,5 @@
-#pragma once
+#ifndef _INCLUDE_BSPPEEK_COLLIDE_H_
+#define _INCLUDE_BSPPEEK_COLLIDE_H_
 
 #include <cstdint>
 #include <vector>
@@ -8,9 +9,10 @@
 namespace collide
 {
 	constexpr float DIST_EPSILON = 0.03125f;
-	constexpr uint16_t NULL_SURFACE = 0xFFFF;
 	// sv_stepsize's default: the seam tests and BSP_SeamOrder assume it.
 	constexpr float STEP_SIZE = 18.0f;
+	// sqrt(3) * sv_maxvelocity's 3500: sv_maxvelocity clamps per axis, so the fastest a player moves.
+	constexpr float SPEED_MAX = 6062.0f;
 
 	struct Plane
 	{
@@ -21,7 +23,6 @@ namespace collide
 	struct Side
 	{
 		const Plane *plane;
-		uint16_t surfaceIndex;
 		uint8_t bevel;
 	};
 
@@ -36,18 +37,14 @@ namespace collide
 		bool isPoint;
 	};
 
-	// worldSurfaceIndex is written separately from surface and can disagree with it.
+	// The engine's trace minus what nothing here reads (surface, contents).
 	struct Trace
 	{
 		Plane plane;
 		float fraction;
 		float fractionLeftSolid;
-		int contents;
 		bool allSolid;
 		bool startSolid;
-		bool dispHit;
-		uint16_t surface;
-		uint16_t worldSurfaceIndex;
 	};
 
 	// Ray_t::Init plus CM_BoxTraceAgainstLeafList's TraceInfo_t setup.
@@ -56,13 +53,13 @@ namespace collide
 	void ClearTrace(Trace &tr);
 
 	// CM_ClipBoxToBrush<false>
-	void ClipBoxToBrush(const Ray &ray, Trace &tr, const Side *sides, int numSides, int contents);
+	void ClipBoxToBrush(const Ray &ray, Trace &tr, const Side *sides, int numSides);
 
 	// CM_ClipBoxToBrush<true>
-	void ClipRayToBrush(const Ray &ray, Trace &tr, const Side *sides, int numSides, int contents);
+	void ClipRayToBrush(const Ray &ray, Trace &tr, const Side *sides, int numSides);
 
-	// IntersectRayWithBoxBrush. surfaces in -X, -Y, -Z, +X, +Y, +Z order.
-	bool ClipBoxToBoxBrush(const Ray &ray, Trace &tr, const float mins[3], const float maxs[3], const uint16_t surfaces[6], int contents);
+	// IntersectRayWithBoxBrush
+	void ClipBoxToBoxBrush(const Ray &ray, Trace &tr, const float mins[3], const float maxs[3]);
 
 	// A negative child is leaf -1 - child.
 	struct Node
@@ -73,18 +70,8 @@ namespace collide
 
 	struct Leaf
 	{
-		int contents;
 		uint16_t firstLeafBrush;
 		uint16_t numLeafBrushes;
-		uint16_t firstLeafDisp;
-		uint16_t numLeafDisps;
-	};
-
-	struct DispBounds
-	{
-		float mins[3];
-		float maxs[3];
-		int counter;
 	};
 
 	struct Bsp
@@ -93,23 +80,10 @@ namespace collide
 		const Leaf *leafs;
 		const uint16_t *leafBrushes;
 		int numBrushes;
-		const uint16_t *leafDisps;
-		const DispBounds *disps;
-		int numDispCounters;
 	};
 
-	struct TraceList
-	{
-		float mins[3];
-		float maxs[3];
-		std::vector<int> leafs;
-		std::vector<uint16_t> brushes;
-		std::vector<uint16_t> disps;
-		bool foundNonSolidLeaf;
-	};
-
-	// SetupLeafAndEntityListBox's world part: player movement clips brushes in this order.
-	void BuildTraceList(const Bsp &bsp, const float boxMins[3], const float boxMaxs[3], TraceList &out);
+	// SetupLeafAndEntityListBox's world brushes: player movement clips them in this order.
+	void BuildTraceList(const Bsp &bsp, const float boxMins[3], const float boxMaxs[3], std::vector<uint16_t> &brushes);
 
 	// SetupMovementBounds. Always the standing hull, even when ducked.
 	void MovementListBox(const float origin[3], const float velocity[3], float maxspeed, float frametime, float stepsize, float boxMins[3],
@@ -130,7 +104,7 @@ namespace collide
 		float along[3];
 		float alongMin, alongMax;
 		float maxspeed, frametime, stepsize;
-		float speedMax; // sv_maxvelocity clamps per axis, so up to sqrt(3) * 3500
+		float speedMax; // up to SPEED_MAX
 		uint16_t lower, upper;
 	};
 
@@ -144,3 +118,5 @@ namespace collide
 	// Every order the movement list can put lower and upper in, over the query's positions and speeds.
 	void SeamOrders(const Bsp &bsp, const SeamOrderQuery &query, std::vector<SeamOrderCell> &out);
 } // namespace collide
+
+#endif

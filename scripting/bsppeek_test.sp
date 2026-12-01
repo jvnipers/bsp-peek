@@ -30,7 +30,7 @@ public Plugin myinfo =
 {
     name        = "BSP-Peek Test plugin",
     author      = "jvnipers",
-    description = "Exercises every bsppeek native",
+    description = "Exercises the bsppeek natives (the header lists the ones it skips)",
     version     = "1.0",
     url         = "https://github.com/jvnipers/bsp-peek"
 };
@@ -98,7 +98,7 @@ public void OnPluginStart()
 public void OnMapStart()
 {
     if (BSPPeek_Available())
-        BSP_RebuildCacheAsync();
+        BSP_RebuildCache();
 }
 
 public Action Cmd_All(int client, int args)
@@ -196,9 +196,11 @@ void Section_Info()
 
     int st = BSP_SelfTest();
     P("SelfTest           : 0x%02X  [BSPData=%d leaf/node=%d boxbrush=%d vis=%d dispRdr=%d props=%d disk=%d]",
-      st, !!(st & 0x01), !!(st & 0x02), !!(st & 0x04), !!(st & 0x08), !!(st & 0x10), !!(st & 0x20), !!(st & 0x40));
+      st, !!(st & BSPP_SELFTEST_BRUSHES), !!(st & BSPP_SELFTEST_TREE), !!(st & BSPP_SELFTEST_BOXBRUSHES), !!(st & BSPP_SELFTEST_VIS),
+      !!(st & BSPP_SELFTEST_DISP), !!(st & BSPP_SELFTEST_PROPS), !!(st & BSPP_SELFTEST_LUMPS));
 
-    int ver = BSP_EngineBuild(buf, sizeof buf);
+    int ver;
+    BSP_EngineBuild(buf, sizeof buf, ver);
     P("EngineBuild        : %d  (%s)", ver, buf);
 
     Hdr("COUNTS");
@@ -229,15 +231,14 @@ void Section_Info()
 
     // Cache (synchronous rebuild, blocks the server briefly)
     P("RebuildCache       : %d brushes", BSP_RebuildCache());
-    P("CacheIsBuilding    : %d", BSP_CacheIsBuilding());
 
     Hdr("BSP FILE LUMPS");
-    P("BSPVersion=%d Revision=%d HasLighting=%d", BSP_BSPVersion(), BSP_BSPRevision(), BSP_HasLighting());
+    P("BSPVersion=%d Revision=%d HasLighting=%d", BSP_FileVersion(), BSP_MapRevision(), BSP_HasLighting());
     int ofs, len, lv;
     if (BSP_LumpInfo(0, ofs, len, lv))
         P("LumpInfo[0]        : ofs=%d len=%d ver=%d", ofs, len, lv);
-    P("Counts: Verts=%d Edges=%d Surfedges=%d Faces=%d LeafFaces=%d",
-      BSP_VertexCount(), BSP_EdgeCount(), BSP_SurfedgeCount(), BSP_FaceCount(), BSP_LeafFaceCount());
+    P("Counts: Verts=%d Edges=%d Surfedges=%d Faces=%d LeafFaceTable=%d",
+      BSP_VertexCount(), BSP_EdgeCount(), BSP_SurfedgeCount(), BSP_FaceCount(), BSP_LeafFaceTableCount());
     P("Counts: TexInfo=%d TexData=%d Cubemaps=%d Worldlights=%d LeafWater=%d",
       BSP_TexInfoCount(), BSP_TexDataCount(), BSP_CubemapCount(), BSP_WorldlightCount(), BSP_LeafWaterCount());
 
@@ -255,7 +256,7 @@ void Section_Info()
     if (BSP_FaceCount() > 0)
     {
         P("Face[0]            : plane=%d firstEdge=%d numEdges=%d texinfo=%d disp=%d area=%.1f origFace=%d lightOfs=%d",
-          BSP_FacePlaneNum(0), BSP_FaceFirstEdge(0), BSP_FaceEdgeCount(0), BSP_FaceTexInfo(0),
+          BSP_FacePlaneIndex(0), BSP_FaceFirstEdge(0), BSP_FaceEdgeCount(0), BSP_FaceTexInfo(0),
           BSP_FaceDispInfo(0), BSP_FaceArea(0), BSP_FaceOrigFace(0), BSP_FaceLightOfs(0));
         int styles[4];
         BSP_FaceLightStyles(0, styles);
@@ -333,9 +334,11 @@ void Section_Point()
 
     if (leaf >= 0)
     {
-        P("Leaf %d            : contents=0x%X cluster=%d area=%d flags=0x%X dispListStart=%d dispCount=%d",
+        int ld[8];
+        int nd = BSP_LeafDisps(leaf, ld, sizeof ld);
+        P("Leaf %d            : contents=0x%X cluster=%d area=%d flags=0x%X disps=%d first=%d",
           leaf, BSP_LeafContents(leaf), BSP_LeafCluster(leaf), BSP_LeafArea(leaf),
-          BSP_LeafFlags(leaf), BSP_LeafDispListStart(leaf), BSP_LeafDispCount(leaf));
+          BSP_LeafFlags(leaf), nd, nd > 0 ? ld[0] : -1);
         float lmin[3], lmax[3];
         if (BSP_LeafBounds(leaf, lmin, lmax))
             P("Leaf bounds        : (%.0f %.0f %.0f)-(%.0f %.0f %.0f)", lmin[0], lmin[1], lmin[2], lmax[0], lmax[1], lmax[2]);
@@ -384,7 +387,7 @@ void Section_Point()
         float bmin[3], bmax[3];
         int   surf[6];
         BSP_BoxBrushBounds(0, bmin, bmax);
-        BSP_BoxBrushSurfaceIndex(0, surf);
+        BSP_BoxBrushTexData(0, surf);
         P("BoxBrush[0]        : (%.0f %.0f %.0f)-(%.0f %.0f %.0f) orig=%d contents=0x%X surf={%d,%d,%d,%d,%d,%d}",
           bmin[0], bmin[1], bmin[2], bmax[0], bmax[1], bmax[2],
           BSP_BoxBrushOriginalBrush(0), BSP_BoxBrushContents(0),
@@ -436,12 +439,12 @@ void Section_Brush(int b)
         BSP_BrushSideMaterial(b, 0, mat, sizeof mat);
         P("Side0 material     : %s", mat);
 
-        float verts[32][3];
-        int   nv = BSP_BrushSideWinding(b, 0, verts, sizeof verts);
+        float verts[32 * 3];
+        int   nv = BSP_BrushSideWinding(b, 0, verts, 32);
         P("Side0 winding      : %d verts%s", nv, nv > 0 ? "" : " (box-optimized? use BoxBrushBounds)");
-        if (nv > 0)
-            P("Side0 vert0/last   : (%.2f %.2f %.2f) (%.2f %.2f %.2f)", verts[0][0], verts[0][1], verts[0][2],
-              verts[nv - 1][0], verts[nv - 1][1], verts[nv - 1][2]);
+        if (nv > 0 && nv <= 32)
+            P("Side0 vert0/last   : (%.2f %.2f %.2f) (%.2f %.2f %.2f)", verts[0], verts[1], verts[2],
+              verts[3 * nv - 3], verts[3 * nv - 2], verts[3 * nv - 1]);
     }
 
     // Geometry / collision
@@ -457,14 +460,15 @@ void Section_Brush(int b)
     // Clip a small box straight down through the brush center
     float start[3], end[3], bmin[3], bmax[3], frac, hn[3];
     bool  ss;
+    float ep[3];
     start    = c;
     start[2] = maxs[2] + 64.0;
     end      = c;
     end[2]   = mins[2] - 64.0;
     bmin     = view_as<float>({ -16.0, -16.0, 0.0 });
     bmax     = view_as<float>({ 16.0, 16.0, 72.0 });
-    int hit  = BSP_BrushClipBox(b, start, end, bmin, bmax, frac, hn, ss);
-    P("BrushClipBox       : %d frac=%.3f normal=(%.2f %.2f %.2f) startSolid=%d", hit, frac, hn[0], hn[1], hn[2], ss);
+    int hit  = BSP_BrushClipBox(b, start, end, bmin, bmax, frac, ep, hn, ss);
+    P("BrushClipBox       : %d frac=%.3f endz=%.2f normal=(%.2f %.2f %.2f) startSolid=%d", hit, frac, ep[2], hn[0], hn[1], hn[2], ss);
 }
 
 void Section_Disp()
@@ -476,20 +480,16 @@ void Section_Disp()
     P("DispReady=%d DispCount=%d DispDiskCount=%d", BSP_DispReady(), BSP_DispCount(), BSP_DispDiskCount());
 
     // Unified XY queries
-    P("DispHeightAt(xy)   : %.2f", BSP_DispHeightAt(pos[0], pos[1]));
-    int di;
-    P("DispHeightAtDebug  : %.2f (idx=%d)", BSP_DispHeightAtDebug(pos[0], pos[1], di), di);
+    int   di;
     float dn[3];
-    P("DispSurfaceNormalAt: %.2f normal=(%.2f %.2f %.2f)", BSP_DispSurfaceNormalAt(pos[0], pos[1], dn), dn[0], dn[1], dn[2]);
-    P("DispIsPointOnDisp  : %d", BSP_DispIsPointOnDisp(pos[0], pos[1]));
+    P("DispHeightAt(xy)   : %.2f (idx=%d) normal=(%.2f %.2f %.2f)", BSP_DispHeightAt(pos[0], pos[1], di, dn), di, dn[0], dn[1], dn[2]);
+    P("IsOnDisp           : %d", BSP_IsOnDisp(pos[0], pos[1]));
     float multi[8];
     P("DispHeightAtMulti  : %d hits", BSP_DispHeightAtMulti(pos[0], pos[1], multi, sizeof multi));
-    P("DispDistToSurface  : %.2f", BSP_DispDistToSurface(pos, 128.0));
-    P("DispTreeIndexAt    : %d", BSP_DispTreeIndexAt(pos, 128.0));
-
     float tn[3], v0[3], v1[3], v2[3];
-    float dist = BSP_DispNearestTri(pos, 256.0, tn, v0, v1, v2);
-    P("DispNearestTri     : dist=%.2f normal=(%.2f %.2f %.2f)", dist, tn[0], tn[1], tn[2]);
+    int   ndi;
+    float dist = BSP_DispNearestTri(pos, 256.0, ndi, tn, v0, v1, v2);
+    P("DispNearestTri     : dist=%.2f idx=%d normal=(%.2f %.2f %.2f) dist128=%.2f", dist, ndi, tn[0], tn[1], tn[2], BSP_DispNearestTri(pos, 128.0));
 
     // Engine accessors on tree 0
     if (BSP_DispCount() > 0)
@@ -506,6 +506,9 @@ void Section_Disp()
         float dv[3];
         if (BSP_DispVert(0, 0, dv))
             P("DispTree[0] vert0  : (%.1f %.1f %.1f)", dv[0], dv[1], dv[2]);
+        float t0[3], t1[3], t2[3];
+        if (BSP_DispTri(0, 0, t0, t1, t2))
+            P("DispTree[0] tri0   : (%.1f %.1f %.1f) (%.1f %.1f %.1f) (%.1f %.1f %.1f)", t0[0], t0[1], t0[2], t1[0], t1[1], t1[2], t2[0], t2[1], t2[2]);
     }
     if (BSP_DispDiskCount() > 0)
     {
@@ -575,7 +578,7 @@ void Section_Props()
         hmin = view_as<float>({ -16.0, -16.0, 0.0 });
         hmax = view_as<float>({ 16.0, 16.0, 72.0 });
         P("StaticPropTraceHull: %d", BSP_StaticPropTraceHull(0, st, en, hmin, hmax, frac, ep, hn, ss));
-        P("StaticPropHullSweep: %d", BSP_RtStaticPropHullSweep(st, en, hmin, hmax, ro[2], frac, ep, hn, ss));
+        P("RtStaticPropTraceHull: %d", BSP_RtStaticPropTraceHull(st, en, hmin, hmax, ro[2], frac, ep, hn, ss));
     }
 
     // Nearest tri across all props near the query point
@@ -627,7 +630,7 @@ void Section_Trace()
     int   contents, dispFlags, sprops, sflags, htype;
     char  sname[128];
 
-    int   r = BSP_TraceHull(start, end, mins, maxs, BSPP_MASK_PLAYERCOLLIDE, true,
+    int   r = BSP_TraceHull(start, end, mins, maxs, BSPP_MASK_PLAYERSOLID, true,
                             frac, ep, n, ss, allSolid, contents, dispFlags, pd, sprops, sflags, htype, sname, sizeof sname);
 
     P("TraceHull          : ret=%d frac=%.3f hitType=%d", r, frac, htype);
@@ -658,11 +661,11 @@ void Section_Ents()
 {
     Hdr("ENTITIES");
     int n = BSP_EntityCount();
-    P("EntityCount=%d EntityRawLen=%d", n, BSP_EntityRawLen());
+    P("EntityCount=%d EntityLumpLen=%d", n, BSP_EntityLump("", 0));
 
     // Raw text length sanity (don't dump the whole thing)
     char raw[64];
-    int  copied = BSP_EntityRawCopy(raw, sizeof raw);
+    int  copied = BSP_EntityLump(raw, sizeof raw);
     P("RawCopy(64)        : %d bytes, head=\"%s\"", copied, raw);
 
     // First few classnames

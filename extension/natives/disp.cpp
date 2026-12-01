@@ -1,82 +1,54 @@
 #include "natives.h"
 #include "bsp_disp.h"
-#include "bsp_util.h"
 
-// Displacement queries (engine-first, disk fallback)
-cell_t N_DispHeightAt(IPluginContext *, const cell_t *params)
+// Displacement queries (engine-first, disk fallback: the disk meshes need the lumps)
+cell_t N_DispHeightAt(IPluginContext *pCtx, const cell_t *params)
 {
-	EnsureDispLoaded();
-	return sp_ftoc(BSPDisp::HeightAt(sp_ctof(params[1]), sp_ctof(params[2])));
-}
-
-cell_t N_DispHeightAtDebug(IPluginContext *pCtx, const cell_t *params)
-{
-	EnsureDispLoaded();
+	float x, y;
+	if (!FiniteFloat(pCtx, params[1], "x", x) || !FiniteFloat(pCtx, params[2], "y", y))
+	{
+		return 0;
+	}
 	int idx = -1;
-	float z = BSPDisp::HeightAt(sp_ctof(params[1]), sp_ctof(params[2]), &idx);
-	*phys(pCtx, params[3]) = idx;
-	return sp_ftoc(z);
-}
-
-cell_t N_DispSurfaceNormalAt(IPluginContext *pCtx, const cell_t *params)
-{
-	EnsureDispLoaded();
 	float normal[3];
-	float z = BSPDisp::SurfaceNormalAt(sp_ctof(params[1]), sp_ctof(params[2]), normal);
-	float3_to_cell(pCtx, params[3], normal);
+	float z = BSPDisp::HeightAt(x, y, &idx, normal);
+	*Phys(pCtx, params[3]) = idx;
+	Float3ToCell(pCtx, params[4], normal);
 	return sp_ftoc(z);
-}
-
-cell_t N_DispIsPointOnDisp(IPluginContext *, const cell_t *params)
-{
-	EnsureDispLoaded();
-	return BSPDisp::HeightAt(sp_ctof(params[1]), sp_ctof(params[2])) > BSPUtil::kNoHit ? 1 : 0;
-}
-
-cell_t N_DispDistToSurface(IPluginContext *pCtx, const cell_t *params)
-{
-	EnsureDispLoaded();
-	float pos[3];
-	cell_to_float3(pCtx, params[1], pos);
-	return sp_ftoc(BSPDisp::NearestTri(pos, max_dist(params[2]), nullptr, nullptr, nullptr, nullptr, nullptr));
-}
-
-cell_t N_DispTreeIndexAt(IPluginContext *pCtx, const cell_t *params)
-{
-	EnsureDispLoaded();
-	float pos[3];
-	cell_to_float3(pCtx, params[1], pos);
-	int idx = -1;
-	BSPDisp::NearestTri(pos, max_dist(params[2]), &idx, nullptr, nullptr, nullptr, nullptr);
-	return idx;
 }
 
 cell_t N_DispNearestTri(IPluginContext *pCtx, const cell_t *params)
 {
-	EnsureDispLoaded();
 	float pos[3], normal[3], v0[3], v1[3], v2[3];
-	cell_to_float3(pCtx, params[1], pos);
-	float d = BSPDisp::NearestTri(pos, max_dist(params[2]), nullptr, normal, v0, v1, v2);
-	float3_to_cell(pCtx, params[3], normal);
-	float3_to_cell(pCtx, params[4], v0);
-	float3_to_cell(pCtx, params[5], v1);
-	float3_to_cell(pCtx, params[6], v2);
+	if (!FiniteFloat3(pCtx, params[1], "pos", pos))
+	{
+		return 0;
+	}
+	int idx = -1;
+	float d = BSPDisp::NearestTri(pos, MaxDist(params[2]), &idx, normal, v0, v1, v2);
+	*Phys(pCtx, params[3]) = idx;
+	Float3ToCell(pCtx, params[4], normal);
+	Float3ToCell(pCtx, params[5], v0);
+	Float3ToCell(pCtx, params[6], v1);
+	Float3ToCell(pCtx, params[7], v2);
 	return sp_ftoc(d);
 }
 
 cell_t N_DispHeightAtMulti(IPluginContext *pCtx, const cell_t *params)
 {
-	EnsureDispLoaded();
 	int max;
-	if (!size_arg(pCtx, params[4], "maxResults", max))
+	if (!SizeArg(pCtx, params[4], "maxHeights", max))
 	{
 		return 0;
 	}
-	const int kMax = 256;
-	float tmp[kMax];
-	int total = BSPDisp::HeightAtMulti(sp_ctof(params[1]), sp_ctof(params[2]), tmp, kMax);
-	array_out(pCtx, params[3], max, tmp, total < kMax ? total : kMax, [](float z) { return sp_ftoc(z); });
-	return total;
+	float x, y;
+	if (!FiniteFloat(pCtx, params[1], "x", x) || !FiniteFloat(pCtx, params[2], "y", y))
+	{
+		return 0;
+	}
+	std::vector<float> zs;
+	BSPDisp::HeightAtMulti(x, y, zs);
+	return ArrayOut(pCtx, params[3], max, zs.data(), (int)zs.size(), [](float z) { return sp_ftoc(z); });
 }
 
 // Displacement - engine accessors
@@ -92,11 +64,7 @@ cell_t N_DispCount(IPluginContext *, const cell_t *)
 
 cell_t N_DispBounds(IPluginContext *pCtx, const cell_t *params)
 {
-	float mins[3], maxs[3];
-	bool ok = BSPDisp::EngineBounds(params[1], mins, maxs);
-	float3_to_cell_ok(pCtx, params[2], mins, ok);
-	float3_to_cell_ok(pCtx, params[3], maxs, ok);
-	return ok ? 1 : 0;
+	return BoundsNative(pCtx, params, BSPDisp::EngineBounds);
 }
 
 cell_t N_DispPower(IPluginContext *, const cell_t *params)
@@ -111,14 +79,14 @@ cell_t N_DispContents(IPluginContext *, const cell_t *params)
 
 cell_t N_DispSurfaceProps(IPluginContext *pCtx, const cell_t *params)
 {
-	int props[5] = {0, 0, 0, 0, 0};
+	int props[5] = {-1, -1, -1, -1, -1};
 	bool ok = BSPDisp::EngineSurfaceProps(params[1], props);
-	cell_t *out = phys(pCtx, params[2]);
+	cell_t *out = Phys(pCtx, params[2]);
 	for (int i = 0; i < 4; ++i)
 	{
 		out[i] = props[i];
 	}
-	*phys(pCtx, params[3]) = props[4];
+	*Phys(pCtx, params[3]) = props[4];
 	return ok ? 1 : 0;
 }
 
@@ -134,39 +102,39 @@ cell_t N_DispTriCount(IPluginContext *, const cell_t *params)
 
 cell_t N_DispVert(IPluginContext *pCtx, const cell_t *params)
 {
-	float pos[3] = {0, 0, 0};
+	float pos[3];
 	bool ok = BSPDisp::EngineVert(params[1], params[2], pos);
-	float3_to_cell(pCtx, params[3], pos);
+	Float3ToCellOk(pCtx, params[3], pos, ok);
+	return ok ? 1 : 0;
+}
+
+cell_t N_DispTri(IPluginContext *pCtx, const cell_t *params)
+{
+	float v[3][3] = {};
+	bool ok = BSPDisp::EngineTri(params[1], params[2], v[0], v[1], v[2]);
+	for (int k = 0; k < 3; ++k)
+	{
+		Float3ToCellOk(pCtx, params[3 + k], v[k], ok);
+	}
 	return ok ? 1 : 0;
 }
 
 // Displacement - disk-only (explicit fallback access)
 cell_t N_DispDiskCount(IPluginContext *, const cell_t *)
 {
-	EnsureDispLoaded();
 	return BSPDisp::DiskCount();
 }
 
 cell_t N_DispDiskBounds(IPluginContext *pCtx, const cell_t *params)
 {
-	EnsureDispLoaded();
-	float mins[3], maxs[3];
-	bool ok = BSPDisp::DiskBounds(params[1], mins, maxs);
-	float3_to_cell_ok(pCtx, params[2], mins, ok);
-	float3_to_cell_ok(pCtx, params[3], maxs, ok);
-	return ok ? 1 : 0;
+	return BoundsNative(pCtx, params, BSPDisp::DiskBounds);
 }
 
 extern const sp_nativeinfo_t g_DispNatives[] = {
 	// Displacement - unified (engine-first, disk fallback)
 	{"BSP_DispHeightAt", N_DispHeightAt},
-	{"BSP_DispHeightAtDebug", N_DispHeightAtDebug},
-	{"BSP_DispSurfaceNormalAt", N_DispSurfaceNormalAt},
-	{"BSP_DispIsPointOnDisp", N_DispIsPointOnDisp},
 	{"BSP_DispHeightAtMulti", N_DispHeightAtMulti},
-	{"BSP_DispDistToSurface", N_DispDistToSurface},
 	{"BSP_DispNearestTri", N_DispNearestTri},
-	{"BSP_DispTreeIndexAt", N_DispTreeIndexAt},
 
 	// Displacement - engine accessors
 	{"BSP_DispReady", N_DispReady},
@@ -178,6 +146,7 @@ extern const sp_nativeinfo_t g_DispNatives[] = {
 	{"BSP_DispVertCount", N_DispVertCount},
 	{"BSP_DispTriCount", N_DispTriCount},
 	{"BSP_DispVert", N_DispVert},
+	{"BSP_DispTri", N_DispTri},
 
 	// Displacement - disk-only
 	{"BSP_DispDiskCount", N_DispDiskCount},

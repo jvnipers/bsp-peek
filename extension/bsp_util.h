@@ -1,6 +1,7 @@
 #ifndef _INCLUDE_BSPPEEK_BSP_UTIL_H_
 #define _INCLUDE_BSPPEEK_BSP_UTIL_H_
 
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +11,12 @@ namespace BSPUtil
 {
 
 	constexpr float kNoHit = -1.0e30f;
+
+	inline std::chrono::steady_clock::time_point Deadline(double seconds)
+	{
+		return std::chrono::steady_clock::now()
+			   + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
+	}
 
 	struct Vec3
 	{
@@ -149,41 +156,18 @@ namespace BSPUtil
 		q[2] = a.z + ab[2] * v + ac[2] * w;
 	}
 
-	// Up to srcMax chars or src's NUL, terminated (maxlen > 0). Returns the chars copied.
+	// src up to srcMax chars or its NUL, cut to fit buf and terminated (maxlen > 0). Returns src's whole length, as snprintf does.
 	inline int CopyString(char *buf, int maxlen, const char *src, size_t srcMax = SIZE_MAX)
 	{
-		int n = 0;
-		while (n < maxlen - 1 && (size_t)n < srcMax && src[n] != '\0')
+		size_t len = 0;
+		while (len < srcMax && src[len] != '\0')
 		{
-			buf[n] = src[n];
-			++n;
+			++len;
 		}
+		size_t n = len < (size_t)maxlen - 1 ? len : (size_t)maxlen - 1;
+		std::memcpy(buf, src, n);
 		buf[n] = '\0';
-		return n;
-	}
-
-	// A PVS row at blob[ofs] (zero byte + run length) into out, up to maxBytes. Returns the bytes written.
-	inline int DecodeVisRow(const uint8_t *blob, int blobLen, int ofs, uint8_t *out, int maxBytes)
-	{
-		int n = 0;
-		while (n < maxBytes && ofs < blobLen)
-		{
-			uint8_t b = blob[ofs++];
-			if (b)
-			{
-				out[n++] = b;
-				continue;
-			}
-			if (ofs >= blobLen)
-			{
-				break;
-			}
-			for (int rep = blob[ofs++]; rep > 0 && n < maxBytes; --rep)
-			{
-				out[n++] = 0;
-			}
-		}
-		return n;
+		return (int)len;
 	}
 
 	// (b - a) x (c - a) normalized, (0, 0, 0) for a degenerate triangle.
@@ -194,6 +178,12 @@ namespace BSPUtil
 		Vec3 n = {uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
 		float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
 		return len > 1e-6f ? Vec3 {n.x / len, n.y / len, n.z / len} : Vec3 {0.0f, 0.0f, 0.0f};
+	}
+
+	// Closed boxes overlap (touching counts).
+	inline bool BoxesOverlap(const float amn[3], const float amx[3], const float bmn[3], const float bmx[3])
+	{
+		return amn[0] <= bmx[0] && amx[0] >= bmn[0] && amn[1] <= bmx[1] && amx[1] >= bmn[1] && amn[2] <= bmx[2] && amx[2] >= bmn[2];
 	}
 
 	inline float DistSqToTri(const Vec3 &p, const Vec3 &a, const Vec3 &b, const Vec3 &c)

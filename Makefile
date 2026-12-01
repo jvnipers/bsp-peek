@@ -4,10 +4,12 @@
 # make release    dist/bsp-peek-<platform>--sm-<SourceMod major.minor>.zip from the builds that exist, as CI's release job packs them
 # make update     SourceMod and Metamod:Source pulled to the head of their branch (the submodules stay on their pins)
 # make format     clang-format -i on extension/ (CLANG_FORMAT, else PATH, else Visual Studio's C++ Clang tools)
+# make plugin     scripting/bsppeek_test.sp against include/ into build/ (SPCOMP, else spcomp64): CI's check that the includes compile
 # Recipes are POSIX sh and GNU make 3.81 (GnuWin32's make on Windows runs them in Git Bash's sh).
 
 SM_BRANCH ?= 1.12-dev
 MMS_BRANCH ?= 1.12-dev
+SPCOMP ?= spcomp64
 # What the build reads of SourceMod, Metamod:Source and each submodule (submodule:path,path), as CI checks them out: only that is fetched.
 SM_PATHS := '/*' '!/*/' /public/ /sourcepawn /hl2sdk-manifests
 MMS_PATHS := '/*' '!/*/' /core/
@@ -24,7 +26,7 @@ else
 PYTHON ?= python3
 endif
 
-.PHONY: all setup update build build-linux build-windows release clean-dist format
+.PHONY: all setup update build build-linux build-windows plugin release clean-dist format
 
 all: setup build release
 
@@ -106,6 +108,10 @@ release: clean-dist
 		rm -rf dist/stage-$$plat; \
 	done; \
 	if [ $$found = 0 ]; then echo "release: no build found, run make build"; exit 1; fi
+
+plugin:
+	mkdir -p build
+	$(SPCOMP) scripting/bsppeek_test.sp -iinclude -obuild/bsppeek_test.smx
 
 clean-dist:
 	rm -rf dist

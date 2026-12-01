@@ -3,11 +3,16 @@
 
 #include "engine_ifaces.h"
 
+#include "bspflags.h"
 #include "const.h"
+#include "mathlib/mathlib.h"
 #include "engine/ICollideable.h"
 #include "engine/IEngineTrace.h"
 #include "engine/IStaticPropMgr.h"
 #include "iserverunknown.h"
+
+#include <utility>
+#include <vector>
 
 namespace BSPSeam
 {
@@ -18,10 +23,22 @@ namespace BSPSeam
 	public:
 		bool ShouldHitEntity(IHandleEntity *ent, int) override
 		{
-			if (EngineIfaces::StaticPropMgr() && EngineIfaces::StaticPropMgr()->IsStaticProp(ent))
-			{
-				return true;
-			}
+			return IsStaticProp(ent) || Blocks(ent);
+		}
+
+		TraceType_t GetTraceType() const override
+		{
+			return TRACE_EVERYTHING;
+		}
+
+		static bool IsStaticProp(IHandleEntity *ent)
+		{
+			return EngineIfaces::StaticPropMgr() && EngineIfaces::StaticPropMgr()->IsStaticProp(ent);
+		}
+
+		// An entity that isn't a static prop: whether movement collides with it.
+		static bool Blocks(IHandleEntity *ent)
+		{
 			ICollideable *c = static_cast<IServerUnknown *>(ent)->GetCollideable();
 			if (!c || c->GetSolid() == SOLID_NONE || (c->GetSolidFlags() & FSOLID_NOT_SOLID))
 			{
@@ -46,12 +63,41 @@ namespace BSPSeam
 					return true;
 			}
 		}
-
-		TraceType_t GetTraceType() const override
-		{
-			return TRACE_EVERYTHING;
-		}
 	};
+
+	// The entities in mn..mx that movement collides with and keep(ent, collideable) accepts, in enumeration order.
+	// Static props aside: GetAllStaticPropsInAABB lists those.
+	template<typename Keep>
+	std::vector<ICollideable *> MovementEntities(const Vector &mn, const Vector &mx, Keep keep)
+	{
+		class Enumerator : public IEntityEnumerator
+		{
+		public:
+			explicit Enumerator(Keep &keep) : m_keep(keep) {}
+
+			std::vector<ICollideable *> found;
+
+			bool EnumEntity(IHandleEntity *ent) override
+			{
+				if (MovementFilter::IsStaticProp(ent) || !MovementFilter::Blocks(ent))
+				{
+					return true;
+				}
+				ICollideable *c = static_cast<IServerUnknown *>(ent)->GetCollideable();
+				if (m_keep(ent, c))
+				{
+					found.push_back(c);
+				}
+				return true;
+			}
+
+		private:
+			Keep &m_keep;
+		} e(keep);
+
+		EngineIfaces::EngineTrace()->EnumerateEntities(mn, mx, &e);
+		return std::move(e.found);
+	}
 } // namespace BSPSeam
 
 #endif

@@ -1,12 +1,13 @@
 #ifndef _INCLUDE_BSPPEEK_BSP_OVERLAY_H_
 #define _INCLUDE_BSPPEEK_BSP_OVERLAY_H_
 
-#include "smsdk_ext.h"
+#include <chrono>
 #include <vector>
 
 // The seam tests at every BSPSeam::WallEdgePoints point, for a set of movement values (tick interval, gravity, airaccelerate, maxspeed):
-// in steps from the natives, and from the engine's Think while its game server hibernates (no game frame runs then).
-// Finished passes are saved per map, extension build, spacing and values.
+// in steps from the natives, and from Work while the game server hibernates (no game frame runs then).
+// Finished passes are saved per map, extension build, spacing and values;
+// a save drops the map's files of other BSP versions and builds that went unused for 30 days.
 namespace BSPOverlay
 {
 	enum
@@ -22,20 +23,20 @@ namespace BSPOverlay
 	// Points nearest origin first (null: in point order). With useCache this map's pass for these values goes on (or is done),
 	// else a saved one is loaded; without, it starts over. 1 done, 0 started, -1 no points, -2 points still building.
 	int Start(const float values[4], float spacing, const float *origin, bool useCache);
-	// The started pass's untested points nearest origin first.
-	void Nearest(const float origin[3]);
+	// The started pass's untested points nearest origin first. Returns the points left, -1 without a pass.
+	int Nearest(const float origin[3]);
 	// Runs the pass for up to seconds; returns the points left, -1 without a pass.
 	int Step(float seconds);
 	// The started pass's kinds per point (KIND_*, -1 untested), nullptr without one.
 	const std::vector<int> *Kinds();
-	// Values also tested on every map while the server hibernates, saved for later.
+	// Values also tested on this map while the server hibernates, saved for later. Cleared at map end.
 	void Queue(const float values[4], float spacing);
 
-	// The game server's hibernation flag (gamedata "sv", "sv_hibernating") and the model cache.
-	void Init(IGameConfig *gc);
+	// The active pass, then the queued values, until the deadline or nothing is left. Run while the server hibernates.
+	void Work(std::chrono::steady_clock::time_point until);
+
 	void OnLoad(const char *extensionPath);
-	void OnUnload();
-	// After BSPLumps loaded mapname: the cache key comes from it.
+	// The map and the cache folder. The cache key is read from the map's BSP on the first save or load.
 	void OnMapStart(const char *mapname, const char *cacheDir);
 	void OnMapEnd();
 } // namespace BSPOverlay

@@ -1,16 +1,20 @@
 #ifndef _INCLUDE_BSPPEEK_BSP_SEAM_H_
 #define _INCLUDE_BSPPEEK_BSP_SEAM_H_
 
+#include <chrono>
 #include <vector>
 
 // Main thread only. Wall normals and `along` are unit horizontal vectors (the natives normalize what plugins pass).
 namespace BSPSeam
 {
+	// How far off a brush's footprint and its top or bottom a seam point still belongs to it.
+	constexpr float kSeamSlack = 0.1f;
+
 	enum
 	{
 		CATCH_STANDING = 1,
 		CATCH_DUCKED = 2,
-		CATCH_WALL_NON_AXIAL = 4, // the wall stopping the hull has plane type >= PLANE_Z
+		CATCH_WALL_NON_AXIAL = 4, // the wall stopping the hull isn't axial
 		CATCH_EXACT = 8,          // pixelwalk for a setpos or teleport:
 								  // PixelwalkCatch's hull stands only closer than a creep gets, PixelwalkEnd tests only on the face
 		CATCH_WALK_IN = 16,       // pixelsurf: holds only with the feet exactly 1/32u up and the hull 1/32u off the wall,
@@ -20,7 +24,9 @@ namespace BSPSeam
 	// Runs movement's traces, through its trace list, over a grid of arrivals at the wall:
 	// a catch is a floor at fraction 0 with no ground under the hull after the next bump.
 	// head: the hull rises into the seam; a catch is a ceiling at fraction 0.
-	// -1 unavailable, else CATCH_* bits. outStart: origin and velocity of the first catch.
+	// -1 unavailable, else CATCH_* bits. outSpeed: the vertical speeds the catches lie between,
+	// the grid speeds next to the slowest and fastest catching ones (0 and SPEED_MAX past the grid's ends; -1, -1 without one);
+	// outStart: origin and velocity of the first catch.
 	int Catch(const float wallPos[3], const float normal[3], float seamZ, float frametime, float gravity, float airaccelerate, float maxspeed,
 			  float outSpeed[2], float outStart[6], bool head);
 
@@ -43,8 +49,9 @@ namespace BSPSeam
 	// held (ground or stuck) from one point and stuck in the cover from a later one: the strip between; not on a prop's face.
 	// along: into the edge.
 	// -1 unavailable, else CATCH_STANDING / CATCH_DUCKED | CATCH_EXACT;
-	// out: the strip's middle (origin x, y) and width, the standing hull's (else the ducked one's).
-	int PixelwalkEnd(const float endPos[3], const float normal[3], const float along[2], float edgeZ, float out[3]);
+	// outInfo as PixelwalkCatch's: the strip's width, the feet's height, its middle's origin x and y,
+	// the standing hull's (else the ducked one's).
+	int PixelwalkEnd(const float endPos[3], const float normal[3], const float along[2], float edgeZ, float outInfo[4]);
 
 	enum
 	{
@@ -56,7 +63,7 @@ namespace BSPSeam
 		EDGE_END = 16,      // a covered top edge's end where no top edge on its line goes on past it, its cell 1u along it (PixelwalkEnd)
 		EDGE_RAMP = 32,     // why a top edge is listed: a face leaning back, or a level row inside a displacement one
 		EDGE_RESUMES = 64,  // no face flush above the top edge, but a hull over it within 1u of the face's plane meets something
-		EDGE_ROW = 128,     // a row inside a displacement wall (a pixelwalk test too), its height where the point is
+		EDGE_ROW = 128,     // a row inside a displacement or prop wall (a pixelwalk test too), its height where the point is
 	};
 
 	// EDGE_POINT_FLOATS a point: x, y, z, flat normal x, y, edge index, EDGE_* bits,
@@ -66,10 +73,25 @@ namespace BSPSeam
 	// until it's done, nullptr. The points stay, at that address, until Clear.
 	constexpr int EDGE_POINT_FLOATS = 11;
 	const std::vector<float> *WallEdgePoints(float spacing);
-	// Runs the edge builds for up to `seconds`; false when none is left.
-	bool EdgeBuildStep(double seconds);
+	// Runs the edge builds until the deadline; false when none is left.
+	bool EdgeBuildStep(std::chrono::steady_clock::time_point until);
+	// An edge build is running.
+	bool EdgeBuilding();
 	// At map end and again at LevelInit: a native can start a build in between.
 	void Clear();
+
+	// Pixelsurf brush pairs:
+	// of the world's player-solid brushes whose XY bounds, grown 0.1u, hold samplePos, the first whose top (lower)
+	// and the first whose bottom (upper) is within 0.1u of seamZ. True when both are found.
+	bool FindBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper);
+	// The same over the box-optimized brushes: cboxbrush_t indices.
+	bool FindBoxBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper);
+	// FindBrushPairAtSeam + the leaf just below seamZ and each brush's position in its brush list (-1 absent).
+	// True iff both are in it and the lower comes first (the engine tests it first).
+	bool LeafBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper, int &outLeaf, int &outLowerPos, int &outUpperPos);
+
+	// A one-unit slice of a hull against the face from z up starts solid on what blocks movement: a side wall is there.
+	bool SideWallAt(const float wallPos[3], const float normal[3], float z);
 
 	// Sorted heights where the wall column changes:
 	// brush edges, tops of faces leaning back the wall's way, displacement vertices, prop and entity bounds and collision mesh corners,

@@ -1,9 +1,14 @@
 #ifndef _INCLUDE_BSPPEEK_BSP_DATA_H_
 #define _INCLUDE_BSPPEEK_BSP_DATA_H_
 
-#include "smsdk_ext.h"
+#include <cstddef>
 #include <cstdint>
 #include <vector>
+
+namespace SourceMod
+{
+	class IGameConfig;
+}
 
 namespace collide
 {
@@ -14,23 +19,15 @@ namespace collide
 // Reads brush/leaf/plane/node tables directly from engine memory via gamedata offsets.
 namespace BSPData
 {
-	bool Init(IGameConfig *gameconf, char *error, size_t maxlen);
-	void Shutdown();
-	// Joins the async build, clears the caches; no async build until OnLevelInit (the engine frees the tables).
-	void OnMapEnd();
-	// Clears what a native built from the old map after OnMapEnd.
-	void OnLevelInit();
+	bool Init(SourceMod::IGameConfig *gameconf, char *error, size_t maxlen);
+	// The per-map caches: at map end, again at LevelInit (a native can rebuild them in between) and at unload.
+	void Clear();
 
 	int MapPathName(char *buf, int maxlen);
 	int EmptyLeaf();
 	int SolidLeaf();
 
-	// Bitmask of BSPData subsystems that deref + sanity-check OK.
-	// Bit 0 (0x1): g_BSPData base resolved + brush count in sane range.
-	// Bit 1 (0x2): leaf + node tables present.
-	// Bit 2 (0x4): cboxbrush_t SIMD table present.
-	// Bit 3 (0x8): visibility blob present.
-	// 0 = base unresolved or g_BSPData points at garbage (post-update sig break).
+	// The SelfTestBits (selftest.h) of the tables that read sane. 0 = base unresolved or g_BSPData points at garbage (post-update sig break).
 	int SelfTest();
 	// The brush, leaf and node tables are readable (SelfTest bits 0 and 1).
 	bool Ready();
@@ -39,7 +36,6 @@ namespace BSPData
 	int BrushCount();
 	int BrushSideTableCount();
 	int PlaneCount();
-	int LeafBrushCount();
 	int LeafCount();
 	int NodeCount();
 	int BoxBrushCount();
@@ -53,8 +49,6 @@ namespace BSPData
 	// True if cluster c1 can see c2. Auto-true when c1==c2.
 	// False if either index invalid or no vis data.
 	bool ClustersVisible(int c1, int c2);
-	// LeafCluster(leaf1) + LeafCluster(leaf2) + ClustersVisible.
-	bool LeavesVisible(int leaf1, int leaf2);
 	// Decompress cluster's PVS row into outBuf. Returns bytes written.
 	// Output is (numclusters+7)/8 bytes (or maxBytes, whichever smaller).
 	int VisRowDecompress(int cluster, uint8_t *outBuf, int maxBytes);
@@ -68,7 +62,7 @@ namespace BSPData
 	// Point queries
 	// O(log N) BSP node-walk via `map_nodes`. Returns leaf index, -1 on failure.
 	int LeafAtPoint(const float pos[3]);
-	// LeafAtPoint + LeafContents. Returns contents flags, 0 on failure.
+	// LeafAtPoint + LeafContents: a point outside the map is in a solid leaf. 0 when the tree is unreadable.
 	int PointContents(const float pos[3]);
 
 	// Brush accessors
@@ -76,6 +70,8 @@ namespace BSPData
 	bool BrushBounds(int brushIdx, float mins[3], float maxs[3]);
 	// Box-optimized (numsides 0xFFFF): its solid is a cboxbrush_t, its sides stripped.
 	bool IsBoxBrush(int brushIdx);
+	// Its cboxbrush_t index, -1 if the brush is not box-optimized.
+	int BoxIndexForBrush(int brushIdx);
 	int BrushSideCount(int brushIdx);
 	// Raw cbrush_t header (unclamped). rawNumSides==0xFFFF marks a box-optimized brush.
 	bool BrushRaw(int brushIdx, int &rawNumSides, int &firstSide, int &contents);
@@ -104,19 +100,16 @@ namespace BSPData
 	int PointContentsBrushes(const float pos[3]);
 
 	// Vertical extent of brush brushIdx at column (x, y), by clipping the infinite line (x, y, t) against every brush plane.
-	// Fills [zMin, zMax]. false if the column misses the footprint or the brush is degenerate.
-	bool BrushColumnSpan(int brushIdx, float x, float y, float &zMin, float &zMax);
-	// BrushColumnSpan returning only the top (zMax). false if no span at (x, y).
-	bool BrushTopZAt(int brushIdx, float x, float y, float &z);
+	// Fills [zMin, zMax]. false if the column misses the footprint (slack past a vertical side counts as inside) or the brush is degenerate.
+	bool BrushColumnSpan(int brushIdx, float x, float y, float slack, float &zMin, float &zMax);
 
 	// World-space polygon of brush side sideIdx, built by clipping the side's plane against all other sides of the brush.
-	// Writes up to maxVerts verts into outVerts (flat float[maxVerts*3], CCW about the side normal).
-	// Returns the polygon's vert count, which can exceed maxVerts (0 if degenerate / invalid).
-	int BrushSideWinding(int brushIdx, int sideIdx, float *outVerts, int maxVerts);
+	// out: 3 floats a vert, counter-clockwise seen from in front of the side. Returns the vert count, 0 if degenerate, -1 if invalid.
+	int BrushSideWinding(int brushIdx, int sideIdx, std::vector<float> &out);
 
 	// Sweep an AABB [mins,maxs] (relative to its center) from start to end against brush brushIdx.
 	// Port of CM_ClipBoxToBrush / IntersectRayWithBoxBrush (DIST_EPSILON = 1/32): matches a real hull trace against this one brush.
-	// mins == maxs == 0 is a point trace (bevel sides skipped).
+	// mins == maxs is a point trace (bevel sides skipped).
 	// Fills fraction (1.0 = no hit), the hit plane normal, and startSolid.
 	// Returns -1 = invalid brush, 0 = no contact, 1 = contact (or startSolid).
 	int BrushClipBox(int brushIdx, const float start[3], const float end[3], const float mins[3], const float maxs[3], float &fraction,
@@ -128,6 +121,8 @@ namespace BSPData
 	// Leaf accessors
 	// A leaf's brushes in BSP visit order (first SOLID hit wins), the engine's own list. -1 for an invalid leaf.
 	int LeafBrushes(int leafIdx, const uint16_t *&list);
+	// The displacements (engine tree indices) touching a leaf, the engine's map_dispList run. -1 for an invalid leaf.
+	int LeafDisps(int leafIdx, const uint16_t *&list);
 	// Brushes of brush model `model` (0 the world), each once.
 	void ModelBrushes(int model, std::vector<int> &out);
 	// Contents flags (CONTENTS_SOLID etc) at cleaf_t+0. 0 if invalid.
@@ -136,12 +131,8 @@ namespace BSPData
 	int LeafCluster(int leafIdx);
 	// Area portal grouping (low 9 bits of cleaf_t+6 short). -1 if invalid.
 	int LeafArea(int leafIdx);
-	// Leaf flags (high 7 bits of cleaf_t+6 short). -1 if invalid.
+	// Leaf flags (high 7 bits of cleaf_t+6 short). 0 if invalid.
 	int LeafFlags(int leafIdx);
-	// First entry of this leaf's run in the engine's map_dispList table (cleaf_t+12). -1 if invalid.
-	int LeafDispListStart(int leafIdx);
-	// Number of displacements touching this leaf (cleaf_t+14). -1 if invalid.
-	int LeafDispCount(int leafIdx);
 	// Leaf AABB via BSP tree-walk. Builds leaf cache lazily on first call.
 	// World tree only: submodel leaves/nodes return false.
 	bool LeafBounds(int leafIdx, float mins[3], float maxs[3]);
@@ -164,9 +155,7 @@ namespace BSPData
 	// Original cbrush_t index this box brush was derived from. -1 if invalid.
 	int BoxBrushOriginalBrush(int idx);
 	// Per-face TEXDATA indices (-X,-Y,-Z,+X,+Y,+Z), -1 for a face without one. false if invalid.
-	bool BoxBrushSurfaceIndex(int idx, int outSurf[6]);
-	// Contents via originalBrush lookup. 0 if invalid.
-	int BoxBrushContents(int idx);
+	bool BoxBrushTexData(int idx, int outSurf[6]);
 
 	// Submodel (cmodel_t) accessors. Used for func_brush, doors, breakables etc.
 	// Bounds are model-local, padded 1 unit per side by the engine.
@@ -175,43 +164,14 @@ namespace BSPData
 	// Root BSP node for this submodel's collision tree. -1 if invalid.
 	int CModelHeadnode(int idx);
 
-	// "High-level" pixelsurf.
-	// For a sample point and seam Z, search the world's player-solid (MASK_PLAYERSOLID) brushes for:
-	//   lowerBrush: maxs.z == seamZ AND XY AABB contains samplePos
-	//   upperBrush: mins.z == seamZ AND XY AABB contains samplePos
-	// Returns true and fills outLower/outUpper on success.
-	bool FindBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper);
-
-	// Box-table analog of FindBrushPairAtSeam for CSGO box-optimized walls: the world's box brushes.
-	// Returns BOX-TABLE indices (NOT cbrush indices).
-	// Caller applies the contents/order policy.
-	bool FindBoxBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper);
-
-	// FindBrushPairAtSeam + leaf-visit-order check.
-	// Finds the brushes at the seam, then walks to the leaf just below seamZ and finds each brush's position in that leaf's brush list.
-	// CSGO inverts leaf-visit order vs TF2, so the lower brush listed first (lowerPos < upperPos) is the pixelsurf-eligible ordering.
-	//   outLeaf    : leaf sampled below the seam (-1 if lookup failed)
-	//   outLowerPos/outUpperPos: index of lower/upper brush in that leaf's list (-1 if not present)
-	// Returns true if both found AND both in the leaf AND lowerPos < upperPos.
-	bool LeafBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper, int &outLeaf, int &outLowerPos, int &outUpperPos);
-
 	// World brushes (no brush entity's) with any of contentsMask whose AABB touches [mins, maxs], in brush order.
 	void WorldBrushesInBox(const float mins[3], const float maxs[3], int contentsMask, std::vector<int> &out);
 
 	// First brush >= startIdx with any of these contents bits, -1 if none.
 	int FindBrushWithContents(int startIdx, int contents);
 
-	// Brush AABB cache
-	// Call once in OnMapStart so the first query doesn't pay the build cost.
-	// Prefer async to avoid stalling map load.
+	// Drops the caches and builds the brush AABB cache again now (the others are built by their first reader).
 	void RebuildCache();
-
-	// Builds on worker thread, returns immediately. A read before swap-in builds the cache itself.
-	// Calling while a build is in flight is a no-op.
-	void RebuildCacheAsync();
-
-	// True between RebuildCacheAsync() and the worker's swap-in.
-	bool CacheIsBuilding();
 
 } // namespace BSPData
 #endif

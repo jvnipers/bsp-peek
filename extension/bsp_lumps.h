@@ -3,22 +3,22 @@
 
 #include "bsp_file.h"
 #include <cstdint>
-#include <functional>
 #include <string>
 #include <vector>
 
-// BSP file lump readers. Parses on map load, exposes via accessors.
+// BSP file lump readers: the current map's .bsp, parsed on first use.
 // Source: BSP file format (LUMP_*).
 namespace BSPLumps
 {
 
 	// Lifecycle
-	// Reads the lumps of mapname's .bsp at bspPath. No-op while IsLoaded(mapname).
-	bool Load(const char *mapname, const char *bspPath, char *err, size_t errLen);
+	// Every accessor reads the current map's file, loaded on first use (one attempt per map). Clear drops it.
 	void Clear();
 	bool Loaded();
 	// True if the lumps held are mapname's.
 	bool IsLoaded(const char *mapname);
+	// The map whose lumps are held, nullptr when none.
+	const char *LoadedMap();
 	// A lump read raw at load (BSPFile::LUMP_*: models, leaf water, cubemaps, vertexes, edges, surfedges, faces, texinfo,
 	// texdata and its strings, leafs, leaffaces, dispinfo, disp verts), empty otherwise or when not loaded.
 	const std::vector<uint8_t> &Lump(int id);
@@ -29,8 +29,8 @@ namespace BSPLumps
 	const std::string &EntityRaw();
 
 	// BSP header
-	int BSPVersion();
-	int BSPRevision(); // map revision
+	int FileVersion();
+	int MapRevision(); // map revision
 	// Returns lump file-offset/length/version into out vars. lumpId in [0, 64).
 	bool LumpInfo(int lumpId, int &outOffset, int &outLength, int &outVersion);
 
@@ -39,8 +39,7 @@ namespace BSPLumps
 	bool HasLighting();
 
 	// Entities (LUMP_ENTITIES = 0, raw text)
-	int EntityRawLen();
-	int EntityRawCopy(char *buf, int maxlen); // returns bytes copied (excl. null)
+	int EntityRawCopy(char *buf, int maxlen); // returns the text's whole length
 	int EntityCount();
 	int EntityClassname(int idx, char *buf, int maxlen);
 	bool EntityOrigin(int idx, float out[3]); // false if "origin" missing
@@ -95,17 +94,11 @@ namespace BSPLumps
 	bool VertexPos(int idx, float out[3]);
 
 	// compound queries
-
-	// Face vertex at polygon slot [0, FaceEdgeCount(faceIdx)).
-	// Resolves FirstEdge -> SurfedgeVertex→VertexPos in one call. false if OOB.
-	bool FaceVertex(int faceIdx, int slot, float out[3]);
-	// Average position of all face vertices. false if face invalid or has no edges.
+	// Average position of the face's vertices. false if the face is invalid or has none.
 	bool FaceCentroid(int faceIdx, float out[3]);
-	// Material name via FaceTexInfo→TexInfoTexData→TexDataMaterialName chain.
-	// Returns string length. 0 if face has no texinfo (skip/nodraw/toolface).
-	int FaceMaterialName(int faceIdx, char *buf, int maxlen);
-	// Index of cubemap with closest origin to pos. -1 if no cubemaps.
-	int NearestCubemap(const float pos[3]);
+
+	// Index of the cubemap with the closest origin to pos within maxDist. -1 if none.
+	int NearestCubemap(const float pos[3], float maxDist);
 	// Find first entity at or after startIdx where a value under key equals value. -1 if none.
 	int FindEntityByKeyValue(const char *key, const char *value, int startIdx);
 	// First entity whose targetname matches like the engine: case-insensitive, trailing '*' wildcard. -1 if none.
@@ -117,22 +110,22 @@ namespace BSPLumps
 
 	// Faces (LUMP_FACES = 7, dface_t = 56 bytes)
 	int FaceCount();
-	int FacePlaneNum(int idx);  // uint16 plane index; -1 if OOB
-	int FaceFirstEdge(int idx); // first surfedge table index
-	int FaceEdgeCount(int idx); // surfedge count for this face
-	int FaceTexInfo(int idx);   // texinfo index (-1 = skip face)
-	int FaceDispInfo(int idx);  // dispinfo index; -1 if not a displacement
-	float FaceArea(int idx);    // precomputed face area
+	int FacePlaneIndex(int idx); // uint16 plane index; -1 if OOB
+	int FaceFirstEdge(int idx);  // first surfedge table index
+	int FaceEdgeCount(int idx);  // surfedge count for this face
+	int FaceTexInfo(int idx);    // texinfo index (-1 = skip face)
+	int FaceDispInfo(int idx);   // dispinfo index; -1 if not a displacement
+	float FaceArea(int idx);     // precomputed face area
 	// 4 lightstyle indices. 255 = unused
 	bool FaceLightStyles(int idx, uint8_t out[4]);
 	int FaceOrigFace(int idx); // original (pre-split) face; -1 if OOB
 	int FaceLightOfs(int idx); // byte offset into lighting lump; -1 = no samples
 
 	// LeafFaces (LUMP_LEAFFACES = 16, uint16 array)
-	int LeafFaceCount();
-	// each(i, face) for the face indices of one leaf via on-disk dleaf_t (LUMP_LEAFS = 10). Same leaf index as BSPData.
-	// Returns how many.
-	int LeafFaces(int leafIdx, const std::function<void(int, int)> &each);
+	int LeafFaceTableCount();
+	// The face indices of one leaf via on-disk dleaf_t (LUMP_LEAFS = 10) into list. Same leaf index as BSPData.
+	// Returns how many, -1 for an invalid leaf.
+	int LeafFaces(int leafIdx, const uint16_t *&list);
 
 	// Worldlights (LUMP_WORLDLIGHTS = 15 LDR, LUMP_WORLDLIGHTS_HDR = 54)
 	int WorldlightCount(); // LDR lump if present, else HDR (never both)
@@ -153,7 +146,7 @@ namespace BSPLumps
 	float WorldlightConstantAttn(int idx);                  // +76
 	float WorldlightLinearAttn(int idx);                    // +80
 	float WorldlightQuadraticAttn(int idx);                 // +84
-	int WorldlightFlags(int idx);                           // +88, -1 if OOB
+	int WorldlightFlags(int idx);                           // +88, 0 if OOB
 	int WorldlightTexInfo(int idx);                         // +92
 	int WorldlightOwner(int idx);                           // +96
 
@@ -164,10 +157,10 @@ namespace BSPLumps
 	bool StaticPropOrigin(int idx, float out[3]);
 	bool StaticPropAngles(int idx, float out[3]);            // pitch/yaw/roll
 	int StaticPropSolid(int idx);                            // SOLID_* (6=VPHYSICS), -1 if OOB
-	int StaticPropFlags(int idx);                            // STATIC_PROP_FLAG_*, -1 if OOB
+	int StaticPropFlags(int idx);                            // STATIC_PROP_FLAG_*, 0 if OOB
 	int StaticPropModelName(int idx, char *buf, int maxlen); // returns length
 	// Fields past the version-stable prefix.
-	// 0 / false when the lump version is too old to contain them.
+	// 0 (zeros, still true) when the lump version is too old to contain them; for an invalid idx Skin -1, FlagsEx 0, false.
 	int StaticPropSkin(int idx);
 	bool StaticPropFadeDist(int idx, float &outMin, float &outMax);
 	float StaticPropForcedFadeScale(int idx);
@@ -175,8 +168,8 @@ namespace BSPLumps
 	int StaticPropFlagsEx(int idx);
 	// v11 uniform scale, 1 before.
 	float StaticPropScale(int idx);
-	// each(i, leaf) for the BSP leaf indices the prop touches. Returns how many.
-	int StaticPropLeaves(int idx, const std::function<void(int, int)> &each);
+	// The BSP leaf indices the prop touches into list. Returns how many, -1 for an invalid idx.
+	int StaticPropLeaves(int idx, const uint16_t *&list);
 	// Nearest prop by origin within maxDist. -1 if none.
 	int NearestStaticProp(const float pos[3], float maxDist);
 

@@ -22,12 +22,6 @@ namespace collide
 		{
 			return (a > b) ? a : b;
 		}
-
-		inline void SetSurface(Trace &tr, uint16_t index)
-		{
-			tr.surface = index;
-			tr.worldSurfaceIndex = index;
-		}
 	} // namespace
 
 	Ray MakeRay(const float start[3], const float end[3], const float mins[3], const float maxs[3])
@@ -52,10 +46,9 @@ namespace collide
 	{
 		std::memset(&tr, 0, sizeof(tr));
 		tr.fraction = 1.0f;
-		tr.surface = NULL_SURFACE;
 	}
 
-	void ClipBoxToBrush(const Ray &ray, Trace &tr, const Side *sides, int numSides, int contents)
+	void ClipBoxToBrush(const Ray &ray, Trace &tr, const Side *sides, int numSides)
 	{
 		if (numSides == 0)
 		{
@@ -116,16 +109,12 @@ namespace collide
 			{
 				return;
 			}
-			tr.dispHit = false;
 			tr.fraction = MaxSS(0.0f, enterfrac);
 			tr.plane = *leadside->plane;
-			SetSurface(tr, leadside->surfaceIndex);
-			tr.contents = contents;
 			return;
 		}
 
 		tr.startSolid = true;
-		tr.contents = contents;
 		if (!getout)
 		{
 			tr.allSolid = true;
@@ -143,11 +132,10 @@ namespace collide
 		if (!keepFraction)
 		{
 			tr.fraction = 1.0f;
-			tr.surface = NULL_SURFACE;
 		}
 	}
 
-	void ClipRayToBrush(const Ray &ray, Trace &tr, const Side *sides, int numSides, int contents)
+	void ClipRayToBrush(const Ray &ray, Trace &tr, const Side *sides, int numSides)
 	{
 		if (numSides == 0)
 		{
@@ -211,16 +199,12 @@ namespace collide
 			{
 				return;
 			}
-			tr.dispHit = false;
 			tr.fraction = MaxSS(enterfrac, 0.0f);
 			tr.plane = *leadside->plane;
-			SetSurface(tr, leadside->surfaceIndex);
-			tr.contents = contents;
 			return;
 		}
 
 		tr.startSolid = true;
-		tr.contents = contents;
 		if (!getout)
 		{
 			tr.allSolid = true;
@@ -237,11 +221,10 @@ namespace collide
 		if (!keepFraction)
 		{
 			tr.fraction = 1.0f;
-			tr.surface = NULL_SURFACE;
 		}
 	}
 
-	bool ClipBoxToBoxBrush(const Ray &ray, Trace &tr, const float mins[3], const float maxs[3], const uint16_t surfaces[6], int contents)
+	void ClipBoxToBoxBrush(const Ray &ray, Trace &tr, const float mins[3], const float maxs[3])
 	{
 		float offMin[3], offMax[3];
 		bool cross[3];
@@ -256,7 +239,7 @@ namespace collide
 			bool endOutMax = offMax[k] < ray.delta[k];
 			if ((startOutMax && endOutMax) || (startOutMin && endOutMin))
 			{
-				return false;
+				return;
 			}
 			cross[k] = (endOutMin != startOutMin) || (endOutMax != startOutMax);
 			startOut = startOut || startOutMax || startOutMin;
@@ -276,7 +259,7 @@ namespace collide
 			float lastIn = MaxSS(MaxSS(mint[2], MaxSS(mint[1], mint[0])), 0.0f);
 			if (firstOut < lastIn)
 			{
-				return false;
+				return;
 			}
 		}
 
@@ -299,41 +282,37 @@ namespace collide
 		lastIn = MaxSS(0.0f, lastIn); // keeps -0.0
 		if (firstOut < lastIn)
 		{
-			return false;
+			return;
 		}
 
 		if (!startOut || (ray.isPoint && !(lastIn >= tr.fractionLeftSolid)))
 		{
 			tr.startSolid = true;
-			tr.contents = contents;
 			if (!(firstOut < 1.0f))
 			{
 				tr.allSolid = true;
 				tr.fraction = 0.0f;
-				return false;
+				return;
 			}
 			if (!(firstOut > tr.fractionLeftSolid))
 			{
-				return false;
+				return;
 			}
 			bool keepFraction = !(firstOut >= tr.fraction);
 			tr.fractionLeftSolid = firstOut;
 			if (!keepFraction)
 			{
 				tr.fraction = 1.0f;
-				tr.surface = NULL_SURFACE;
 			}
-			return false;
+			return;
 		}
 
 		if (lastIn >= tr.fraction)
 		{
-			return false;
+			return;
 		}
-		tr.dispHit = false;
 		tr.fraction = lastIn;
 		tr.plane.normal[0] = tr.plane.normal[1] = tr.plane.normal[2] = 0.0f;
-		SetSurface(tr, surfaces[face]);
 		if (face > 2)
 		{
 			face -= 3;
@@ -345,26 +324,20 @@ namespace collide
 			tr.plane.dist = -mins[face];
 			tr.plane.normal[face] = -1.0f;
 		}
-		tr.contents = contents;
-		return true;
 	}
 
-	void BuildTraceList(const Bsp &bsp, const float boxMins[3], const float boxMaxs[3], TraceList &out)
+	void BuildTraceList(const Bsp &bsp, const float boxMins[3], const float boxMaxs[3], std::vector<uint16_t> &brushes)
 	{
-		out.leafs.clear();
-		out.brushes.clear();
-		out.disps.clear();
-		out.foundNonSolidLeaf = false;
+		brushes.clear();
 		float center[3], extents[3];
 		for (int k = 0; k < 3; ++k)
 		{
-			out.mins[k] = boxMins[k] - 1.0f;
-			out.maxs[k] = boxMaxs[k] + 1.0f;
-			center[k] = (out.mins[k] + out.maxs[k]) * 0.5f;
-			extents[k] = out.maxs[k] - center[k];
+			float mn = boxMins[k] - 1.0f, mx = boxMaxs[k] + 1.0f;
+			center[k] = (mn + mx) * 0.5f;
+			extents[k] = mx - center[k];
 		}
 
-		std::vector<uint8_t> brushSeen(bsp.numBrushes), dispSeen(bsp.numDispCounters);
+		std::vector<uint8_t> brushSeen(bsp.numBrushes);
 		// The engine's ring buffer, no overflow check.
 		int queue[1024];
 		unsigned readIndex = 0, writeIndex = 0;
@@ -392,11 +365,6 @@ namespace collide
 
 			int leafIndex = -1 - num;
 			const Leaf &leaf = bsp.leafs[leafIndex];
-			out.leafs.push_back(leafIndex);
-			if (!(leaf.contents & 1))
-			{
-				out.foundNonSolidLeaf = true;
-			}
 			unsigned brushEnd = (unsigned)leaf.firstLeafBrush + leaf.numLeafBrushes;
 			for (unsigned i = leaf.firstLeafBrush; i < brushEnd; ++i)
 			{
@@ -404,23 +372,7 @@ namespace collide
 				if (!brushSeen[brush])
 				{
 					brushSeen[brush] = 1;
-					out.brushes.push_back(brush);
-				}
-			}
-			for (unsigned i = 0; i < leaf.numLeafDisps; ++i)
-			{
-				uint16_t disp = bsp.leafDisps[leaf.firstLeafDisp + i];
-				const DispBounds &b = bsp.disps[disp];
-				// Seen before the overlap test, so a miss is never retried.
-				if (dispSeen[b.counter])
-				{
-					continue;
-				}
-				dispSeen[b.counter] = 1;
-				if (b.mins[0] <= out.maxs[0] && out.mins[0] <= b.maxs[0] && b.mins[1] <= out.maxs[1] && out.mins[1] <= b.maxs[1]
-					&& b.mins[2] <= out.maxs[2] && b.maxs[2] >= out.mins[2])
-				{
-					out.disps.push_back(disp);
+					brushes.push_back(brush);
 				}
 			}
 
@@ -473,16 +425,16 @@ namespace collide
 
 	namespace
 	{
-		SeamOrder OrderOf(const TraceList &list, uint16_t lower, uint16_t upper)
+		SeamOrder OrderOf(const std::vector<uint16_t> &brushes, uint16_t lower, uint16_t upper)
 		{
 			int lowerAt = -1, upperAt = -1;
-			for (int i = 0; i < (int)list.brushes.size(); ++i)
+			for (int i = 0; i < (int)brushes.size(); ++i)
 			{
-				if (list.brushes[i] == lower && lowerAt < 0)
+				if (brushes[i] == lower && lowerAt < 0)
 				{
 					lowerAt = i;
 				}
-				if (list.brushes[i] == upper && upperAt < 0)
+				if (brushes[i] == upper && upperAt < 0)
 				{
 					upperAt = i;
 				}
@@ -676,7 +628,7 @@ namespace collide
 		};
 
 		std::unordered_map<uint64_t, SeamOrder> orders;
-		TraceList list;
+		std::vector<uint16_t> list;
 		std::vector<std::pair<double, size_t>> events;
 		for (double t : samples)
 		{

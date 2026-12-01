@@ -3,6 +3,7 @@
 #include "bsp_data.h"
 #include "bsp_disp.h"
 #include "bsp_props.h"
+#include "bsp_util.h"
 #include "engine_ifaces.h"
 #include "collide.h"
 
@@ -31,7 +32,6 @@ namespace BSPSeam
 		const float kCatchHeights[] = {0.03125f, 0.03025f, 0.015625f};
 		const float kCatchSpeeds[] = {2.0f, 20.0f, 100.0f, 300.0f, 700.0f, 1500.0f, 3000.0f};
 		const float kCatchIn[] = {5.0f, 60.0f, -20.0f}; // away: a hull pushed off a tilted face
-		const float kSpeedMax = 6062.0f;                // sqrt(3) * sv_maxvelocity
 		// Texturebug grid: tops as shares of the tick's drop, pushes as shares of the fall speed (window gap / top to eps / (H_brush + H_hull)).
 		const float kTbSpeeds[] = {150.0f, 400.0f, 1000.0f, 2500.0f};
 		const float kTbTops[] = {0.25f, 0.5f, 0.75f};
@@ -42,11 +42,31 @@ namespace BSPSeam
 		// Movement pads its list box (MovementListBox): a brush only touching the hull's box is in it.
 		const Vector kListPad(18.0f, 18.0f, 18.0f);
 
+		// Owns its trace list (null if the engine gave none). The standing hull until Hull(true).
 		struct MoveTrace
 		{
+			IEngineTrace *et;
 			ITraceListData *list;
 			MovementFilter filter;
-			Vector mins, maxs;
+			Vector mins {-16.0f, -16.0f, 0.0f}, maxs {16.0f, 16.0f, 72.0f};
+
+			explicit MoveTrace(IEngineTrace *engineTrace) : et(engineTrace), list(engineTrace->AllocTraceListData()) {}
+
+			MoveTrace(const MoveTrace &) = delete;
+			MoveTrace &operator=(const MoveTrace &) = delete;
+
+			~MoveTrace()
+			{
+				if (list)
+				{
+					et->FreeTraceListData(list);
+				}
+			}
+
+			void Hull(bool ducked)
+			{
+				maxs.z = ducked ? 54.0f : 72.0f;
+			}
 
 			void Run(const Vector &from, const Vector &to, CGameTrace &tr)
 			{
@@ -57,35 +77,58 @@ namespace BSPSeam
 				tr.allsolid = false;
 				if (list->CanTraceRay(ray))
 				{
-					EngineIfaces::EngineTrace()->TraceRayAgainstLeafAndEntityList(ray, list, MASK_PLAYERSOLID, &filter, &tr);
+					et->TraceRayAgainstLeafAndEntityList(ray, list, MASK_PLAYERSOLID, &filter, &tr);
 				}
 				else
 				{
-					EngineIfaces::EngineTrace()->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+					et->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
 				}
+			}
+
+			// The list movement sets up for a tick from origin at vel (MovementListBox).
+			void ListForMove(const Vector &origin, const float vel[3], float maxspeed, float frametime)
+			{
+				const float o[3] = {origin.x, origin.y, origin.z};
+				float mn[3], mx[3];
+				collide::MovementListBox(o, vel, maxspeed, frametime, collide::STEP_SIZE, mn, mx);
+				et->SetupLeafAndEntityListBox(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), list);
+			}
+
+			// Run with the list box around the sweep, padded as movement pads it, reaching extraDown lower too.
+			void RunListed(const Vector &from, const Vector &to, CGameTrace &tr, float extraDown = 0.0f)
+			{
+				Vector lo, hi;
+				VectorMin(from, to, lo);
+				VectorMax(from, to, hi);
+				lo.z -= extraDown;
+				et->SetupLeafAndEntityListBox(lo + mins - kListPad, hi + maxs + kListPad, list);
+				Run(from, to, tr);
 			}
 		};
 
-		// Pixelwalk hull tests, each with its own list box padded as movement pads it.
+		// The axis of an axial wall normal (box brushes are axial), -1 for another. A plugin's normal is taken within 0.001;
+		// an engine plane's normal of an axial face is exact (the tests on hits compare with 1.0).
+		int AxisOf(const float normal[3])
+		{
+			return std::fabs(normal[0]) > 0.999f ? 0 : (std::fabs(normal[1]) > 0.999f ? 1 : -1);
+		}
+
+		// Pixelwalk hull tests, each with its own list box.
 		struct HullTests
 		{
-			IEngineTrace *et;
 			MoveTrace &mt;
 
 			bool Clear(const Vector &p)
 			{
-				et->SetupLeafAndEntityListBox(p + mt.mins - kListPad, p + mt.maxs + kListPad, mt.list);
 				CGameTrace tr;
-				mt.Run(p, p, tr);
+				mt.RunListed(p, p, tr);
 				return !tr.startsolid;
 			}
 
 			// The list 2u lower too, for the on-ground trace from where this one ends.
 			void Down(const Vector &p, CGameTrace &tr)
 			{
-				Vector down(p.x, p.y, p.z - 2.0f);
-				et->SetupLeafAndEntityListBox(down - Vector(0.0f, 0.0f, 2.0f) + mt.mins - kListPad, p + mt.maxs + kListPad, mt.list);
-				mt.Run(p, down, tr);
+				mt.RunListed(p, Vector(p.x, p.y, p.z - 2.0f), tr, 2.0f);
 			}
 
 			// Touching a cover. Uses the last test's list.
@@ -117,9 +160,8 @@ namespace BSPSeam
 			bool Moves(const Vector &p, bool drop)
 			{
 				Vector up(p.x, p.y, p.z + 2.0f), down(p.x, p.y, p.z - 2.0f);
-				et->SetupLeafAndEntityListBox(down + mt.mins - kListPad, up + mt.maxs + kListPad, mt.list);
 				CGameTrace tr;
-				mt.Run(up, down, tr);
+				mt.RunListed(up, down, tr);
 				if (drop && (tr.startsolid || tr.fraction <= 0.0f || tr.fraction >= 1.0f || tr.plane.normal.z < 0.7f))
 				{
 					return false;
@@ -132,16 +174,24 @@ namespace BSPSeam
 			bool FloorOut(const Vector &p)
 			{
 				Vector up(p.x, p.y, p.z + 1.0f), down(p.x, p.y, p.z - 2.0f);
-				et->SetupLeafAndEntityListBox(down + mt.mins - kListPad, up + mt.maxs + kListPad, mt.list);
 				CGameTrace tr;
-				mt.Run(up, down, tr);
+				mt.RunListed(up, down, tr);
 				return !tr.startsolid && tr.fraction < 1.0f && tr.plane.normal.z >= 0.7f;
 			}
 		};
 
 		// A displacement hit on an axis-aligned normal reports that face's coordinate as dist: the sign is off on a negative axis.
-		// A brush entity reports its model-space dist. A vphysics hit (a prop) reports the plane through the hull's origin,
+		// A vphysics hit (a prop) reports the plane through the hull's origin,
 		// far from the contact: then the face is taken 1/32 behind the contact, and own is false.
+		// tr.plane.dist in world space: a brush entity's is in its model space.
+		float WorldPlaneDist(const CGameTrace &tr)
+		{
+			IHandleEntity *hit = reinterpret_cast<IHandleEntity *>(tr.m_pEnt);
+			bool prop = !hit || MovementFilter::IsStaticProp(hit);
+			ICollideable *ent = prop ? nullptr : static_cast<IServerUnknown *>(hit)->GetCollideable();
+			return tr.plane.dist + (ent && ent->GetSolid() == SOLID_BSP ? DotProduct(tr.plane.normal, ent->GetCollisionOrigin()) : 0.0f);
+		}
+
 		float HitDist(const CGameTrace &tr, const Vector &mins, const Vector &maxs, bool *own = nullptr)
 		{
 			const Vector &n = tr.plane.normal;
@@ -150,14 +200,7 @@ namespace BSPSeam
 			{
 				c += n[k] * (tr.endpos[k] + (n[k] > 0.0f ? mins[k] : maxs[k]));
 			}
-			float d = tr.plane.dist;
-			IHandleEntity *hit = reinterpret_cast<IHandleEntity *>(tr.m_pEnt);
-			bool prop = !hit || (EngineIfaces::StaticPropMgr() && EngineIfaces::StaticPropMgr()->IsStaticProp(hit));
-			ICollideable *ent = prop ? nullptr : static_cast<IServerUnknown *>(hit)->GetCollideable();
-			if (ent && ent->GetSolid() == SOLID_BSP)
-			{
-				d += DotProduct(n, ent->GetCollisionOrigin());
-			}
+			float d = WorldPlaneDist(tr);
 			bool axial = std::fabs(n.x) == 1.0f || std::fabs(n.y) == 1.0f || std::fabs(n.z) == 1.0f;
 			if (tr.dispFlags && axial && std::fabs(c + d) < std::fabs(c - d))
 			{
@@ -176,7 +219,6 @@ namespace BSPSeam
 		template<typename Ok>
 		bool FindWall(MoveTrace &mt, const float wallPos[3], const float normal[3], float z, bool listed, Ok ok, CGameTrace &hit)
 		{
-			IEngineTrace *et = EngineIfaces::EngineTrace();
 			float reach = 16.0f * (std::fabs(normal[0]) + std::fabs(normal[1]));
 			for (float out : {48.0f, reach + 2.0f})
 			{
@@ -184,17 +226,13 @@ namespace BSPSeam
 				Vector to(wallPos[0] - normal[0] * 8.0f, wallPos[1] - normal[1] * 8.0f, z);
 				if (listed)
 				{
-					Vector lo, hi;
-					VectorMin(from, to, lo);
-					VectorMax(from, to, hi);
-					et->SetupLeafAndEntityListBox(lo + mt.mins - kListPad, hi + mt.maxs + kListPad, mt.list);
-					mt.Run(from, to, hit);
+					mt.RunListed(from, to, hit);
 				}
 				else
 				{
 					Ray_t ray;
 					ray.Init(from, to, mt.mins, mt.maxs);
-					et->TraceRay(ray, MASK_PLAYERSOLID, &mt.filter, &hit);
+					mt.et->TraceRay(ray, MASK_PLAYERSOLID, &mt.filter, &hit);
 				}
 				if (!hit.startsolid && hit.fraction < 1.0f && ok(hit))
 				{
@@ -233,9 +271,7 @@ namespace BSPSeam
 		{
 			float up = head ? -1.0f : 1.0f;
 			float vel[3] = {-normal[0] * vin, -normal[1] * vin, vz};
-			float origin[3] = {start.x, start.y, start.z}, mn[3], mx[3];
-			collide::MovementListBox(origin, vel, maxspeed, frametime, collide::STEP_SIZE, mn, mx);
-			EngineIfaces::EngineTrace()->SetupLeafAndEntityListBox(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), mt.list);
+			mt.ListForMove(start, vel, maxspeed, frametime);
 
 			float halfG = gravity * 0.5f * frametime;
 			float add = (std::min)((std::max)(30.0f - vin, 0.0f), airaccelerate * maxspeed * frametime * AirScale(mt, vz, halfG));
@@ -253,7 +289,9 @@ namespace BSPSeam
 			{
 				return false;
 			}
-			wallNonAxial = tr.fraction < 0.0001f && tr.plane.type >= PLANE_Z;
+			// From the normal: plane.type doesn't follow it on a box brush's or a prop's hit.
+			const Vector &wn = tr.plane.normal;
+			wallNonAxial = tr.fraction < 0.0001f && std::fabs(wn.x) != 1.0f && std::fabs(wn.y) != 1.0f && std::fabs(wn.z) != 1.0f;
 			// A head from the start: the second bump can leave an overhang.
 			Vector from = head ? start : tr.endpos;
 			mt.Run(from, from - Vector(0.0f, 0.0f, up * 2.0f), tr);
@@ -264,21 +302,27 @@ namespace BSPSeam
 		// its collision mesh's corners, and a brush entity's brushes' tops and bottoms at its origin.
 		void AddBounds(ICollideable *c, const float mn[3], const float mx[3], std::vector<float> &zs)
 		{
-			float z = c->GetCollisionOrigin().z, hi = z + c->OBBMaxs().z, lo = z + c->OBBMins().z;
-			zs.insert(zs.end(), {hi, hi - 0.25f, lo, lo + 0.25f});
+			// World-space boxes of model-space ones: a turned entity's box turns with it.
+			const matrix3x4_t &xf = c->CollisionToWorldTransform();
+			Vector lo, hi;
+			TransformAABB(xf, c->OBBMins(), c->OBBMaxs(), lo, hi);
+			zs.insert(zs.end(), {hi.z, hi.z - 0.25f, lo.z, lo.z + 0.25f});
 			int model = EngineIfaces::BrushModelIndex(c->GetCollisionModel());
 			if (c->GetSolid() == SOLID_BSP && model >= 0)
 			{
-				const Vector &o = c->GetCollisionOrigin();
 				std::vector<int> brushes;
 				BSPData::ModelBrushes(model, brushes);
 				for (int b : brushes)
 				{
 					float bmn[3], bmx[3];
-					if (BSPData::BrushBounds(b, bmn, bmx) && (BSPData::BrushContents(b) & MASK_PLAYERSOLID) && bmn[0] + o.x <= mx[0]
-						&& bmx[0] + o.x >= mn[0] && bmn[1] + o.y <= mx[1] && bmx[1] + o.y >= mn[1])
+					if (!BSPData::BrushBounds(b, bmn, bmx) || !(BSPData::BrushContents(b) & MASK_PLAYERSOLID))
 					{
-						zs.insert(zs.end(), {bmn[2] + o.z, bmx[2] + o.z});
+						continue;
+					}
+					TransformAABB(xf, Vector(bmn[0], bmn[1], bmn[2]), Vector(bmx[0], bmx[1], bmx[2]), lo, hi);
+					if (lo.x <= mx[0] && hi.x >= mn[0] && lo.y <= mx[1] && hi.y >= mn[1])
+					{
+						zs.insert(zs.end(), {lo.z, hi.z});
 					}
 				}
 				return;
@@ -305,23 +349,7 @@ namespace BSPSeam
 			Vector origin;
 		};
 
-		class SolidBrushEntities : public IEntityEnumerator
-		{
-		public:
-			std::vector<ICollideable *> found;
-
-			bool EnumEntity(IHandleEntity *ent) override
-			{
-				ICollideable *c = EngineIfaces::EngineTrace()->GetCollideable(ent);
-				if (c && c->GetSolid() == SOLID_BSP && !(c->GetSolidFlags() & FSOLID_NOT_SOLID))
-				{
-					found.push_back(c);
-				}
-				return true;
-			}
-		};
-
-		// Player-solid brushes touching mn..mx: the world's and unturned solid brush entities' (AddBounds covers turned ones).
+		// Player-solid brushes touching mn..mx: the world's and unturned solid brush entities' (AddBounds gives turned ones' heights).
 		void SolidBrushesInBox(const float mn[3], const float mx[3], std::vector<PlacedBrush> &out)
 		{
 			out.clear();
@@ -335,9 +363,9 @@ namespace BSPSeam
 			{
 				return;
 			}
-			SolidBrushEntities ents;
-			EngineIfaces::EngineTrace()->EnumerateEntities(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), &ents);
-			for (ICollideable *c : ents.found)
+			auto brushEntities = MovementEntities(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]),
+												  [](IHandleEntity *, ICollideable *c) { return c->GetSolid() == SOLID_BSP; });
+			for (ICollideable *c : brushEntities)
 			{
 				int model = EngineIfaces::BrushModelIndex(c->GetCollisionModel());
 				const QAngle &a = c->GetCollisionAngles();
@@ -351,8 +379,16 @@ namespace BSPSeam
 				for (int b : brushes)
 				{
 					float bmn[3], bmx[3];
-					if ((BSPData::BrushContents(b) & MASK_PLAYERSOLID) && BSPData::BrushBounds(b, bmn, bmx) && bmn[0] + o.x <= mx[0]
-						&& bmx[0] + o.x >= mn[0] && bmn[1] + o.y <= mx[1] && bmx[1] + o.y >= mn[1] && bmn[2] + o.z <= mx[2] && bmx[2] + o.z >= mn[2])
+					if (!(BSPData::BrushContents(b) & MASK_PLAYERSOLID) || !BSPData::BrushBounds(b, bmn, bmx))
+					{
+						continue;
+					}
+					for (int k = 0; k < 3; ++k)
+					{
+						bmn[k] += o[k];
+						bmx[k] += o[k];
+					}
+					if (BSPUtil::BoxesOverlap(bmn, bmx, mn, mx))
 					{
 						out.push_back({b, o});
 					}
@@ -396,40 +432,15 @@ namespace BSPSeam
 			}
 			return false;
 		}
-
-		class SolidBounds : public IEntityEnumerator
-		{
-		public:
-			SolidBounds(const float mn[3], const float mx[3], std::vector<float> &zs) : m_mn(mn), m_mx(mx), m_zs(zs) {}
-
-			bool EnumEntity(IHandleEntity *ent) override
-			{
-				ICollideable *c = EngineIfaces::EngineTrace()->GetCollideable(ent);
-				if (c && c->GetSolid() != SOLID_NONE && !(c->GetSolidFlags() & FSOLID_NOT_SOLID))
-				{
-					AddBounds(c, m_mn, m_mx, m_zs);
-				}
-				return true;
-			}
-
-		private:
-			const float *m_mn, *m_mx;
-			std::vector<float> &m_zs;
-		};
 	} // namespace
 
 	int Catch(const float wallPos[3], const float normal[3], float seamZ, float frametime, float gravity, float airaccelerate, float maxspeed,
 			  float outSpeed[2], float outStart[6], bool head)
 	{
 		std::fill(outStart, outStart + 6, 0.0f);
-		outSpeed[0] = 0.0f;
-		outSpeed[1] = kSpeedMax;
-		if (!EngineIfaces::EngineTrace())
-		{
-			return -1;
-		}
-		ITraceListData *list = EngineIfaces::EngineTrace()->AllocTraceListData();
-		if (!list)
+		outSpeed[0] = outSpeed[1] = -1.0f;
+		IEngineTrace *et = EngineIfaces::EngineTrace();
+		if (!et)
 		{
 			return -1;
 		}
@@ -437,12 +448,14 @@ namespace BSPSeam
 		// wideHit: a catch from more than the one exact state (feet 1/32u up, the hull 1/32u off the wall).
 		// A fall hovers only from a tick that starts in the window, so a window of that one state no fall reaches: it is no reason to stop looking.
 		bool speedHit[std::size(kCatchSpeeds)] = {}, wideHit[std::size(kCatchSpeeds)] = {}, wide = false;
-		MoveTrace mt;
-		mt.list = list;
-		mt.mins.Init(-16.0f, -16.0f, 0.0f);
+		MoveTrace mt(et);
+		if (!mt.list)
+		{
+			return -1;
+		}
 		for (int duck = 0; duck < 2; ++duck)
 		{
-			mt.maxs.Init(16.0f, 16.0f, duck ? 54.0f : 72.0f);
+			mt.Hull(duck);
 			for (float dz : kCatchHeights)
 			{
 				float z = head ? seamZ - mt.maxs.z - dz : seamZ + dz;
@@ -458,7 +471,7 @@ namespace BSPSeam
 					CGameTrace at;
 					Ray_t ray;
 					ray.Init(start, start, mt.mins, mt.maxs);
-					EngineIfaces::EngineTrace()->TraceRay(ray, MASK_PLAYERSOLID, &mt.filter, &at);
+					et->TraceRay(ray, MASK_PLAYERSOLID, &mt.filter, &at);
 					if (at.startsolid)
 					{
 						continue;
@@ -497,7 +510,6 @@ namespace BSPSeam
 				}
 			}
 		}
-		EngineIfaces::EngineTrace()->FreeTraceListData(list);
 		if (!flags)
 		{
 			return 0;
@@ -513,7 +525,7 @@ namespace BSPSeam
 			--last;
 		}
 		outSpeed[0] = first == 0 ? 0.0f : kCatchSpeeds[first - 1];
-		outSpeed[1] = last + 1 == std::size(kCatchSpeeds) ? kSpeedMax : kCatchSpeeds[last + 1];
+		outSpeed[1] = last + 1 == std::size(kCatchSpeeds) ? collide::SPEED_MAX : kCatchSpeeds[last + 1];
 		return flags | (head || wide ? 0 : CATCH_WALK_IN);
 	}
 
@@ -521,31 +533,29 @@ namespace BSPSeam
 	{
 		outInfo[0] = 0.0f;
 		outInfo[1] = 0.0f;
-		if (!EngineIfaces::EngineTrace())
+		IEngineTrace *et = EngineIfaces::EngineTrace();
+		if (!et)
 		{
 			return -1;
 		}
-		int axis = std::fabs(normal[0]) > 0.999f ? 0 : (std::fabs(normal[1]) > 0.999f ? 1 : -1);
+		int axis = AxisOf(normal);
 		if (axis < 0)
 		{
-			return 0; // box brushes are axial
+			return 0;
 		}
 		float sign = normal[axis] > 0.0f ? 1.0f : -1.0f;
-		ITraceListData *list = EngineIfaces::EngineTrace()->AllocTraceListData();
-		if (!list)
+		int flags = 0;
+		float halfG = gravity * 0.5f * frametime;
+		MoveTrace mt(et);
+		if (!mt.list)
 		{
 			return -1;
 		}
-		int flags = 0;
-		float halfG = gravity * 0.5f * frametime;
-		MoveTrace mt;
-		mt.list = list;
-		mt.mins.Init(-16.0f, -16.0f, 0.0f);
 		float boxFace = NAN;
 		bool boxBottom = false;
 		for (int duck = 0; duck < 2; ++duck)
 		{
-			mt.maxs.Init(16.0f, 16.0f, duck ? 54.0f : 72.0f);
+			mt.Hull(duck);
 			bool caught = false;
 			for (float vz : kTbSpeeds)
 			{
@@ -579,7 +589,7 @@ namespace BSPSeam
 													start[axis] = c;
 													Ray_t still;
 													still.Init(start, start, mt.mins, mt.maxs);
-													EngineIfaces::EngineTrace()->TraceRay(still, MASK_PLAYERSOLID, &mt.filter, &at);
+													et->TraceRay(still, MASK_PLAYERSOLID, &mt.filter, &at);
 													return !at.startsolid;
 												});
 					if (!clear)
@@ -588,9 +598,8 @@ namespace BSPSeam
 					}
 					// Ground within 2u: CategorizePosition would have landed the player at the end of the tick before.
 					{
-						float fall[3] = {0.0f, 0.0f, -vz}, origin[3] = {start.x, start.y, start.z}, mn[3], mx[3];
-						collide::MovementListBox(origin, fall, maxspeed, frametime, collide::STEP_SIZE, mn, mx);
-						EngineIfaces::EngineTrace()->SetupLeafAndEntityListBox(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), mt.list);
+						const float fall[3] = {0.0f, 0.0f, -vz};
+						mt.ListForMove(start, fall, maxspeed, frametime);
 						mt.Run(start, start - Vector(0.0f, 0.0f, 2.0f), at);
 					}
 					if (!at.startsolid && at.fraction < 1.0f && at.plane.normal.z >= 0.7f)
@@ -611,18 +620,17 @@ namespace BSPSeam
 					for (float push : pushes)
 					{
 						// Movement builds its list box before gravity.
-						float vel[3] = {-normal[0] * push, -normal[1] * push, -vm}, start0[3] = {vel[0], vel[1], -vz};
-						float origin[3] = {start.x, start.y, start.z}, mn[3], mx[3];
-						collide::MovementListBox(origin, start0, maxspeed, frametime, collide::STEP_SIZE, mn, mx);
-						EngineIfaces::EngineTrace()->SetupLeafAndEntityListBox(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), mt.list);
+						float vel[3] = {-normal[0] * push, -normal[1] * push, -vm}, listVel[3] = {vel[0], vel[1], -vz};
+						mt.ListForMove(start, listVel, maxspeed, frametime);
 						CGameTrace tr;
 						mt.Run(start, start + Vector(vel[0], vel[1], vel[2]) * frametime, tr);
 						// A floor at fraction 0 above the feet is the box's top.
-						if (!tr.startsolid && tr.fraction < 0.0001f && tr.plane.normal.z > 0.7f && tr.plane.dist > start.z + 1.0f)
+						float boxTop = WorldPlaneDist(tr);
+						if (!tr.startsolid && tr.fraction < 0.0001f && tr.plane.normal.z > 0.7f && boxTop > start.z + 1.0f)
 						{
 							if (!flags)
 							{
-								outInfo[0] = tr.plane.dist - edgeZ;
+								outInfo[0] = boxTop - edgeZ;
 								outInfo[1] = gap;
 							}
 							caught = true;
@@ -644,7 +652,6 @@ namespace BSPSeam
 				flags |= duck ? CATCH_DUCKED : CATCH_STANDING;
 			}
 		}
-		EngineIfaces::EngineTrace()->FreeTraceListData(list);
 		return flags;
 	}
 
@@ -657,19 +664,16 @@ namespace BSPSeam
 			return -1;
 		}
 		Vector n(normal[0], normal[1], 0.0f);
-		ITraceListData *list = et->AllocTraceListData();
-		if (!list)
+		MoveTrace mt(et);
+		if (!mt.list)
 		{
 			return -1;
 		}
-		MoveTrace mt;
-		mt.list = list;
-		mt.mins.Init(-16.0f, -16.0f, 0.0f);
-		HullTests ht {et, mt};
+		HullTests ht {mt};
 		int creep = 0, exact = 0;
 		for (int duck = 0; duck < 2; ++duck)
 		{
-			mt.maxs.Init(16.0f, 16.0f, duck ? 54.0f : 72.0f);
+			mt.Hull(duck);
 			float z = edgeZ + 0.03125f;
 			// The face the hull rests against, 1u up: lower, a ramp rising into the wall is in the way.
 			CGameTrace hit;
@@ -803,57 +807,46 @@ namespace BSPSeam
 				exact |= bit;
 			}
 		}
-		et->FreeTraceListData(list);
 		return creep ? creep : (exact ? exact | CATCH_EXACT : 0);
 	}
 
-	int PixelwalkEnd(const float endPos[3], const float normal[3], const float along[2], float edgeZ, float out[3])
+	int PixelwalkEnd(const float endPos[3], const float normal[3], const float along[2], float edgeZ, float outInfo[4])
 	{
-		out[0] = out[1] = out[2] = 0.0f;
+		outInfo[0] = outInfo[1] = outInfo[2] = outInfo[3] = 0.0f;
 		IEngineTrace *et = EngineIfaces::EngineTrace();
 		if (!et)
 		{
 			return -1;
 		}
-		int axis = std::fabs(normal[0]) > 0.999f ? 0 : (std::fabs(normal[1]) > 0.999f ? 1 : -1);
+		int axis = AxisOf(normal);
 		if (axis < 0)
 		{
 			return 0;
 		}
 		float sign = normal[axis] > 0.0f ? 1.0f : -1.0f, z = edgeZ + 0.03125f;
-		ITraceListData *list = et->AllocTraceListData();
-		if (!list)
+		MoveTrace mt(et);
+		if (!mt.list)
 		{
 			return -1;
 		}
-		MoveTrace mt;
-		mt.list = list;
-		mt.mins.Init(-16.0f, -16.0f, 0.0f);
-		HullTests ht {et, mt};
+		HullTests ht {mt};
 		int flags = 0;
 		for (int duck = 0; duck < 2; ++duck)
 		{
-			mt.maxs.Init(16.0f, 16.0f, duck ? 54.0f : 72.0f);
-			Vector in(endPos[0] + along[0] * 17.0f, endPos[1] + along[1] * 17.0f, z);
-			Vector from(in.x + normal[0] * 48.0f, in.y + normal[1] * 48.0f, z), to(in.x - normal[0] * 8.0f, in.y - normal[1] * 8.0f, z);
-			Vector lo, hi;
-			VectorMin(from, to, lo);
-			VectorMax(from, to, hi);
-			et->SetupLeafAndEntityListBox(lo + mt.mins - kListPad, hi + mt.maxs + kListPad, mt.list);
+			mt.Hull(duck);
+			const float in[3] = {endPos[0] + along[0] * 17.0f, endPos[1] + along[1] * 17.0f, z};
 			CGameTrace hit;
-			mt.Run(from, to, hit);
-			bool own = false;
-			float dist = hit.startsolid || hit.fraction >= 1.0f ? 0.0f : HitDist(hit, mt.mins, mt.maxs, &own);
-			if (hit.startsolid || hit.fraction >= 1.0f || hit.plane.normal[axis] * sign <= 0.999f
-				|| std::fabs((endPos[axis] - dist * sign) * sign) > 0.1f)
+			if (!FindWall(mt, in, normal, z, true, [&](const CGameTrace &tr) { return tr.plane.normal[axis] * sign > 0.999f; }, hit))
+			{
+				continue;
+			}
+			bool own;
+			float dist = HitDist(hit, mt.mins, mt.maxs, &own);
+			if (!own || std::fabs((endPos[axis] - dist * sign) * sign) > 0.1f)
 			{
 				continue;
 			}
 			float onFace = dist * sign + 16.0f * sign;
-			if (!own)
-			{
-				continue;
-			}
 			auto origin = [&](float s, float gap)
 			{
 				Vector q(endPos[0] + along[0] * s, endPos[1] + along[1] * s, z);
@@ -877,6 +870,7 @@ namespace BSPSeam
 			{
 				continue;
 			}
+			// The first s where test holds; a midpoint landing on an end's origin counts as that end.
 			auto bisect = [&](auto test)
 			{
 				float a = -17.0f, b = 17.0f;
@@ -884,7 +878,8 @@ namespace BSPSeam
 				{
 					float m = (a + b) * 0.5f;
 					Vector at = origin(m, 0.0f);
-					(at == origin(a, 0.0f) ? false : at == origin(b, 0.0f) || test(m)) ? b = m : a = m;
+					bool holds = at == origin(a, 0.0f) ? false : (at == origin(b, 0.0f) || test(m));
+					(holds ? b : a) = m;
 				}
 				return b;
 			};
@@ -909,14 +904,121 @@ namespace BSPSeam
 			{
 				// The standing hull's strip where both stand.
 				Vector m = origin(mid, 0.0f);
-				out[0] = m.x;
-				out[1] = m.y;
-				out[2] = sb - sa;
+				outInfo[0] = sb - sa;
+				outInfo[1] = groundZ;
+				outInfo[2] = m.x;
+				outInfo[3] = m.y;
 			}
 			flags |= duck ? CATCH_DUCKED : CATCH_STANDING;
 		}
-		et->FreeTraceListData(list);
 		return flags ? flags | CATCH_EXACT : 0;
+	}
+
+	namespace
+	{
+		// A box whose XY holds the sample and whose top (bottom) is at seamZ, within kSeamSlack, is the lower (upper) one, the first of each.
+		// True once both are found.
+		bool SeamPairMatch(const float mn[3], const float mx[3], const float samplePos[3], float seamZ, int i, int &outLower, int &outUpper)
+		{
+			if (samplePos[0] < mn[0] - kSeamSlack || samplePos[0] > mx[0] + kSeamSlack || samplePos[1] < mn[1] - kSeamSlack
+				|| samplePos[1] > mx[1] + kSeamSlack)
+			{
+				return false;
+			}
+			if (std::fabs(mx[2] - seamZ) < kSeamSlack && outLower < 0)
+			{
+				outLower = i;
+			}
+			if (std::fabs(mn[2] - seamZ) < kSeamSlack && outUpper < 0)
+			{
+				outUpper = i;
+			}
+			return outLower >= 0 && outUpper >= 0;
+		}
+
+		// The world's player-solid brushes that can match, in brush order: a box a little wider than the match, which rounds differently.
+		void SeamPairBrushes(const float samplePos[3], float seamZ, std::vector<int> &out)
+		{
+			const float pad = 2.0f * kSeamSlack;
+			const float mn[3] = {samplePos[0] - pad, samplePos[1] - pad, seamZ - pad}, mx[3] = {samplePos[0] + pad, samplePos[1] + pad, seamZ + pad};
+			BSPData::WorldBrushesInBox(mn, mx, MASK_PLAYERSOLID, out);
+		}
+	} // namespace
+
+	bool FindBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper)
+	{
+		outLower = outUpper = -1;
+		std::vector<int> brushes;
+		SeamPairBrushes(samplePos, seamZ, brushes);
+		for (int b : brushes)
+		{
+			float mn[3], mx[3];
+			if (BSPData::BrushBounds(b, mn, mx) && SeamPairMatch(mn, mx, samplePos, seamZ, b, outLower, outUpper))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool FindBoxBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper)
+	{
+		outLower = outUpper = -1;
+		std::vector<int> brushes;
+		SeamPairBrushes(samplePos, seamZ, brushes);
+		for (int b : brushes)
+		{
+			int box = BSPData::BoxIndexForBrush(b);
+			float mn[3], mx[3];
+			if (box >= 0 && BSPData::BoxBrushBounds(box, mn, mx) && SeamPairMatch(mn, mx, samplePos, seamZ, box, outLower, outUpper))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool LeafBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper, int &outLeaf, int &outLowerPos, int &outUpperPos)
+	{
+		outLeaf = outLowerPos = outUpperPos = -1;
+		if (!FindBrushPairAtSeam(samplePos, seamZ, outLower, outUpper))
+		{
+			return false;
+		}
+		// The leaf just below the seam, inside the lower brush.
+		float leafSample[3] = {samplePos[0], samplePos[1], seamZ - 0.5f};
+		outLeaf = BSPData::LeafAtPoint(leafSample);
+		const uint16_t *brushes = nullptr;
+		int n = BSPData::LeafBrushes(outLeaf, brushes);
+		for (int i = 0; i < n; ++i)
+		{
+			if (brushes[i] == outLower && outLowerPos < 0)
+			{
+				outLowerPos = i;
+			}
+			if (brushes[i] == outUpper && outUpperPos < 0)
+			{
+				outUpperPos = i;
+			}
+		}
+		return outLowerPos >= 0 && outUpperPos >= 0 && outLowerPos < outUpperPos;
+	}
+
+	bool SideWallAt(const float wallPos[3], const float normal[3], float z)
+	{
+		IEngineTrace *et = EngineIfaces::EngineTrace();
+		if (!et)
+		{
+			return false;
+		}
+		float out = 16.0f * (std::fabs(normal[0]) + std::fabs(normal[1])) + 0.1f;
+		Vector hull(wallPos[0] + normal[0] * out, wallPos[1] + normal[1] * out, z);
+		Ray_t ray;
+		ray.Init(hull, hull, Vector(-16.0f, -16.0f, 0.0f), Vector(16.0f, 16.0f, 1.0f));
+		MovementFilter filter;
+		CGameTrace tr;
+		et->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+		return tr.startsolid;
 	}
 
 	void Candidates(const float wallPos[3], const float normal[3], float zMin, float zMax, std::vector<float> &out)
@@ -932,6 +1034,7 @@ namespace BSPSeam
 		{
 			std::vector<PlacedBrush> brushes;
 			SolidBrushesInBox(mn, mx, brushes);
+			std::vector<float> v;
 			for (const PlacedBrush &pb : brushes)
 			{
 				int b = pb.brush;
@@ -941,20 +1044,35 @@ namespace BSPSeam
 					float top, bottom;
 					float x = wallPos[0] - normal[0] * 0.25f + along[0] * off;
 					float y = wallPos[1] - normal[1] * 0.25f + along[1] * off;
-					if (BSPData::BrushColumnSpan(b, x - o.x, y - o.y, bottom, top))
+					if (BSPData::BrushColumnSpan(b, x - o.x, y - o.y, kSeamSlack, bottom, top))
 					{
 						zs.push_back(top + o.z);
 						zs.push_back(bottom + o.z);
 					}
 				}
+				// A box brush has no sides: its corners are its bounds'.
+				float bmn[3], bmx[3];
+				if (BSPData::IsBoxBrush(b) && BSPData::BrushBounds(b, bmn, bmx))
+				{
+					for (int c = 0; c < 4; ++c)
+					{
+						float x = ((c & 1) ? bmx[0] : bmn[0]) + o.x, y = ((c & 2) ? bmx[1] : bmn[1]) + o.y;
+						if (x >= mn[0] && x <= mx[0] && y >= mn[1] && y <= mx[1])
+						{
+							zs.push_back(bmn[2] + o.z);
+							zs.push_back(bmx[2] + o.z);
+							break;
+						}
+					}
+				}
 				for (int s = 0, sides = BSPData::BrushSideCount(b); s < sides; ++s)
 				{
-					float n[3], d, v[3 * 64];
+					float n[3], d;
 					if (BSPData::BrushSideBevel(b, s) || !BSPData::BrushSidePlane(b, s, n, d))
 					{
 						continue;
 					}
-					int nv = BSPData::BrushSideWinding(b, s, v, 64);
+					int nv = BSPData::BrushSideWinding(b, s, v);
 					for (int i = 0; i < nv; ++i)
 					{
 						for (int k = 0; k < 3; ++k)
@@ -1001,8 +1119,10 @@ namespace BSPSeam
 					AddBounds(props[i], mn, mx, zs);
 				}
 			}
-			SolidBounds entities(mn, mx, zs);
-			EngineIfaces::EngineTrace()->EnumerateEntities(boxMin, boxMax, &entities);
+			for (ICollideable *c : MovementEntities(boxMin, boxMax, [](IHandleEntity *, ICollideable *) { return true; }))
+			{
+				AddBounds(c, mn, mx, zs);
+			}
 
 			MovementFilter filter;
 			Vector from(wallPos[0] + normal[0] * 2.0f, wallPos[1] + normal[1] * 2.0f, 0.0f);

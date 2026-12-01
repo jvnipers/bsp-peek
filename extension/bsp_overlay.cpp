@@ -2,34 +2,31 @@
 #include "bsp_lumps.h"
 #include "engine_ifaces.h"
 #include "bsp_seam.h"
-#include "bsp_seam_filter.h"
+#include "bsp_util.h"
 
-#include "bspflags.h"
-#include "datacache/imdlcache.h"
-#include "engine/IEngineTrace.h"
-#include "gametrace.h"
 #include "tier1/checksum_crc.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <list>
 #include <map>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifdef _WIN32
-#include <direct.h>
 #include <process.h>
 #define getpid _getpid
 #else
-#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
-SH_DECL_HOOK1_void(IServerGameDLL, Think, SH_NOATTRIB, false, bool);
+namespace fs = std::filesystem;
 
 namespace BSPOverlay
 {
@@ -39,10 +36,6 @@ namespace BSPOverlay
 		constexpr float kSlide = 16.0f; // half a hull: how far a point is tested toward its neighbour at a side wall
 		constexpr uint32_t kFormat = 1;
 		constexpr int kAllKinds = KIND_PIXELSURF | KIND_HEADSEAM | KIND_TEXTUREBUG | KIND_PIXELWALK | KIND_PIXELWALK_EXACT | KIND_PIXELSURF_WALK_IN;
-		// Per host frame while hibernating, whose every tick sleeps sv_hibernate_ms: a hibernating server answers packets this late.
-		constexpr double kThinkSeconds = 0.25;
-		// Awake: well under a 128-tick frame (7.8 ms).
-		constexpr double kBuildSeconds = 0.002;
 
 		// BSPSeam's points for a spacing, which stay until map end.
 		struct Points
@@ -83,14 +76,12 @@ namespace BSPOverlay
 			bool done; // on this map: loaded or finished
 		};
 
-		// CBaseServer::m_bHibernating of the game server; null: no passes while hibernating.
-		const uint8_t *g_hibernating = nullptr;
-		IMDLCache *g_mdlcache = nullptr;
-
 		bool g_mapReady = false;
-		std::string g_map, g_cacheDir;
+		// g_map: the name in file names (no slashes).
+		std::string g_mapName, g_map, g_cacheDir;
 		uint32_t g_bspKey = 0, g_buildKey = 0;
-		bool g_cacheOk = false;
+		// The map's key, worked out on the first save or load: it reads the BSP file, which a map no plugin tests needn't.
+		bool g_keyTried = false, g_cacheOk = false;
 		// Each warning once per process: they'd repeat every map.
 		bool g_warnedSave = false, g_warnedKey = false;
 
@@ -158,8 +149,8 @@ namespace BSPOverlay
 			if (bits & BSPSeam::EDGE_END)
 			{
 				const float along[2] = {row[9] - row[7], row[10] - row[8]};
-				float out[3];
-				if ((mask & KIND_PIXELWALK_EXACT) && BSPSeam::PixelwalkEnd(wall, flat, along, row[2], out) > 0)
+				float info[4];
+				if ((mask & KIND_PIXELWALK_EXACT) && BSPSeam::PixelwalkEnd(wall, flat, along, row[2], info) > 0)
 				{
 					kinds |= KIND_PIXELWALK_EXACT;
 				}
@@ -198,19 +189,6 @@ namespace BSPOverlay
 			return kinds & mask;
 		}
 
-		// A one-unit slice of a hull against the face from z up starts solid on what blocks movement: a side wall is there.
-		bool HullBlocked(const float *row, float z)
-		{
-			float out = 16.0f * (std::fabs(row[3]) + std::fabs(row[4])) + 0.1f;
-			Vector hull(row[0] + row[3] * out, row[1] + row[4] * out, z);
-			Ray_t ray;
-			ray.Init(hull, hull, Vector(-16.0f, -16.0f, 0.0f), Vector(16.0f, 16.0f, 1.0f));
-			BSPSeam::MovementFilter filter;
-			CGameTrace tr;
-			EngineIfaces::EngineTrace()->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
-			return tr.startsolid;
-		}
-
 		void TestToward(Pass &p, const Points &pts, int miss, int other, int kinds)
 		{
 			if (!kinds)
@@ -220,12 +198,13 @@ namespace BSPOverlay
 			const float *a = pts.Row(miss), *b = pts.Row(other);
 			// A side wall at the edge: just above it where the hull stands over the edge (pixelsurf, pixelwalk), just under it for the rest.
 			int px = kinds & (KIND_PIXELSURF | KIND_PIXELSURF_WALK_IN | KIND_PIXELWALK | KIND_PIXELWALK_EXACT), rest = kinds & ~px;
+			const float flat[3] = {a[3], a[4], 0.0f};
 			kinds = 0;
-			if (px && HullBlocked(a, a[2] + 0.04f))
+			if (px && BSPSeam::SideWallAt(a, flat, a[2] + 0.04f))
 			{
 				kinds |= px;
 			}
-			if (rest && HullBlocked(a, a[2] - 1.04f))
+			if (rest && BSPSeam::SideWallAt(a, flat, a[2] - 1.04f))
 			{
 				kinds |= rest;
 			}
@@ -244,12 +223,28 @@ namespace BSPOverlay
 
 		// Where the face goes on behind a side wall, a hull against a point can be inside that wall and miss what its neighbour catches.
 		// Moved up to kSlide toward the neighbour it still covers the point: so a beam reaches the side wall.
+		// The same edge's next stretch from point i in direction step (a stretch has a point per height it's tested at), -1 if none.
+		int NextStretch(const Points &pts, int i, int step)
+		{
+			const float *ri = pts.Row(i);
+			for (int j = i + step; j >= 0 && j < pts.Count() && pts.Row(j)[5] == ri[5]; j += step)
+			{
+				const float *rj = pts.Row(j);
+				if (!std::equal(rj + 7, rj + 11, ri + 7))
+				{
+					return j;
+				}
+			}
+			return -1;
+		}
+
 		void TestEnds(Pass &p, const Points &pts, int i)
 		{
 			const float *ri = pts.Row(i);
-			for (int j = i - 1; j <= i + 1; j += 2)
+			for (int step : {-1, 1})
 			{
-				if (j < 0 || j >= pts.Count() || pts.Row(j)[5] != ri[5])
+				int j = NextStretch(pts, i, step);
+				if (j < 0)
 				{
 					continue;
 				}
@@ -324,16 +319,85 @@ namespace BSPOverlay
 			p.next = 0;
 		}
 
+		bool CacheOk();
+
+		// <cacheDir>/<map>/: one file per BSP version, extension build and pass.
+		std::string MapDir()
+		{
+			return g_cacheDir + "/" + g_map;
+		}
+
+		// <BSP key>_<build key>_: the start of every current file's name in MapDir.
+		std::string CurrentPrefix()
+		{
+			char prefix[32];
+			snprintf(prefix, sizeof(prefix), "%08x_%08x_", g_bspKey, g_buildKey);
+			return prefix;
+		}
+
 		std::string CachePath(const Pass &p)
 		{
 			Crc key;
 			key.Add(&kFormat, sizeof(kFormat));
-			key.Add(&g_buildKey, sizeof(g_buildKey));
 			key.Add(&p.spacing, sizeof(p.spacing));
 			key.Add(p.values, 4 * sizeof(float));
-			char name[64];
-			snprintf(name, sizeof(name), "_%08x_%08x.bin", g_bspKey, key.Done());
-			return g_cacheDir + "/" + g_map + name;
+			char name[16];
+			snprintf(name, sizeof(name), "%08x.bin", key.Done());
+			return MapDir() + "/" + CurrentPrefix() + name;
+		}
+
+		bool IsHex8(const std::string &s, size_t at)
+		{
+			return at + 8 <= s.size() && std::all_of(s.begin() + at, s.begin() + at + 8, [](char c) { return std::isxdigit((unsigned char)c); });
+		}
+
+		// Unused for this long, another BSP version's or extension build's file is stale.
+		// Servers on other builds can share the folder: a load marks a file used.
+		constexpr auto kStaleAfter = std::chrono::hours(24 * 30);
+
+		bool OlderThan(const fs::path &path, fs::file_time_type::duration age)
+		{
+			std::error_code ec;
+			fs::file_time_type t = fs::last_write_time(path, ec);
+			return !ec && fs::file_time_type::clock::now() - t > age;
+		}
+
+		// Files of this map's other BSP versions and extension builds unused for kStaleAfter:
+		// in MapDir, and in the flat <map>_<8 hex>_<8 hex>.bin layout of earlier builds. And crashed saves' temp files.
+		void PruneStale()
+		{
+			std::string current = CurrentPrefix();
+			std::vector<fs::path> stale;
+			auto scan = [&](const std::string &dir, const char *ext, auto isStale)
+			{
+				std::error_code ec;
+				for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+				{
+					const fs::path &path = it->path();
+					std::string name = path.filename().string();
+					if (it->is_regular_file(ec) && path.extension() == ext && isStale(path, name))
+					{
+						stale.push_back(path);
+					}
+				}
+			};
+			scan(MapDir(), ".bin", [&](const fs::path &path, const std::string &name)
+				 { return name.compare(0, current.size(), current) != 0 && OlderThan(path, kStaleAfter); });
+			// A crashed save's. Another server sharing the folder may be writing a younger one.
+			scan(MapDir(), ".tmp", [](const fs::path &path, const std::string &) { return OlderThan(path, std::chrono::hours(1)); });
+			scan(g_cacheDir, ".bin",
+				 [&](const fs::path &path, const std::string &name)
+				 {
+					 size_t stem = name.size() - 4; // <map>_XXXXXXXX_XXXXXXXX
+					 return stem == g_map.size() + 18 && name.compare(0, g_map.size(), g_map) == 0 && name[g_map.size()] == '_'
+							&& IsHex8(name, g_map.size() + 1) && name[g_map.size() + 9] == '_' && IsHex8(name, g_map.size() + 10)
+							&& OlderThan(path, kStaleAfter);
+				 });
+			for (const fs::path &path : stale)
+			{
+				std::error_code ec;
+				fs::remove(path, ec);
+			}
 		}
 
 		// "BSPO", format, BSP key, build key, spacing, values, point count, points' CRC; a kind per point follows it.
@@ -357,10 +421,12 @@ namespace BSPOverlay
 		void Save(Pass &p)
 		{
 			p.saved = true;
-			if (!g_cacheOk)
+			if (!CacheOk())
 			{
 				return;
 			}
+			std::error_code ec;
+			fs::create_directories(MapDir(), ec);
 			std::string path = CachePath(p);
 			// Per process: servers sharing the folder don't write into each other's file.
 			char pid[32];
@@ -379,24 +445,29 @@ namespace BSPOverlay
 				remove(path.c_str());
 				ok = rename(tmp.c_str(), path.c_str()) == 0;
 			}
+			if (ok)
+			{
+				PruneStale();
+			}
 			if (!ok)
 			{
 				remove(tmp.c_str());
 				if (!g_warnedSave)
 				{
 					g_warnedSave = true;
-					smutils->LogError(myself, "Seam overlay pass not saved to %s", path.c_str());
+					EngineIfaces::LogError("Seam overlay pass not saved to %s", path.c_str());
 				}
 			}
 		}
 
 		bool Load(Pass &p)
 		{
-			if (!g_cacheOk)
+			if (!CacheOk())
 			{
 				return false;
 			}
-			FILE *f = fopen(CachePath(p).c_str(), "rb");
+			std::string path = CachePath(p);
+			FILE *f = fopen(path.c_str(), "rb");
 			if (!f)
 			{
 				return false;
@@ -414,6 +485,9 @@ namespace BSPOverlay
 			p.order.clear();
 			p.next = 0;
 			p.saved = true;
+			// Used: PruneStale of a server on another build leaves it.
+			std::error_code ec;
+			fs::last_write_time(path, fs::file_time_type::clock::now(), ec);
 			return true;
 		}
 
@@ -484,52 +558,6 @@ namespace BSPOverlay
 			return false;
 		}
 
-		std::chrono::steady_clock::time_point Deadline(double seconds)
-		{
-			return std::chrono::steady_clock::now()
-				   + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
-		}
-
-		// The engine calls Think once per host frame, hibernating too; GameFrame (plugins' timers and frames) only when not.
-		void OnThink(bool)
-		{
-			bool hibernating = g_hibernating && *g_hibernating;
-			// Model data the traces read stays cached until EndLock, as a game frame's lock keeps it.
-			if (g_mdlcache)
-			{
-				g_mdlcache->BeginLock();
-			}
-			// The wall edge build first: passes need its points. Awake, a little a frame. One budget for both.
-			auto until = Deadline(kThinkSeconds);
-			if (!BSPSeam::EdgeBuildStep(hibernating ? kThinkSeconds : kBuildSeconds) && hibernating)
-			{
-				while (std::chrono::steady_clock::now() < until && WorkOne())
-				{
-				}
-			}
-			if (g_mdlcache)
-			{
-				g_mdlcache->EndLock();
-			}
-			RETURN_META(MRES_IGNORED);
-		}
-
-		void MakeDirs(const std::string &path)
-		{
-			for (size_t k = 1; k <= path.size(); ++k)
-			{
-				if (k == path.size() || path[k] == '/' || path[k] == '\\')
-				{
-					std::string dir = path.substr(0, k);
-#ifdef _WIN32
-					_mkdir(dir.c_str());
-#else
-					mkdir(dir.c_str(), 0775);
-#endif
-				}
-			}
-		}
-
 		bool FileCrc(const char *path, uint32_t &out)
 		{
 			FILE *f = fopen(path, "rb");
@@ -566,26 +594,23 @@ namespace BSPOverlay
 			out = crc.Done();
 			return true;
 		}
-	} // namespace
 
-	void Init(IGameConfig *gc)
-	{
-		void *sv = nullptr;
-		int offset = 0;
-		if (gc->GetAddress("sv", &sv) && sv && gc->GetOffset("sv_hibernating", &offset))
+		bool CacheOk()
 		{
-			g_hibernating = static_cast<const uint8_t *>(sv) + offset;
+			if (!g_keyTried)
+			{
+				g_keyTried = true;
+				g_cacheOk = g_buildKey != 0 && BSPLumps::IsLoaded(g_mapName.c_str()) && BspKey(g_bspKey);
+				if (!g_cacheOk && !g_warnedKey)
+				{
+					g_warnedKey = true;
+					EngineIfaces::LogError("Seam overlay passes of %s not saved: its BSP lumps didn't load, or no extension build key",
+										   g_mapName.c_str());
+				}
+			}
+			return g_cacheOk;
 		}
-		else
-		{
-			smutils->LogError(myself, "No seam overlay passes while hibernating: no \"sv\" address or \"sv_hibernating\" offset in gamedata");
-		}
-		g_mdlcache = static_cast<IMDLCache *>(EngineIfaces::ModuleInterface("datacache", MDLCACHE_INTERFACE_VERSION));
-		if (!g_mdlcache)
-		{
-			smutils->LogError(myself, "No %s: overlay passes while hibernating run without the model cache's frame lock", MDLCACHE_INTERFACE_VERSION);
-		}
-	}
+	} // namespace
 
 	int Start(const float values[4], float spacing, const float *origin, bool useCache)
 	{
@@ -634,12 +659,14 @@ namespace BSPOverlay
 		return 0;
 	}
 
-	void Nearest(const float origin[3])
+	int Nearest(const float origin[3])
 	{
-		if (g_active && !g_active->Done())
+		if (!g_active)
 		{
-			Order(*g_active, origin);
+			return -1;
 		}
+		Order(*g_active, origin);
+		return (int)(g_active->order.size() - g_active->next);
 	}
 
 	int Step(float seconds)
@@ -648,7 +675,7 @@ namespace BSPOverlay
 		{
 			return -1;
 		}
-		auto until = Deadline(seconds);
+		auto until = BSPUtil::Deadline(seconds);
 		while (!g_active->Done() && std::chrono::steady_clock::now() < until)
 		{
 			RunOne(*g_active);
@@ -684,31 +711,22 @@ namespace BSPOverlay
 		{
 			g_buildKey = 0;
 		}
-		SH_ADD_HOOK(IServerGameDLL, Think, gamedll, SH_STATIC(OnThink), false);
 	}
 
-	void OnUnload()
+	void Work(std::chrono::steady_clock::time_point until)
 	{
-		SH_REMOVE_HOOK(IServerGameDLL, Think, gamedll, SH_STATIC(OnThink), false);
+		while (std::chrono::steady_clock::now() < until && WorkOne())
+		{
+		}
 	}
 
 	void OnMapStart(const char *mapname, const char *cacheDir)
 	{
-		g_map = mapname;
+		g_mapName = g_map = mapname;
 		std::replace(g_map.begin(), g_map.end(), '/', '_');
 		std::replace(g_map.begin(), g_map.end(), '\\', '_');
 		g_cacheDir = cacheDir;
-		MakeDirs(g_cacheDir);
-		g_cacheOk = g_buildKey != 0 && BSPLumps::IsLoaded(mapname) && BspKey(g_bspKey);
-		if (!g_cacheOk && !g_warnedKey)
-		{
-			g_warnedKey = true;
-			smutils->LogError(myself, "Seam overlay passes of %s not saved: its BSP lumps didn't load, or no extension build key", mapname);
-		}
-		for (QueueEntry &q : g_queue)
-		{
-			q.done = false;
-		}
+		g_keyTried = g_cacheOk = false;
 		g_mapReady = true;
 	}
 
@@ -718,5 +736,6 @@ namespace BSPOverlay
 		g_active = nullptr;
 		g_passes.clear();
 		g_points.clear();
+		g_queue.clear();
 	}
 } // namespace BSPOverlay
