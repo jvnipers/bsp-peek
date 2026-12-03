@@ -56,7 +56,7 @@ namespace BSPOverlay
 
 		struct Pass
 		{
-			float values[4];
+			float values[kValues];
 			float spacing;
 			std::vector<int> kinds; // -1 untested
 			std::vector<int> order;
@@ -71,7 +71,7 @@ namespace BSPOverlay
 
 		struct QueueEntry
 		{
-			float values[4];
+			float values[kValues];
 			float spacing;
 			bool done; // on this map: loaded or finished
 		};
@@ -113,12 +113,12 @@ namespace BSPOverlay
 			}
 		};
 
-		bool SameValues(const float a[4], const float b[4])
+		bool SameValues(const float a[kValues], const float b[kValues])
 		{
-			return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3];
+			return std::equal(a, a + kValues, b);
 		}
 
-		Pass *FindPass(const float values[4], float spacing)
+		Pass *FindPass(const float values[kValues], float spacing)
 		{
 			for (Pass &p : g_passes)
 			{
@@ -139,7 +139,7 @@ namespace BSPOverlay
 		// Pixelsurf needs the wall to go on past the edge, something holding a hull over it against the wall, or the wall rising into it
 		// as a ramp; head seam and texturebug come from bottom edges and from top edges a face goes on flush above
 		// (a seam the lower face's edge stands for).
-		int TestAt(const float *row, float shift, int mask, const float v[4])
+		int TestAt(const float *row, float shift, int mask, const float v[kValues])
 		{
 			const float wall[3] = {row[0] - row[4] * shift, row[1] + row[3] * shift, row[2]};
 			const float flat[3] = {row[3], row[4], 0.0f};
@@ -168,7 +168,7 @@ namespace BSPOverlay
 			float speed[2], start[6];
 			if ((mask & (KIND_PIXELSURF | KIND_PIXELSURF_WALK_IN)) && (bits & (BSPSeam::EDGE_CONTINUES | BSPSeam::EDGE_RESUMES | BSPSeam::EDGE_RAMP)))
 			{
-				int f = BSPSeam::Catch(wall, flat, row[2], v[0], v[1], v[2], v[3], speed, start, false);
+				int f = BSPSeam::Catch(wall, flat, row[2], v[0], v[1], v[2], v[3], speed, start, false, v[4] != 0.0f);
 				if (f > 0)
 				{
 					kinds |= (f & BSPSeam::CATCH_WALK_IN) ? KIND_PIXELSURF_WALK_IN : KIND_PIXELSURF;
@@ -176,7 +176,7 @@ namespace BSPOverlay
 			}
 			if (!(bits & BSPSeam::EDGE_TOP) || (bits & BSPSeam::EDGE_CONTINUES))
 			{
-				if ((mask & KIND_HEADSEAM) && BSPSeam::Catch(wall, flat, row[2], v[0], v[1], v[2], v[3], speed, start, true) > 0)
+				if ((mask & KIND_HEADSEAM) && BSPSeam::Catch(wall, flat, row[2], v[0], v[1], v[2], v[3], speed, start, true, v[4] != 0.0f) > 0)
 				{
 					kinds |= KIND_HEADSEAM;
 				}
@@ -340,7 +340,7 @@ namespace BSPOverlay
 			Crc key;
 			key.Add(&kFormat, sizeof(kFormat));
 			key.Add(&p.spacing, sizeof(p.spacing));
-			key.Add(p.values, 4 * sizeof(float));
+			key.Add(p.values, sizeof(p.values));
 			char name[16];
 			snprintf(name, sizeof(name), "%08x.bin", key.Done());
 			return MapDir() + "/" + CurrentPrefix() + name;
@@ -411,7 +411,7 @@ namespace BSPOverlay
 			put(&g_bspKey, 4);
 			put(&g_buildKey, 4);
 			put(&p.spacing, 4);
-			put(p.values, 16);
+			put(p.values, sizeof(p.values));
 			put(&count, 4);
 			put(&pts.crc, 4);
 			return h;
@@ -491,11 +491,11 @@ namespace BSPOverlay
 			return true;
 		}
 
-		Pass &NewPass(const float values[4], float spacing)
+		Pass &NewPass(const float values[kValues], float spacing)
 		{
 			g_passes.emplace_back();
 			Pass &p = g_passes.back();
-			std::copy(values, values + 4, p.values);
+			std::copy(values, values + kValues, p.values);
 			p.spacing = spacing;
 			p.kinds.assign(g_points.at(spacing).Count(), -1);
 			return p;
@@ -612,7 +612,7 @@ namespace BSPOverlay
 		}
 	} // namespace
 
-	int Start(const float values[4], float spacing, const float *origin, bool useCache)
+	int Start(const float values[kValues], float spacing, const float *origin, bool useCache)
 	{
 		if (!g_mapReady)
 		{
@@ -692,7 +692,7 @@ namespace BSPOverlay
 		return g_active ? &g_active->kinds : nullptr;
 	}
 
-	void Queue(const float values[4], float spacing)
+	void Queue(const float values[kValues], float spacing)
 	{
 		for (const QueueEntry &q : g_queue)
 		{
@@ -701,7 +701,8 @@ namespace BSPOverlay
 				return;
 			}
 		}
-		QueueEntry q {{values[0], values[1], values[2], values[3]}, spacing, false};
+		QueueEntry q {{}, spacing, false};
+		std::copy(values, values + kValues, q.values);
 		g_queue.push_back(q);
 	}
 

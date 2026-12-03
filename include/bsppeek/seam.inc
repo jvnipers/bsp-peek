@@ -14,18 +14,21 @@
 #define BSPP_CATCH_EXACT          8     // for a setpos or teleport: BSP_PixelwalkCatch's hull stands only closer than a creep gets,
                                         // BSP_PixelwalkEnd tests only exactly on the face
 #define BSPP_CATCH_WALK_IN        16    // BSP_SeamCatch: holds only with the feet exactly 1/32u up and the hull 1/32u off the wall,
-                                        // a state no fall's tick starts in (a flat displacement's row); a walk-in at that height reaches it
+                                        // a state no fall's tick starts in (most often a flat displacement's row);
+                                        // a walk-in at that height reaches it
 
-// Whether a seam at seamZ catches a player against the wall, by movement's own traces over a grid of arrivals.
-// wallPos: on the face. wallNorm: the face's normal. speed: the vertical speeds the catches lie between,
+// Whether a seam at seamZ catches a player against the wall, by movement's own traces over a grid of arrivals:
+// a tick falling from above it into the hover's start, then the hover. wallPos: on the face. wallNorm: the face's normal.
+// speed: the vertical speeds the catches lie between,
 // the grid speeds tested next to the slowest and fastest catching ones that didn't catch (0 and 6062 at the grid's ends; -1.0, -1.0 if none).
-// start: origin and velocity of the first catch. Returns BSPP_CATCH_* bits, 0 none, -1 unavailable.
+// start: origin and velocity of the first catch. surfFix: gokz-momsurffix runs (it replaces TryPlayerMove).
+// Returns BSPP_CATCH_* bits, 0 none, -1 unavailable.
 native int BSP_SeamCatch(const float wallPos[3], const float wallNorm[3], float seamZ, float tickInterval, float gravity,
-                         float airaccelerate, float maxspeed, float speed[2], float start[6]);
+                         float airaccelerate, float maxspeed, float speed[2], float start[6], bool surfFix = false);
 
 // BSP_SeamCatch for a rising player's head.
 native int BSP_HeadSeamCatch(const float wallPos[3], const float wallNorm[3], float seamZ, float tickInterval, float gravity,
-                             float airaccelerate, float maxspeed, float speed[2], float start[6]);
+                             float airaccelerate, float maxspeed, float speed[2], float start[6], bool surfFix = false);
 
 // Sorted heights in zMin..zMax where the wall column changes (brush, displacement, prop collision mesh and brush entity edges,
 // and where a ray into the wall meets another surface), and tops of brush faces leaning back the way the wall faces
@@ -102,7 +105,7 @@ native int BSP_PixelwalkEnd(const float endPos[3], const float wallNorm[3], cons
 native int BSP_WallEdgePoints(float spacing, int first, float[] points, int maxPoints);
 
 // Overlay passes:
-// the seam tests at every BSP_WallEdgePoints point for one set of movement values ({tick interval, gravity, airaccelerate, maxspeed}),
+// the seam tests at every BSP_WallEdgePoints point for one set of movement values ({tick interval, gravity, airaccelerate, maxspeed} and surfFix),
 // as BSP_SeamCatch, BSP_HeadSeamCatch, BSP_TexturebugCatch, BSP_PixelwalkCatch and BSP_PixelwalkEnd give them by the point's bits
 // (pixelsurf with CONTINUES, RESUMES or RAMP; head seam and texturebug on bottom edges and on top edges with CONTINUES;
 // pixelwalk on top edges and rows),
@@ -125,7 +128,7 @@ native int BSP_WallEdgePoints(float spacing, int first, float[] points, int maxP
 // Starts the pass for these values, points nearest origin first (NULL_VECTOR: in point order; else it must be finite).
 // With useCache this map's pass for them goes on, or is done, else a saved one is loaded; without, it starts over.
 // Returns 1 when done, 0 started, -1 without points or between maps, -2 while BSP_WallEdgePoints is building them (call again).
-native int  BSP_OverlayStart(const float values[4], float spacing, const float origin[3], bool useCache);
+native int  BSP_OverlayStart(const float values[4], float spacing, const float origin[3], bool useCache, bool surfFix = false);
 
 // The started pass's untested points nearest origin first. Returns the points left, -1 without a pass.
 native int  BSP_OverlayNearest(const float origin[3]);
@@ -138,7 +141,7 @@ native int  BSP_OverlayKinds(int first, int[] kinds, int maxKinds);
 
 // Values tested too on this map, after the started pass, while the server hibernates; saved for a later start.
 // The queue empties at map end: queue again on each map.
-native void BSP_OverlayQueue(const float values[4], float spacing);
+native void BSP_OverlayQueue(const float values[4], float spacing, bool surfFix = false);
 
 // Pixelsurf brush pairs. Of the world's player-solid brushes (BSPP_MASK_PLAYERSOLID) whose XY bounds, grown 0.1u, hold samplePos:
 // lowerBrush the first whose top is within 0.1u of seamZ, upperBrush the first whose bottom is (-1 when not found).

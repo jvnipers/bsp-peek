@@ -4,12 +4,15 @@
 #include <chrono>
 #include <vector>
 
-// The seam tests at every BSPSeam::WallEdgePoints point, for a set of movement values (tick interval, gravity, airaccelerate, maxspeed):
+// The seam tests at every BSPSeam::WallEdgePoints point, for a set of movement values (tick interval, gravity, airaccelerate, maxspeed,
+// 1 where gokz-momsurffix runs, else 0):
 // in steps from the natives, and from Work while the game server hibernates (no game frame runs then).
 // Finished passes are saved per map, extension build, spacing and values;
 // a save drops the map's files of other BSP versions and builds that went unused for 30 days.
 namespace BSPOverlay
 {
+	constexpr int kValues = 5;
+
 	enum
 	{
 		KIND_PIXELSURF = 1,
@@ -22,7 +25,7 @@ namespace BSPOverlay
 
 	// Points nearest origin first (null: in point order). With useCache this map's pass for these values goes on (or is done),
 	// else a saved one is loaded; without, it starts over. 1 done, 0 started, -1 no points, -2 points still building.
-	int Start(const float values[4], float spacing, const float *origin, bool useCache);
+	int Start(const float values[kValues], float spacing, const float *origin, bool useCache);
 	// The started pass's untested points nearest origin first. Returns the points left, -1 without a pass.
 	int Nearest(const float origin[3]);
 	// Runs the pass for up to seconds; returns the points left, -1 without a pass.
@@ -30,7 +33,7 @@ namespace BSPOverlay
 	// The started pass's kinds per point (KIND_*, -1 untested), nullptr without one.
 	const std::vector<int> *Kinds();
 	// Values also tested on this map while the server hibernates, saved for later. Cleared at map end.
-	void Queue(const float values[4], float spacing);
+	void Queue(const float values[kValues], float spacing);
 
 	// The active pass, then the queued values, until the deadline or nothing is left. Run while the server hibernates.
 	void Work(std::chrono::steady_clock::time_point until);

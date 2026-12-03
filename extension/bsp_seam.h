@@ -18,17 +18,19 @@ namespace BSPSeam
 		CATCH_EXACT = 8,          // pixelwalk for a setpos or teleport:
 								  // PixelwalkCatch's hull stands only closer than a creep gets, PixelwalkEnd tests only on the face
 		CATCH_WALK_IN = 16,       // pixelsurf: holds only with the feet exactly 1/32u up and the hull 1/32u off the wall,
-								  // a state no fall's tick starts in (a flat displacement's row); a walk-in at that height reaches it
+								  // a state no fall's tick starts in (most often a flat displacement's row); a walk-in at that height reaches it
 	};
 
 	// Runs movement's traces, through its trace list, over a grid of arrivals at the wall:
-	// a catch is a floor at fraction 0 with no ground under the hull after the next bump.
+	// a catch is a floor at fraction 0 with the hull's height kept through the tick's bumps and no ground under it after them,
+	// reached by a tick arriving from one tick's fall above.
 	// head: the hull rises into the seam; a catch is a ceiling at fraction 0.
+	// surfFix: gokz-momsurffix runs, replacing TryPlayerMove.
 	// -1 unavailable, else CATCH_* bits. outSpeed: the vertical speeds the catches lie between,
 	// the grid speeds next to the slowest and fastest catching ones (0 and SPEED_MAX past the grid's ends; -1, -1 without one);
 	// outStart: origin and velocity of the first catch.
 	int Catch(const float wallPos[3], const float normal[3], float seamZ, float frametime, float gravity, float airaccelerate, float maxspeed,
-			  float outSpeed[2], float outStart[6], bool head);
+			  float outSpeed[2], float outStart[6], bool head, bool surfFix);
 
 	// Texturebug at a box brush's bottom edge:
 	// a hull the first clear float step off the face, its top passing the edge, gets the box's top at fraction 0.

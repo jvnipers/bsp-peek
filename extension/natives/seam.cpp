@@ -38,20 +38,25 @@ static bool FlatUnit(IPluginContext *pCtx, cell_t addr, const char *what, float 
 	return true;
 }
 
-// The values array and spacing of an overlay pass: native errors unless valid.
-static bool PassArgs(IPluginContext *pCtx, cell_t valuesAddr, cell_t spacingCell, float values[4], float &spacing)
+// The values array, spacing and surfFix param of an overlay pass: native errors unless valid.
+static bool PassArgs(IPluginContext *pCtx, const cell_t *params, int surfFixParam, float values[BSPOverlay::kValues], float &spacing)
 {
-	spacing = sp_ctof(spacingCell);
+	if (!ArgCount(pCtx, params, surfFixParam))
+	{
+		return false;
+	}
+	spacing = sp_ctof(params[2]);
 	if (!(spacing >= 1.0f))
 	{
 		pCtx->ThrowNativeError("spacing %f must be at least 1", spacing);
 		return false;
 	}
-	cell_t *v = Phys(pCtx, valuesAddr);
+	cell_t *v = Phys(pCtx, params[1]);
 	for (int k = 0; k < 4; ++k)
 	{
 		values[k] = sp_ctof(v[k]);
 	}
+	values[4] = params[surfFixParam] ? 1.0f : 0.0f;
 	return ValidValues(pCtx, values, 4);
 }
 
@@ -59,7 +64,7 @@ static cell_t SeamCatch(IPluginContext *pCtx, const cell_t *params, bool head)
 {
 	float wall[3], normal[3], speed[2], start[6], seamZ;
 	const float values[4] = {sp_ctof(params[4]), sp_ctof(params[5]), sp_ctof(params[6]), sp_ctof(params[7])};
-	if (!ValidValues(pCtx, values, 4))
+	if (!ArgCount(pCtx, params, 10) || !ValidValues(pCtx, values, 4))
 	{
 		return 0;
 	}
@@ -68,7 +73,7 @@ static cell_t SeamCatch(IPluginContext *pCtx, const cell_t *params, bool head)
 	{
 		return 0;
 	}
-	int r = BSPSeam::Catch(wall, normal, seamZ, values[0], values[1], values[2], values[3], speed, start, head);
+	int r = BSPSeam::Catch(wall, normal, seamZ, values[0], values[1], values[2], values[3], speed, start, head, params[10] != 0);
 	cell_t *out = Phys(pCtx, params[8]);
 	out[0] = sp_ftoc(speed[0]);
 	out[1] = sp_ftoc(speed[1]);
@@ -196,8 +201,8 @@ cell_t N_WallEdgePoints(IPluginContext *pCtx, const cell_t *params)
 
 cell_t N_OverlayStart(IPluginContext *pCtx, const cell_t *params)
 {
-	float values[4], origin[3], spacing;
-	if (!PassArgs(pCtx, params[1], params[2], values, spacing))
+	float values[BSPOverlay::kValues], origin[3], spacing;
+	if (!PassArgs(pCtx, params, 5, values, spacing))
 	{
 		return 0;
 	}
@@ -247,8 +252,8 @@ cell_t N_OverlayKinds(IPluginContext *pCtx, const cell_t *params)
 
 cell_t N_OverlayQueue(IPluginContext *pCtx, const cell_t *params)
 {
-	float values[4], spacing;
-	if (PassArgs(pCtx, params[1], params[2], values, spacing))
+	float values[BSPOverlay::kValues], spacing;
+	if (PassArgs(pCtx, params, 3, values, spacing))
 	{
 		BSPOverlay::Queue(values, spacing);
 	}
