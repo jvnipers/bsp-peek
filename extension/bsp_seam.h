@@ -2,6 +2,7 @@
 #define _INCLUDE_BSPPEEK_BSP_SEAM_H_
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -91,7 +92,32 @@ namespace BSPSeam
 	// The first call per map and spacing starts a build that EdgeBuildStep runs in steps (a spacing asked for during another's build waits its turn);
 	// until it's done, nullptr. The points stay, at that address, until Clear.
 	constexpr int EDGE_POINT_FLOATS = 11;
-	const std::vector<float> *WallEdgePoints(float spacing);
+
+	// In chunks: growing one array of a big map's 500k points copies it for 15 ms.
+	class EdgePoints
+	{
+	public:
+		int Count() const
+		{
+			return m_count;
+		}
+
+		const float *Row(int i) const
+		{
+			return &m_chunks[i / kChunk][i % kChunk * EDGE_POINT_FLOATS];
+		}
+
+		void Add(const float *row);
+		uint32_t Crc() const;
+
+	private:
+		static constexpr int kChunk = 4096;
+		std::vector<std::unique_ptr<float[]>> m_chunks;
+		int m_count = 0;
+		uint32_t m_crc = 0xFFFFFFFF; // CRC32_Init's
+	};
+
+	const EdgePoints *WallEdgePoints(float spacing);
 	// Runs the edge builds until the deadline; false when none is left.
 	bool EdgeBuildStep(std::chrono::steady_clock::time_point until);
 	// An edge build is running.

@@ -13,11 +13,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <list>
 #include <map>
 #include <memory>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -33,27 +35,11 @@ namespace BSPOverlay
 {
 	namespace
 	{
-		constexpr int kFloats = BSPSeam::EDGE_POINT_FLOATS;
 		constexpr float kSlide = 16.0f; // half a hull: how far a point is tested toward its neighbour at a side wall
 		constexpr uint32_t kFormat = 1;
 		constexpr int kAllKinds = KIND_PIXELSURF | KIND_HEADSEAM | KIND_TEXTUREBUG | KIND_PIXELWALK | KIND_PIXELWALK_EXACT | KIND_PIXELSURF_WALK_IN;
 
-		// BSPSeam's points for a spacing, which stay until map end.
-		struct Points
-		{
-			const std::vector<float> *rows = nullptr;
-			uint32_t crc = 0;
-
-			int Count() const
-			{
-				return (int)(rows->size() / kFloats);
-			}
-
-			const float *Row(int i) const
-			{
-				return &(*rows)[(size_t)i * kFloats];
-			}
-		};
+		using Points = BSPSeam::EdgePoints;
 
 		// The kinds of mask caught at point row moved shift units along its edge.
 		// Pixelsurf needs the wall to go on past the edge, something holding a hull over it against the wall, or the wall rising into it as a ramp;
@@ -190,9 +176,8 @@ namespace BSPOverlay
 		{
 			float values[kValues];
 			float spacing;
-			std::vector<int> kinds; // -1 untested
-			std::vector<int> order;
-			size_t next = 0;
+			std::vector<int> kinds;                   // -1 untested
+			std::vector<std::pair<float, int>> order; // a heap of squared distance, point: sorting a big map's takes 20 ms
 			Current current;
 			bool saved = false;
 
@@ -203,7 +188,7 @@ namespace BSPOverlay
 
 			int Left() const
 			{
-				return (int)(order.size() - next) + (current.point >= 0);
+				return (int)order.size() + (current.point >= 0);
 			}
 		};
 
@@ -224,7 +209,7 @@ namespace BSPOverlay
 		bool g_warnedSave = false, g_warnedKey = false;
 
 		// This map's points per spacing and passes per (values, spacing); g_active is the one the natives step and read.
-		std::map<float, Points> g_points;
+		std::map<float, const Points *> g_points;
 		std::list<Pass> g_passes;
 		Pass *g_active = nullptr;
 		std::vector<QueueEntry> g_queue;
@@ -270,7 +255,7 @@ namespace BSPOverlay
 
 		const Points &PointsOf(const Pass &p)
 		{
-			return g_points.at(p.spacing);
+			return *g_points.at(p.spacing);
 		}
 
 		// The same edge's next stretch from point i in direction step (a stretch has a point per height it's tested at), -1 if none.
@@ -358,7 +343,9 @@ namespace BSPOverlay
 			Current &c = p.current;
 			if (c.point < 0)
 			{
-				c.point = p.order[p.next++];
+				std::pop_heap(p.order.begin(), p.order.end(), std::greater<>());
+				c.point = p.order.back().second;
+				p.order.pop_back();
 				c.turn = -1;
 				c.test.Start(pts.Row(c.point), 0.0f, -1, p.values);
 			}
@@ -392,26 +379,21 @@ namespace BSPOverlay
 			auto it = g_points.find(spacing);
 			if (it != g_points.end())
 			{
-				return &it->second;
+				return it->second;
 			}
-			const std::vector<float> *rows = BSPSeam::WallEdgePoints(spacing);
-			if (!rows)
+			const Points *pts = BSPSeam::WallEdgePoints(spacing);
+			if (pts)
 			{
-				return nullptr;
+				g_points[spacing] = pts;
 			}
-			Points &pts = g_points[spacing];
-			pts.rows = rows;
-			Crc crc;
-			crc.Add(rows->data(), rows->size() * sizeof(float));
-			pts.crc = crc.Done();
-			return &pts;
+			return pts;
 		}
 
 		// Untested points nearest origin first (null: in point order).
 		void Order(Pass &p, const float *origin)
 		{
 			const Points &pts = PointsOf(p);
-			std::vector<std::pair<float, int>> left;
+			p.order.clear();
 			for (int i = 0; i < pts.Count(); ++i)
 			{
 				if (p.kinds[i] != -1 || i == p.current.point)
@@ -424,15 +406,9 @@ namespace BSPOverlay
 					const float *r = pts.Row(i);
 					d = (r[0] - origin[0]) * (r[0] - origin[0]) + (r[1] - origin[1]) * (r[1] - origin[1]) + (r[2] - origin[2]) * (r[2] - origin[2]);
 				}
-				left.push_back({d, i});
+				p.order.push_back({d, i});
 			}
-			std::stable_sort(left.begin(), left.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
-			p.order.clear();
-			for (const auto &l : left)
-			{
-				p.order.push_back(l.second);
-			}
-			p.next = 0;
+			std::make_heap(p.order.begin(), p.order.end(), std::greater<>());
 		}
 
 		bool CacheOk();
@@ -522,14 +498,14 @@ namespace BSPOverlay
 			const Points &pts = PointsOf(p);
 			std::string h("BSPO", 4);
 			auto put = [&h](const void *v, size_t n) { h.append(static_cast<const char *>(v), n); };
-			uint32_t count = (uint32_t)pts.Count();
+			uint32_t count = (uint32_t)pts.Count(), crc = pts.Crc();
 			put(&kFormat, 4);
 			put(&g_bspKey, 4);
 			put(&g_buildKey, 4);
 			put(&p.spacing, 4);
 			put(p.values, sizeof(p.values));
 			put(&count, 4);
-			put(&pts.crc, 4);
+			put(&crc, 4);
 			return h;
 		}
 
@@ -599,7 +575,6 @@ namespace BSPOverlay
 			}
 			p.kinds = std::move(kinds);
 			p.order.clear();
-			p.next = 0;
 			p.saved = true;
 			// Used: PruneStale of a server on another build leaves it.
 			std::error_code ec;
@@ -613,7 +588,7 @@ namespace BSPOverlay
 			Pass &p = g_passes.back();
 			std::copy(values, values + kValues, p.values);
 			p.spacing = spacing;
-			p.kinds.assign(g_points.at(spacing).Count(), -1);
+			p.kinds.assign(PointsOf(p).Count(), -1);
 			return p;
 		}
 

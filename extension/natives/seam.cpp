@@ -184,17 +184,21 @@ cell_t N_WallEdgePoints(IPluginContext *pCtx, const cell_t *params)
 	{
 		return 0;
 	}
-	const std::vector<float> *pts = BSPSeam::WallEdgePoints(spacing);
+	const BSPSeam::EdgePoints *pts = BSPSeam::WallEdgePoints(spacing);
 	if (!pts)
 	{
 		return -2;
 	}
-	int total = (int)(pts->size() / BSPSeam::EDGE_POINT_FLOATS);
+	int total = pts->Count();
 	int n = (std::min)(maxOut, (std::max)(0, total - first));
 	cell_t *out = Phys(pCtx, params[3]);
-	for (int i = 0; i < n * BSPSeam::EDGE_POINT_FLOATS; i++)
+	for (int i = 0; i < n; i++)
 	{
-		out[i] = sp_ftoc((*pts)[(size_t)first * BSPSeam::EDGE_POINT_FLOATS + i]);
+		const float *row = pts->Row(first + i);
+		for (int c = 0; c < BSPSeam::EDGE_POINT_FLOATS; c++)
+		{
+			*out++ = sp_ftoc(row[c]);
+		}
 	}
 	return total;
 }
