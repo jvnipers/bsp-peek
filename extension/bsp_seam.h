@@ -2,6 +2,7 @@
 #define _INCLUDE_BSPPEEK_BSP_SEAM_H_
 
 #include <chrono>
+#include <memory>
 #include <vector>
 
 // Main thread only. Wall normals and `along` are unit horizontal vectors (the natives normalize what plugins pass).
@@ -31,6 +32,22 @@ namespace BSPSeam
 	// outStart: origin and velocity of the first catch.
 	int Catch(const float wallPos[3], const float normal[3], float seamZ, float frametime, float gravity, float airaccelerate, float maxspeed,
 			  float outSpeed[2], float outStart[6], bool head, bool surfFix);
+
+	// Catch in steps: its whole grid can take 50 ms.
+	class CatchSearch
+	{
+	public:
+		CatchSearch(const float wallPos[3], const float normal[3], float seamZ, float frametime, float gravity, float airaccelerate, float maxspeed,
+					bool head, bool surfFix);
+		~CatchSearch();
+		// False once the grid is done.
+		bool Step();
+		int Result(float outSpeed[2], float outStart[6]) const;
+
+	private:
+		struct State;
+		std::unique_ptr<State> m_state; // null: unavailable
+	};
 
 	// Texturebug at a box brush's bottom edge:
 	// a hull the first clear float step off the face, its top passing the edge, gets the box's top at fraction 0.

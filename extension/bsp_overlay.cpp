@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <list>
 #include <map>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -54,6 +55,137 @@ namespace BSPOverlay
 			}
 		};
 
+		// The kinds of mask caught at point row moved shift units along its edge.
+		// Pixelsurf needs the wall to go on past the edge, something holding a hull over it against the wall, or the wall rising into it as a ramp;
+		// head seam and texturebug come from bottom edges and from top edges a face goes on flush above (a seam the lower face's edge stands for).
+		struct PointTest
+		{
+			int kinds = 0;
+
+			void Start(const float *atRow, float shift, int kindMask, const float *values)
+			{
+				row = atRow;
+				mask = kindMask;
+				v = values;
+				kinds = 0;
+				stage = PIXELWALK;
+				search.reset();
+				const float at[3] = {row[0] - row[4] * shift, row[1] + row[3] * shift, row[2]}, normal[3] = {row[3], row[4], 0.0f};
+				std::copy(at, at + 3, wall);
+				std::copy(normal, normal + 3, flat);
+			}
+
+			// False once done.
+			bool Step()
+			{
+				int bits = (int)std::floor(row[6]);
+				switch (stage)
+				{
+					case PIXELWALK:
+						// A covered top edge's end: only the exact-position pixelwalk; its stretch runs 1u along the edge from it.
+						if (bits & BSPSeam::EDGE_END)
+						{
+							const float along[2] = {row[9] - row[7], row[10] - row[8]};
+							float info[4];
+							if ((mask & KIND_PIXELWALK_EXACT) && BSPSeam::PixelwalkEnd(wall, flat, along, row[2], info) > 0)
+							{
+								kinds |= KIND_PIXELWALK_EXACT;
+							}
+							return false;
+						}
+						stage = PIXELSURF;
+						if ((mask & (KIND_PIXELWALK | KIND_PIXELWALK_EXACT)) && (bits & (BSPSeam::EDGE_TOP | BSPSeam::EDGE_ROW)))
+						{
+							float pw[4];
+							int f = BSPSeam::PixelwalkCatch(wall, flat, row[2], pw);
+							if (f > 0)
+							{
+								kinds |= (f & BSPSeam::CATCH_EXACT) ? KIND_PIXELWALK_EXACT : KIND_PIXELWALK;
+							}
+						}
+						return true;
+					case PIXELSURF:
+						if (!(mask & (KIND_PIXELSURF | KIND_PIXELSURF_WALK_IN))
+							|| !(bits & (BSPSeam::EDGE_CONTINUES | BSPSeam::EDGE_RESUMES | BSPSeam::EDGE_RAMP)))
+						{
+							stage = HEADSEAM;
+						}
+						else if (int f; !Searching(false, f))
+						{
+							kinds |= f <= 0 ? 0 : (f & BSPSeam::CATCH_WALK_IN) ? KIND_PIXELSURF_WALK_IN : KIND_PIXELSURF;
+							stage = HEADSEAM;
+						}
+						return true;
+					case HEADSEAM:
+						if ((bits & BSPSeam::EDGE_TOP) && !(bits & BSPSeam::EDGE_CONTINUES))
+						{
+							break;
+						}
+						if (!(mask & KIND_HEADSEAM))
+						{
+							stage = TEXTUREBUG;
+						}
+						else if (int f; !Searching(true, f))
+						{
+							kinds |= f > 0 ? KIND_HEADSEAM : 0;
+							stage = TEXTUREBUG;
+						}
+						return true;
+					case TEXTUREBUG:
+					{
+						float info[2];
+						if ((mask & KIND_TEXTUREBUG) && BSPSeam::TexturebugCatch(wall, flat, row[2], v[0], v[1], v[3], info) > 0)
+						{
+							kinds |= KIND_TEXTUREBUG;
+						}
+						break;
+					}
+				}
+				kinds &= mask;
+				return false;
+			}
+
+		private:
+			enum
+			{
+				PIXELWALK,
+				PIXELSURF,
+				HEADSEAM,
+				TEXTUREBUG,
+			};
+
+			bool Searching(bool head, int &result)
+			{
+				if (!search)
+				{
+					search = std::make_unique<BSPSeam::CatchSearch>(wall, flat, row[2], v[0], v[1], v[2], v[3], head, v[4] != 0.0f);
+				}
+				if (search->Step())
+				{
+					return true;
+				}
+				float speed[2], start[6];
+				result = search->Result(speed, start);
+				search.reset();
+				return false;
+			}
+
+			const float *row = nullptr, *v = nullptr;
+			float wall[3], flat[3];
+			int mask = 0, stage = PIXELWALK;
+			std::unique_ptr<BSPSeam::CatchSearch> search;
+		};
+
+		struct Current
+		{
+			int point = -1; // -1 none
+			int turn = -1;  // -1 its own test, else NextSlide's
+			PointTest test;
+			int other = -1, pointKinds = 0, otherKinds = 0;
+			int miss = 0, wanted = 0, got = 0;
+			float dir = 0.0f, slide = 0.0f;
+		};
+
 		struct Pass
 		{
 			float values[kValues];
@@ -61,11 +193,17 @@ namespace BSPOverlay
 			std::vector<int> kinds; // -1 untested
 			std::vector<int> order;
 			size_t next = 0;
+			Current current;
 			bool saved = false;
 
 			bool Done() const
 			{
-				return next == order.size();
+				return Left() == 0;
+			}
+
+			int Left() const
+			{
+				return (int)(order.size() - next) + (current.point >= 0);
 			}
 		};
 
@@ -135,65 +273,26 @@ namespace BSPOverlay
 			return g_points.at(p.spacing);
 		}
 
-		// The kinds of mask caught at point row moved shift units along its edge.
-		// Pixelsurf needs the wall to go on past the edge, something holding a hull over it against the wall, or the wall rising into it
-		// as a ramp; head seam and texturebug come from bottom edges and from top edges a face goes on flush above
-		// (a seam the lower face's edge stands for).
-		int TestAt(const float *row, float shift, int mask, const float v[kValues])
+		// The same edge's next stretch from point i in direction step (a stretch has a point per height it's tested at), -1 if none.
+		int NextStretch(const Points &pts, int i, int step)
 		{
-			const float wall[3] = {row[0] - row[4] * shift, row[1] + row[3] * shift, row[2]};
-			const float flat[3] = {row[3], row[4], 0.0f};
-			int bits = (int)std::floor(row[6]);
-			int kinds = 0;
-			// A covered top edge's end: only the exact-position pixelwalk; its stretch runs 1u along the edge from it.
-			if (bits & BSPSeam::EDGE_END)
+			const float *ri = pts.Row(i);
+			for (int j = i + step; j >= 0 && j < pts.Count() && pts.Row(j)[5] == ri[5]; j += step)
 			{
-				const float along[2] = {row[9] - row[7], row[10] - row[8]};
-				float info[4];
-				if ((mask & KIND_PIXELWALK_EXACT) && BSPSeam::PixelwalkEnd(wall, flat, along, row[2], info) > 0)
+				const float *rj = pts.Row(j);
+				if (!std::equal(rj + 7, rj + 11, ri + 7))
 				{
-					kinds |= KIND_PIXELWALK_EXACT;
-				}
-				return kinds & mask;
-			}
-			if ((mask & (KIND_PIXELWALK | KIND_PIXELWALK_EXACT)) && (bits & (BSPSeam::EDGE_TOP | BSPSeam::EDGE_ROW)))
-			{
-				float pw[4];
-				int f = BSPSeam::PixelwalkCatch(wall, flat, row[2], pw);
-				if (f > 0)
-				{
-					kinds |= (f & BSPSeam::CATCH_EXACT) ? KIND_PIXELWALK_EXACT : KIND_PIXELWALK;
+					return j;
 				}
 			}
-			float speed[2], start[6];
-			if ((mask & (KIND_PIXELSURF | KIND_PIXELSURF_WALK_IN)) && (bits & (BSPSeam::EDGE_CONTINUES | BSPSeam::EDGE_RESUMES | BSPSeam::EDGE_RAMP)))
-			{
-				int f = BSPSeam::Catch(wall, flat, row[2], v[0], v[1], v[2], v[3], speed, start, false, v[4] != 0.0f);
-				if (f > 0)
-				{
-					kinds |= (f & BSPSeam::CATCH_WALK_IN) ? KIND_PIXELSURF_WALK_IN : KIND_PIXELSURF;
-				}
-			}
-			if (!(bits & BSPSeam::EDGE_TOP) || (bits & BSPSeam::EDGE_CONTINUES))
-			{
-				if ((mask & KIND_HEADSEAM) && BSPSeam::Catch(wall, flat, row[2], v[0], v[1], v[2], v[3], speed, start, true, v[4] != 0.0f) > 0)
-				{
-					kinds |= KIND_HEADSEAM;
-				}
-				float info[2];
-				if ((mask & KIND_TEXTUREBUG) && BSPSeam::TexturebugCatch(wall, flat, row[2], v[0], v[1], v[3], info) > 0)
-				{
-					kinds |= KIND_TEXTUREBUG;
-				}
-			}
-			return kinds & mask;
+			return -1;
 		}
 
-		void TestToward(Pass &p, const Points &pts, int miss, int other, int kinds)
+		bool StartSlide(Current &c, const Pass &p, const Points &pts, int miss, int other, int kinds)
 		{
 			if (!kinds)
 			{
-				return;
+				return false;
 			}
 			const float *a = pts.Row(miss), *b = pts.Row(other);
 			// A side wall at the edge: just above it where the hull stands over the edge (pixelsurf, pixelwalk), just under it for the rest.
@@ -210,65 +309,82 @@ namespace BSPOverlay
 			}
 			if (!kinds)
 			{
-				return;
+				return false;
 			}
-			float dir = (b[0] - a[0]) * -a[4] + (b[1] - a[1]) * a[3] > 0.0f ? 1.0f : -1.0f;
-			int got = 0;
-			for (float s = kSlide * 0.5f; s <= kSlide && (kinds & ~got); s += kSlide * 0.5f)
-			{
-				got |= TestAt(a, dir * s, kinds & ~got, p.values);
-			}
-			p.kinds[miss] |= got;
+			c.dir = (b[0] - a[0]) * -a[4] + (b[1] - a[1]) * a[3] > 0.0f ? 1.0f : -1.0f;
+			c.miss = miss;
+			c.slide = kSlide * 0.5f;
+			c.wanted = kinds;
+			c.got = 0;
+			c.test.Start(a, c.dir * c.slide, kinds, p.values);
+			return true;
 		}
 
 		// Where the face goes on behind a side wall, a hull against a point can be inside that wall and miss what its neighbour catches.
 		// Moved up to kSlide toward the neighbour it still covers the point: so a beam reaches the side wall.
-		// The same edge's next stretch from point i in direction step (a stretch has a point per height it's tested at), -1 if none.
-		int NextStretch(const Points &pts, int i, int step)
+		bool NextSlide(Pass &p, const Points &pts)
 		{
-			const float *ri = pts.Row(i);
-			for (int j = i + step; j >= 0 && j < pts.Count() && pts.Row(j)[5] == ri[5]; j += step)
+			Current &c = p.current;
+			while (++c.turn < 4)
 			{
-				const float *rj = pts.Row(j);
-				if (!std::equal(rj + 7, rj + 11, ri + 7))
+				if (c.turn % 2 == 0)
 				{
-					return j;
+					c.other = NextStretch(pts, c.point, c.turn ? 1 : -1);
+					// An edge's end point stands alone.
+					if (c.other >= 0 && (((int)std::floor(pts.Row(c.point)[6]) | (int)std::floor(pts.Row(c.other)[6])) & BSPSeam::EDGE_END))
+					{
+						c.other = -1;
+					}
+					c.pointKinds = p.kinds[c.point];
+					c.otherKinds = c.other >= 0 ? p.kinds[c.other] : -1;
+				}
+				if (c.otherKinds < 0)
+				{
+					continue;
+				}
+				if (c.turn % 2 == 0 ? StartSlide(c, p, pts, c.other, c.point, c.pointKinds & ~c.otherKinds)
+									: StartSlide(c, p, pts, c.point, c.other, c.otherKinds & ~c.pointKinds))
+				{
+					return true;
 				}
 			}
-			return -1;
+			return false;
 		}
 
-		void TestEnds(Pass &p, const Points &pts, int i)
-		{
-			const float *ri = pts.Row(i);
-			for (int step : {-1, 1})
-			{
-				int j = NextStretch(pts, i, step);
-				if (j < 0)
-				{
-					continue;
-				}
-				// An edge's end point stands alone.
-				if (((int)std::floor(ri[6]) | (int)std::floor(pts.Row(j)[6])) & BSPSeam::EDGE_END)
-				{
-					continue;
-				}
-				int ki = p.kinds[i], kj = p.kinds[j];
-				if (ki < 0 || kj < 0)
-				{
-					continue;
-				}
-				TestToward(p, pts, j, i, ki & ~kj);
-				TestToward(p, pts, i, j, kj & ~ki);
-			}
-		}
-
-		void RunOne(Pass &p)
+		// Not a whole point: one can take 50 ms.
+		void RunSome(Pass &p)
 		{
 			const Points &pts = PointsOf(p);
-			int i = p.order[p.next++];
-			p.kinds[i] = TestAt(pts.Row(i), 0.0f, -1, p.values);
-			TestEnds(p, pts, i);
+			Current &c = p.current;
+			if (c.point < 0)
+			{
+				c.point = p.order[p.next++];
+				c.turn = -1;
+				c.test.Start(pts.Row(c.point), 0.0f, -1, p.values);
+			}
+			if (c.test.Step())
+			{
+				return;
+			}
+			if (c.turn < 0)
+			{
+				p.kinds[c.point] = c.test.kinds;
+			}
+			else
+			{
+				c.got |= c.test.kinds;
+				c.slide += kSlide * 0.5f;
+				if (c.slide <= kSlide && (c.wanted & ~c.got))
+				{
+					c.test.Start(pts.Row(c.miss), c.dir * c.slide, c.wanted & ~c.got, p.values);
+					return;
+				}
+				p.kinds[c.miss] |= c.got;
+			}
+			if (!NextSlide(p, pts))
+			{
+				c.point = -1;
+			}
 		}
 
 		const Points *EnsurePoints(float spacing)
@@ -298,7 +414,7 @@ namespace BSPOverlay
 			std::vector<std::pair<float, int>> left;
 			for (int i = 0; i < pts.Count(); ++i)
 			{
-				if (p.kinds[i] != -1)
+				if (p.kinds[i] != -1 || i == p.current.point)
 				{
 					continue;
 				}
@@ -501,8 +617,8 @@ namespace BSPOverlay
 			return p;
 		}
 
-		// The next point while hibernating: the active pass, then the queued values not done on this map. False when there is none.
-		bool WorkOne()
+		// The next bit while hibernating: the active pass, then the queued values not done on this map. False when there is none.
+		bool WorkSome()
 		{
 			if (!g_mapReady)
 			{
@@ -510,7 +626,7 @@ namespace BSPOverlay
 			}
 			if (g_active && !g_active->Done())
 			{
-				RunOne(*g_active);
+				RunSome(*g_active);
 				if (g_active->Done())
 				{
 					Save(*g_active);
@@ -547,7 +663,7 @@ namespace BSPOverlay
 					q.done = true;
 					continue;
 				}
-				RunOne(*p);
+				RunSome(*p);
 				if (p->Done())
 				{
 					Save(*p);
@@ -640,6 +756,7 @@ namespace BSPOverlay
 		else if (!useCache && p)
 		{
 			p->kinds.assign(p->kinds.size(), -1);
+			p->current = Current();
 			p->saved = false;
 		}
 		else if (!p)
@@ -666,7 +783,7 @@ namespace BSPOverlay
 			return -1;
 		}
 		Order(*g_active, origin);
-		return (int)(g_active->order.size() - g_active->next);
+		return g_active->Left();
 	}
 
 	int Step(float seconds)
@@ -678,13 +795,13 @@ namespace BSPOverlay
 		auto until = BSPUtil::Deadline(seconds);
 		while (!g_active->Done() && std::chrono::steady_clock::now() < until)
 		{
-			RunOne(*g_active);
+			RunSome(*g_active);
 		}
 		if (g_active->Done() && !g_active->saved)
 		{
 			Save(*g_active);
 		}
-		return (int)(g_active->order.size() - g_active->next);
+		return g_active->Left();
 	}
 
 	const std::vector<int> *Kinds()
@@ -716,7 +833,7 @@ namespace BSPOverlay
 
 	void Work(std::chrono::steady_clock::time_point until)
 	{
-		while (std::chrono::steady_clock::now() < until && WorkOne())
+		while (std::chrono::steady_clock::now() < until && WorkSome())
 		{
 		}
 	}

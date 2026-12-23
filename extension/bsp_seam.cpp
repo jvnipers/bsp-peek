@@ -809,97 +809,176 @@ namespace BSPSeam
 		}
 	} // namespace
 
-	int Catch(const float wallPos[3], const float normal[3], float seamZ, float frametime, float gravity, float airaccelerate, float maxspeed,
-			  float outSpeed[2], float outStart[6], bool head, bool surfFix)
+	// A catch counts when a tick arriving at its start (Arrive) ends where it holds.
+	// The exact state (feet 1/32u up, the hull 1/32u off the wall) is one height no fall lands on, though Arrive reaches it:
+	// a pixelsurf holding only from there is a walk-in.
+	struct CatchSearch::State
 	{
-		std::fill(outStart, outStart + 6, 0.0f);
-		outSpeed[0] = outSpeed[1] = -1.0f;
-		IEngineTrace *et = EngineIfaces::EngineTrace();
-		if (!et)
-		{
-			return -1;
-		}
-		// A catch counts when a tick arriving at its start (Arrive) ends where it holds.
-		// The exact state (feet 1/32u up, the hull 1/32u off the wall) is one height no fall lands on, though Arrive reaches it:
-		// a pixelsurf holding only from there is a walk-in.
+		MoveTrace mt;
+		float wallPos[3], normal[3];
+		float seamZ, frametime, gravity, airaccelerate, maxspeed;
+		bool head;
+
+		int duck = 0;
+		size_t dz = 0, gap = 0, speed = 0;
+		bool haveWall = false, haveStart = false;
+		CGameTrace hit;
+		Vector start;
+
 		int flags = 0, walkIn = 0;
 		bool speedHit[std::size(kCatchSpeeds)] = {}, walkInSpeedHit[std::size(kCatchSpeeds)] = {};
-		float halfG = gravity * 0.5f * frametime;
-		MoveTrace mt(et, surfFix);
-		if (!mt.list)
+		float outStart[6] = {};
+
+		State(IEngineTrace *et, bool surfFix) : mt(et, surfFix) {}
+
+		void NextGap()
 		{
-			return -1;
+			haveStart = false;
+			speed = 0;
+			if (++gap == std::size(kCatchGaps))
+			{
+				NextHeight();
+			}
 		}
-		for (int duck = 0; duck < 2; ++duck)
+
+		void NextHeight()
+		{
+			haveWall = false;
+			gap = 0;
+			if (++dz == std::size(kCatchHeights))
+			{
+				dz = 0;
+				++duck;
+			}
+		}
+
+		bool FindHeight()
 		{
 			mt.Hull(duck);
-			for (float dz : kCatchHeights)
+			float z = head ? seamZ - mt.maxs.z - kCatchHeights[dz] : seamZ + kCatchHeights[dz];
+			haveWall = FindWall(mt, wallPos, normal, z, false, [](const CGameTrace &tr) { return std::fabs(tr.plane.normal.z) <= 0.7f; }, hit);
+			start.z = z;
+			return haveWall;
+		}
+
+		bool FindStart()
+		{
+			float into = 0.03125f - kCatchGaps[gap];
+			start.x = hit.endpos.x - normal[0] * into;
+			start.y = hit.endpos.y - normal[1] * into;
+			CGameTrace at;
+			Ray_t ray;
+			ray.Init(start, start, mt.mins, mt.maxs);
+			mt.et->TraceRay(ray, MASK_PLAYERSOLID, &mt.filter, &at);
+			haveStart = !at.startsolid;
+			return haveStart;
+		}
+
+		void TestSpeed(size_t s)
+		{
+			int stance = duck ? CATCH_DUCKED : CATCH_STANDING;
+			if (speedHit[s] && (flags & stance))
 			{
-				float z = head ? seamZ - mt.maxs.z - dz : seamZ + dz;
-				CGameTrace hit;
-				if (!FindWall(mt, wallPos, normal, z, false, [](const CGameTrace &tr) { return std::fabs(tr.plane.normal.z) <= 0.7f; }, hit))
+				return;
+			}
+			// Arrive's push stops a hull further out 1/32u off the wall too.
+			bool exact = !head && dz == 0 && kCatchGaps[gap] >= 0.03125f;
+			float halfG = gravity * 0.5f * frametime;
+			for (float vin : kCatchIn)
+			{
+				Vector sample(-normal[0] * vin, -normal[1] * vin, head ? kCatchSpeeds[s] : -kCatchSpeeds[s]);
+				Vector p = start, vel = sample;
+				bool nonAxial = false;
+				bool held = exact ? Caught(mt, start, sample, normal, frametime, gravity, airaccelerate, maxspeed, head, nonAxial)
+								  : Arrive(mt, p, vel, seamZ, normal, frametime, halfG, airaccelerate, maxspeed, head)
+										&& Caught(mt, p, vel, normal, frametime, gravity, airaccelerate, maxspeed, head, nonAxial);
+				if (!held)
 				{
 					continue;
 				}
-				for (float gap : kCatchGaps)
+				if (!flags && !(exact && walkIn))
 				{
-					float into = 0.03125f - gap;
-					Vector start(hit.endpos.x - normal[0] * into, hit.endpos.y - normal[1] * into, z);
-					CGameTrace at;
-					Ray_t ray;
-					ray.Init(start, start, mt.mins, mt.maxs);
-					et->TraceRay(ray, MASK_PLAYERSOLID, &mt.filter, &at);
-					if (at.startsolid)
-					{
-						continue;
-					}
-					int stance = duck ? CATCH_DUCKED : CATCH_STANDING;
-					// Arrive's push stops a hull further out 1/32u off the wall too.
-					bool exact = !head && dz == kCatchHeights[0] && gap >= 0.03125f;
-					for (size_t s = 0; s < std::size(kCatchSpeeds); ++s)
-					{
-						if (speedHit[s] && (flags & stance))
-						{
-							continue;
-						}
-						for (float vin : kCatchIn)
-						{
-							Vector sample(-normal[0] * vin, -normal[1] * vin, head ? kCatchSpeeds[s] : -kCatchSpeeds[s]);
-							Vector p = start, vel = sample;
-							bool nonAxial = false;
-							bool held = exact ? Caught(mt, start, sample, normal, frametime, gravity, airaccelerate, maxspeed, head, nonAxial)
-											  : Arrive(mt, p, vel, seamZ, normal, frametime, halfG, airaccelerate, maxspeed, head)
-													&& Caught(mt, p, vel, normal, frametime, gravity, airaccelerate, maxspeed, head, nonAxial);
-							if (!held)
-							{
-								continue;
-							}
-							if (!flags && !(exact && walkIn))
-							{
-								outStart[0] = p.x;
-								outStart[1] = p.y;
-								outStart[2] = p.z;
-								outStart[3] = vel.x;
-								outStart[4] = vel.y;
-								outStart[5] = vel.z;
-							}
-							(exact ? walkInSpeedHit : speedHit)[s] = true;
-							(exact ? walkIn : flags) |= stance | (nonAxial ? CATCH_WALL_NON_AXIAL : 0);
-							break;
-						}
-					}
+					outStart[0] = p.x;
+					outStart[1] = p.y;
+					outStart[2] = p.z;
+					outStart[3] = vel.x;
+					outStart[4] = vel.y;
+					outStart[5] = vel.z;
 				}
+				(exact ? walkInSpeedHit : speedHit)[s] = true;
+				(exact ? walkIn : flags) |= stance | (nonAxial ? CATCH_WALL_NON_AXIAL : 0);
+				break;
 			}
 		}
+	};
+
+	CatchSearch::CatchSearch(const float wallPos[3], const float normal[3], float seamZ, float frametime, float gravity, float airaccelerate,
+							 float maxspeed, bool head, bool surfFix)
+	{
+		IEngineTrace *et = EngineIfaces::EngineTrace();
+		if (!et)
+		{
+			return;
+		}
+		m_state = std::make_unique<State>(et, surfFix);
+		if (!m_state->mt.list)
+		{
+			m_state.reset();
+			return;
+		}
+		std::copy(wallPos, wallPos + 3, m_state->wallPos);
+		std::copy(normal, normal + 3, m_state->normal);
+		m_state->seamZ = seamZ;
+		m_state->frametime = frametime;
+		m_state->gravity = gravity;
+		m_state->airaccelerate = airaccelerate;
+		m_state->maxspeed = maxspeed;
+		m_state->head = head;
+	}
+
+	CatchSearch::~CatchSearch() = default;
+
+	bool CatchSearch::Step()
+	{
+		if (!m_state || m_state->duck == 2)
+		{
+			return false;
+		}
+		State &st = *m_state;
+		if (!st.haveWall && !st.FindHeight())
+		{
+			st.NextHeight();
+		}
+		else if (!st.haveStart && !st.FindStart())
+		{
+			st.NextGap();
+		}
+		else
+		{
+			st.TestSpeed(st.speed);
+			if (++st.speed == std::size(kCatchSpeeds))
+			{
+				st.NextGap();
+			}
+		}
+		return st.duck < 2;
+	}
+
+	int CatchSearch::Result(float outSpeed[2], float outStart[6]) const
+	{
+		std::fill(outStart, outStart + 6, 0.0f);
+		outSpeed[0] = outSpeed[1] = -1.0f;
+		if (!m_state)
+		{
+			return -1;
+		}
+		int flags = m_state->flags ? m_state->flags : m_state->walkIn;
 		if (!flags)
 		{
-			if (!walkIn)
-			{
-				return 0;
-			}
-			flags = walkIn | CATCH_WALK_IN;
-			std::copy(std::begin(walkInSpeedHit), std::end(walkInSpeedHit), speedHit);
+			return 0;
 		}
+		const bool *speedHit = m_state->flags ? m_state->speedHit : m_state->walkInSpeedHit;
+		std::copy(std::begin(m_state->outStart), std::end(m_state->outStart), outStart);
 		// To the next grid speed with no catch.
 		size_t first = 0, last = std::size(kCatchSpeeds) - 1;
 		while (!speedHit[first])
@@ -912,7 +991,17 @@ namespace BSPSeam
 		}
 		outSpeed[0] = first == 0 ? 0.0f : kCatchSpeeds[first - 1];
 		outSpeed[1] = last + 1 == std::size(kCatchSpeeds) ? collide::SPEED_MAX : kCatchSpeeds[last + 1];
-		return flags;
+		return m_state->flags ? flags : flags | CATCH_WALK_IN;
+	}
+
+	int Catch(const float wallPos[3], const float normal[3], float seamZ, float frametime, float gravity, float airaccelerate, float maxspeed,
+			  float outSpeed[2], float outStart[6], bool head, bool surfFix)
+	{
+		CatchSearch search(wallPos, normal, seamZ, frametime, gravity, airaccelerate, maxspeed, head, surfFix);
+		while (search.Step())
+		{
+		}
+		return search.Result(outSpeed, outStart);
 	}
 
 	int TexturebugCatch(const float wallPos[3], const float normal[3], float edgeZ, float frametime, float gravity, float maxspeed, float outInfo[2])
