@@ -248,7 +248,7 @@ namespace BSPSeam
 			return false;
 		}
 
-		// On the face itself the clip takes the hull as inside, and in a coordinate-stop band (collisions §7.4)
+		// On the face itself the clip takes the hull as inside, and in a coordinate-stop band (docs.femboykz.com/movement/in-depth/other-bugs#coordinate-stop)
 		// the first float step off rounds back onto it: up to 4 steps. False (coord at the 4th) when none clears.
 		template<typename Clear>
 		bool FirstClearStep(float &coord, float sign, Clear clear)
@@ -436,7 +436,7 @@ namespace BSPSeam
 			return true;
 		}
 
-		// gokz-momsurffix's TryPlayerMove in the air (GOKZ's version, collisions §8), sv_bounce 0; GOTAS's SurfFixMove, checked on the server.
+		// gokz-momsurffix's TryPlayerMove in the air (GOKZ's version), sv_bounce 0; GOTAS's SurfFixMove, checked on the server.
 		// False if it starts solid.
 		bool SurfFixAirMove(MoveTrace &mt, Vector &origin, Vector &vel, float frametime)
 		{
@@ -1238,7 +1238,7 @@ namespace BSPSeam
 					}
 					creptGap = out + 2.0f * step;
 				}
-				// A creep against a vphysics face stops 0.9 ε off it (collisions §5.2).
+				// A creep against a vphysics face stops 0.9 ε off it (docs.femboykz.com/movement/in-depth/getting-on#creep).
 				if (!own)
 				{
 					setposGap = creptGap;

@@ -25,6 +25,7 @@ make
 | `make release` | `dist/bsp-peek-{linux,windows}--sm-<SourceMod version>.zip` from the builds that exist                             |
 | `make format`  | clang-format over `extension/` (`CLANG_FORMAT`, else PATH, else Visual Studio's)                                   |
 | `make plugin`  | `scripting/bsppeek_test.sp` against `include/` (`SPCOMP`, else `spcomp64`): the include check CI runs              |
+| `make docs`    | broken links, anchors and § references in the Markdown files: the docs check CI runs                               |
 
 `make setup` fetches only what the build reads, shallow and sparse, and never pulls what is already there.
 `git -C <dir> sparse-checkout disable` gives a sparse checkout its whole tree.

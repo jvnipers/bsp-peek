@@ -5,6 +5,7 @@
 # make update     SourceMod and Metamod:Source pulled to the head of their branch (the submodules stay on their pins)
 # make format     clang-format -i on extension/ (CLANG_FORMAT, else PATH, else Visual Studio's C++ Clang tools)
 # make plugin     scripting/bsppeek_test.sp against include/ into build/ (SPCOMP, else spcomp64): CI's check that the includes compile
+# make docs       broken links, anchors and § references in the Markdown files (CI's docs check)
 # Recipes are POSIX sh and GNU make 3.81 (GnuWin32's make on Windows runs them in Git Bash's sh).
 
 SM_BRANCH ?= 1.12-dev
@@ -26,7 +27,7 @@ else
 PYTHON ?= python3
 endif
 
-.PHONY: all setup update build build-linux build-windows plugin release clean-dist format
+.PHONY: all setup update build build-linux build-windows plugin release clean-dist format docs
 
 all: setup build release
 
@@ -128,3 +129,6 @@ format:
 	if [ -z "$$cf" ]; then echo "format: no clang-format (CLANG_FORMAT, PATH, or Visual Studio's C++ Clang tools)"; exit 1; fi; \
 	"$$cf" --version; \
 	find extension \( -name '*.cpp' -o -name '*.h' \) -exec "$$cf" -i {} +
+
+docs:
+	$(PYTHON) -I tools/doccheck.py . $(wildcard *.md docs/*.md)
