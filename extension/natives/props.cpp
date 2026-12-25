@@ -2,6 +2,8 @@
 #include "bsp_props.h"
 #include "bsp_surfprops.h"
 #include "bsp_util.h"
+#include <cstdint>
+#include <cstring>
 #include <vector>
 
 // Runtime (post-combine) static props (BSPProps via IStaticPropMgr).
@@ -161,9 +163,17 @@ cell_t N_SurfacePropIndex(IPluginContext *pCtx, const cell_t *params)
 	return BSPSurfProps::Index(name);
 }
 
-cell_t N_SurfacePropAddress(IPluginContext *, const cell_t *params)
+cell_t N_SurfacePropAddress(IPluginContext *pCtx, const cell_t *params)
 {
-	return static_cast<cell_t>(reinterpret_cast<uintptr_t>(BSPSurfProps::Address(params[1])));
+	// Plugins built with SourceMod 1.13 have this pubvar and take an Address as an int64 through a hidden first argument.
+	bool wide = pCtx->GetRuntime()->FindPubvarByName("__Int64_Address__", nullptr) == SP_ERROR_NONE;
+	uintptr_t address = reinterpret_cast<uintptr_t>(BSPSurfProps::Address(params[wide ? 2 : 1]));
+	if (wide)
+	{
+		int64_t value = (int64_t)address;
+		std::memcpy(Phys(pCtx, params[1]), &value, sizeof(value));
+	}
+	return (cell_t)address;
 }
 
 cell_t N_SurfacePropData(IPluginContext *pCtx, const cell_t *params)
