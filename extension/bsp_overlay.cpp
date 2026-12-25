@@ -16,7 +16,6 @@
 #include <filesystem>
 #include <functional>
 #include <list>
-#include <map>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -152,7 +151,7 @@ namespace BSPOverlay
 				{
 					search = std::make_unique<BSPSeam::CatchSearch>(wall, flat, wall[2], *values, head);
 				}
-				if (search->Step())
+				if (search->Step() && !search->Caught())
 				{
 					return true;
 				}
@@ -169,13 +168,20 @@ namespace BSPOverlay
 			std::unique_ptr<BSPSeam::CatchSearch> search;
 		};
 
+		// Point miss to be tested moved toward point other, for the kinds caught there.
+		struct Slide
+		{
+			int miss, other, kinds;
+		};
+
 		struct Current
 		{
-			int point = -1; // -1 none
-			int turn = -1;  // -1 its own test, else NextSlide's
+			int point = -1;  // -1 none
+			bool own = true; // its own test, else a slide's
 			PointTest test;
-			int other = -1, pointKinds = 0, otherKinds = 0;
-			int miss = 0, wanted = 0, got = 0;
+			std::vector<Slide> slides;
+			std::vector<std::pair<int, int>> gained; // point, kinds slides gave: SaveUnfinished takes them back
+			int miss = 0, wanted = 0, got = 0;       // the running slide's
 			float dir = 0.0f, slide = 0.0f;
 		};
 
@@ -183,6 +189,7 @@ namespace BSPOverlay
 		{
 			MoveValues values;
 			float spacing;
+			const Points *points;                     // BSPSeam's
 			std::vector<int> kinds;                   // -1 untested
 			std::vector<std::pair<float, int>> order; // a heap of squared distance, point: sorting a big map's takes 20 ms
 			Current current;
@@ -215,8 +222,7 @@ namespace BSPOverlay
 		// Each warning once per process: they'd repeat every map.
 		bool g_warnedSave = false, g_warnedKey = false;
 
-		// This map's points per spacing and passes per (values, spacing); g_active is the one the natives step and read.
-		std::map<float, const Points *> g_points;
+		// This map's passes per (values, spacing); g_active is the one the natives step and read.
 		std::list<Pass> g_passes;
 		Pass *g_active = nullptr;
 		std::vector<QueueEntry> g_queue;
@@ -255,85 +261,88 @@ namespace BSPOverlay
 			return nullptr;
 		}
 
-		const Points &PointsOf(const Pass &p)
-		{
-			return *g_points.at(p.spacing);
-		}
-
-		// The same edge's next stretch from point i in direction step (a stretch has a point per height it's tested at), -1 if none.
-		int NextStretch(const Points &pts, int i, int step)
+		// fn(j) for each point of the same edge's next stretch from point i in direction step (a stretch has a point per height it's tested at).
+		// An edge's end point stands alone.
+		template<typename F>
+		void ForNextStretch(const Points &pts, int i, int step, F &&fn)
 		{
 			const EdgePoint &from = pts.At(i);
-			for (int j = i + step; j >= 0 && j < pts.Count() && pts.At(j).edge == from.edge; j += step)
+			if (from.Bits() & BSPSeam::EDGE_END)
 			{
-				const EdgePoint &to = pts.At(j);
-				if (!std::equal(to.a, to.a + 2, from.a) || !std::equal(to.c, to.c + 2, from.c))
+				return;
+			}
+			auto onEdge = [&](int j) { return j >= 0 && j < pts.Count() && pts.At(j).edge == from.edge && !(pts.At(j).Bits() & BSPSeam::EDGE_END); };
+			auto sameStretch = [&](int j, const EdgePoint &p)
+			{
+				const EdgePoint &q = pts.At(j);
+				return std::equal(p.a, p.a + 2, q.a) && std::equal(p.c, p.c + 2, q.c);
+			};
+			int j = i + step;
+			while (onEdge(j) && sameStretch(j, from))
+			{
+				j += step;
+			}
+			if (onEdge(j))
+			{
+				for (const EdgePoint &next = pts.At(j); onEdge(j) && sameStretch(j, next); j += step)
 				{
-					return j;
+					fn(j);
 				}
 			}
-			return -1;
 		}
 
-		bool StartSlide(Current &c, const Pass &p, const Points &pts, int miss, int other, int kinds)
+		// Slides for the tested points beside i that miss any of kinds.
+		void SlideNeighbours(Pass &p, int i, int kinds)
 		{
-			if (!kinds)
+			for (int step : {-1, 1})
 			{
-				return false;
+				ForNextStretch(*p.points, i, step,
+							   [&](int j)
+							   {
+								   if (p.kinds[j] >= 0 && (kinds & ~p.kinds[j]))
+								   {
+									   p.current.slides.push_back({j, i, kinds});
+								   }
+							   });
 			}
-			const EdgePoint &a = pts.At(miss), &b = pts.At(other);
-			// A side wall at the edge: just above it where the hull stands over the edge (pixelsurf, pixelwalk), just under it for the rest.
-			int px = kinds & (KIND_PIXELSURF | KIND_PIXELSURF_WALK_IN | KIND_PIXELWALK | KIND_PIXELWALK_EXACT), rest = kinds & ~px;
-			const float flat[3] = {a.normal[0], a.normal[1], 0.0f};
-			kinds = 0;
-			if (px && BSPSeam::SideWallAt(a.pos, flat, a.pos[2] + 0.04f))
-			{
-				kinds |= px;
-			}
-			if (rest && BSPSeam::SideWallAt(a.pos, flat, a.pos[2] - 1.04f))
-			{
-				kinds |= rest;
-			}
-			if (!kinds)
-			{
-				return false;
-			}
-			c.dir = (b.pos[0] - a.pos[0]) * -a.normal[1] + (b.pos[1] - a.pos[1]) * a.normal[0] > 0.0f ? 1.0f : -1.0f;
-			c.miss = miss;
-			c.slide = kSlide * 0.5f;
-			c.wanted = kinds;
-			c.got = 0;
-			c.test.Start(a, c.dir * c.slide, kinds, p.values);
-			return true;
 		}
 
 		// Where the face goes on behind a side wall, a hull against a point can be inside that wall and miss what its neighbour catches.
 		// Moved up to kSlide toward the neighbour it still covers the point: so a beam reaches the side wall.
-		bool NextSlide(Pass &p, const Points &pts)
+		// What a slide gives a point goes on to its neighbours, so the kinds don't depend on the test order.
+		// False when none is left.
+		bool NextSlide(Pass &p)
 		{
 			Current &c = p.current;
-			while (++c.turn < 4)
+			while (!c.slides.empty())
 			{
-				if (c.turn % 2 == 0)
+				Slide s = c.slides.back();
+				c.slides.pop_back();
+				const EdgePoint &a = p.points->At(s.miss), &b = p.points->At(s.other);
+				int kinds = s.kinds & ~p.kinds[s.miss];
+				// A side wall at the edge: just above it where the hull stands over the edge (pixelsurf, pixelwalk), just under it for the rest.
+				int px = kinds & (KIND_PIXELSURF | KIND_PIXELSURF_WALK_IN | KIND_PIXELWALK | KIND_PIXELWALK_EXACT), rest = kinds & ~px;
+				const float flat[3] = {a.normal[0], a.normal[1], 0.0f};
+				kinds = 0;
+				if (px && BSPSeam::SideWallAt(a.pos, flat, a.pos[2] + 0.04f))
 				{
-					c.other = NextStretch(pts, c.point, c.turn ? 1 : -1);
-					// An edge's end point stands alone.
-					if (c.other >= 0 && ((pts.At(c.point).Bits() | pts.At(c.other).Bits()) & BSPSeam::EDGE_END))
-					{
-						c.other = -1;
-					}
-					c.pointKinds = p.kinds[c.point];
-					c.otherKinds = c.other >= 0 ? p.kinds[c.other] : -1;
+					kinds |= px;
 				}
-				if (c.otherKinds < 0)
+				if (rest && BSPSeam::SideWallAt(a.pos, flat, a.pos[2] - 1.04f))
+				{
+					kinds |= rest;
+				}
+				if (!kinds)
 				{
 					continue;
 				}
-				if (c.turn % 2 == 0 ? StartSlide(c, p, pts, c.other, c.point, c.pointKinds & ~c.otherKinds)
-									: StartSlide(c, p, pts, c.point, c.other, c.otherKinds & ~c.pointKinds))
-				{
-					return true;
-				}
+				c.dir = (b.pos[0] - a.pos[0]) * -a.normal[1] + (b.pos[1] - a.pos[1]) * a.normal[0] > 0.0f ? 1.0f : -1.0f;
+				c.miss = s.miss;
+				c.slide = kSlide * 0.5f;
+				c.wanted = kinds;
+				c.got = 0;
+				c.test.Start(a, c.dir * c.slide, kinds, p.values);
+				return true;
 			}
 			return false;
 		}
@@ -341,23 +350,40 @@ namespace BSPOverlay
 		// Not a whole point: one can take 50 ms.
 		void RunSome(Pass &p)
 		{
-			const Points &pts = PointsOf(p);
+			const Points &pts = *p.points;
 			Current &c = p.current;
 			if (c.point < 0)
 			{
 				std::pop_heap(p.order.begin(), p.order.end(), std::greater<>());
 				c.point = p.order.back().second;
 				p.order.pop_back();
-				c.turn = -1;
+				c.own = true;
+				c.gained.clear();
 				c.test.Start(pts.At(c.point), 0.0f, -1, p.values);
 			}
 			if (c.test.Step())
 			{
 				return;
 			}
-			if (c.turn < 0)
+			if (c.own)
 			{
+				c.own = false;
 				p.kinds[c.point] = c.test.kinds;
+				SlideNeighbours(p, c.point, c.test.kinds);
+				for (int step : {-1, 1})
+				{
+					int beside = -1, kinds = 0;
+					ForNextStretch(pts, c.point, step,
+								   [&](int j)
+								   {
+									   beside = j;
+									   kinds |= (std::max)(p.kinds[j], 0);
+								   });
+					if (kinds & ~c.test.kinds)
+					{
+						c.slides.push_back({c.point, beside, kinds});
+					}
+				}
 			}
 			else
 			{
@@ -368,33 +394,23 @@ namespace BSPOverlay
 					c.test.Start(pts.At(c.miss), c.dir * c.slide, c.wanted & ~c.got, p.values);
 					return;
 				}
-				p.kinds[c.miss] |= c.got;
+				if (c.got)
+				{
+					p.kinds[c.miss] |= c.got;
+					c.gained.push_back({c.miss, c.got});
+					SlideNeighbours(p, c.miss, c.got);
+				}
 			}
-			if (!NextSlide(p, pts))
+			if (!NextSlide(p))
 			{
 				c.point = -1;
 			}
 		}
 
-		const Points *EnsurePoints(float spacing)
-		{
-			auto it = g_points.find(spacing);
-			if (it != g_points.end())
-			{
-				return it->second;
-			}
-			const Points *pts = BSPSeam::WallEdgePoints(spacing);
-			if (pts)
-			{
-				g_points[spacing] = pts;
-			}
-			return pts;
-		}
-
 		// Untested points nearest origin first (null: in point order).
 		void Order(Pass &p, const float *origin)
 		{
-			const Points &pts = PointsOf(p);
+			const Points &pts = *p.points;
 			p.order.clear();
 			for (int i = 0; i < pts.Count(); ++i)
 			{
@@ -503,11 +519,10 @@ namespace BSPOverlay
 		// "BSPO", format, BSP key, build key, spacing, values, point count, points' CRC; a kind per point follows it.
 		std::string Header(const Pass &p)
 		{
-			const Points &pts = PointsOf(p);
 			std::string h("BSPO", 4);
 			auto put = [&h](const void *v, size_t n) { h.append(static_cast<const char *>(v), n); };
 			std::array<float, 5> values = FileValues(p.values);
-			uint32_t count = (uint32_t)pts.Count(), crc = pts.Crc();
+			uint32_t count = (uint32_t)p.points->Count(), crc = p.points->Crc();
 			put(&kFormat, 4);
 			put(&g_bspKey, 4);
 			put(&g_buildKey, 4);
@@ -518,14 +533,8 @@ namespace BSPOverlay
 			return h;
 		}
 
-		// A finished pass stays in memory for the map whether or not it could be saved.
-		void Save(Pass &p)
+		bool WriteKinds(const Pass &p, const std::vector<int> &kinds)
 		{
-			p.saved = true;
-			if (!CacheOk())
-			{
-				return;
-			}
 			std::error_code ec;
 			fs::create_directories(MapDir(), ec);
 			std::string path = CachePath(p);
@@ -538,17 +547,13 @@ namespace BSPOverlay
 			if (f)
 			{
 				std::string h = Header(p);
-				ok = fwrite(h.data(), 1, h.size(), f) == h.size() && fwrite(p.kinds.data(), sizeof(int), p.kinds.size(), f) == p.kinds.size();
+				ok = fwrite(h.data(), 1, h.size(), f) == h.size() && fwrite(kinds.data(), sizeof(int), kinds.size(), f) == kinds.size();
 				ok = fclose(f) == 0 && ok;
 			}
 			if (ok)
 			{
 				remove(path.c_str());
 				ok = rename(tmp.c_str(), path.c_str()) == 0;
-			}
-			if (ok)
-			{
-				PruneStale();
 			}
 			if (!ok)
 			{
@@ -559,45 +564,87 @@ namespace BSPOverlay
 					SMHost::LogError("Seam overlay pass not saved to %s", path.c_str());
 				}
 			}
+			return ok;
 		}
 
-		bool Load(Pass &p)
+		// False without a file of this map, build and values.
+		bool ReadKinds(const Pass &p, std::vector<int> &kinds)
 		{
-			if (!CacheOk())
-			{
-				return false;
-			}
-			std::string path = CachePath(p);
-			FILE *f = fopen(path.c_str(), "rb");
+			FILE *f = fopen(CachePath(p).c_str(), "rb");
 			if (!f)
 			{
 				return false;
 			}
 			std::string want = Header(p), got(want.size(), '\0');
-			std::vector<int> kinds(PointsOf(p).Count());
+			kinds.resize(p.points->Count());
 			bool ok = fread(&got[0], 1, got.size(), f) == got.size() && got == want
 					  && fread(kinds.data(), sizeof(int), kinds.size(), f) == kinds.size() && fgetc(f) == EOF;
 			fclose(f);
-			if (!ok || std::any_of(kinds.begin(), kinds.end(), [](int k) { return k < 0 || (k & ~kAllKinds) != 0; }))
-			{
-				return false;
-			}
-			p.kinds = std::move(kinds);
-			p.order.clear();
-			p.saved = true;
-			// Used: PruneStale of a server on another build leaves it.
-			std::error_code ec;
-			fs::last_write_time(path, fs::file_time_type::clock::now(), ec);
-			return true;
+			return ok && std::all_of(kinds.begin(), kinds.end(), [](int k) { return k == -1 || (k & ~kAllKinds) == 0; });
 		}
 
-		Pass &NewPass(const MoveValues &values, float spacing)
+		size_t Untested(const std::vector<int> &kinds)
+		{
+			return std::count(kinds.begin(), kinds.end(), -1);
+		}
+
+		// A finished pass stays in memory for the map whether or not it could be saved.
+		void Save(Pass &p)
+		{
+			p.saved = true;
+			if (CacheOk() && WriteKinds(p, p.kinds))
+			{
+				PruneStale();
+			}
+		}
+
+		// Never over a file with as much or more.
+		void SaveUnfinished(const Pass &p)
+		{
+			// Without the running point and what its slides gave: it's tested again.
+			std::vector<int> kinds = p.kinds;
+			if (p.current.point >= 0)
+			{
+				for (const auto &[point, gained] : p.current.gained)
+				{
+					kinds[point] &= ~gained;
+				}
+				kinds[p.current.point] = -1;
+			}
+			size_t untested = Untested(kinds);
+			if (untested == kinds.size() || !CacheOk())
+			{
+				return;
+			}
+			std::vector<int> saved;
+			if (!ReadKinds(p, saved) || Untested(saved) > untested)
+			{
+				WriteKinds(p, kinds);
+			}
+		}
+
+		void Load(Pass &p)
+		{
+			std::vector<int> kinds;
+			if (!CacheOk() || !ReadKinds(p, kinds))
+			{
+				return;
+			}
+			p.saved = Untested(kinds) == 0;
+			p.kinds = std::move(kinds);
+			// Used: PruneStale of a server on another build leaves it.
+			std::error_code ec;
+			fs::last_write_time(CachePath(p), fs::file_time_type::clock::now(), ec);
+		}
+
+		Pass &NewPass(const MoveValues &values, float spacing, const Points &points)
 		{
 			g_passes.emplace_back();
 			Pass &p = g_passes.back();
 			p.values = values;
 			p.spacing = spacing;
-			p.kinds.assign(PointsOf(p).Count(), -1);
+			p.points = &points;
+			p.kinds.assign(points.Count(), -1);
 			return p;
 		}
 
@@ -623,7 +670,7 @@ namespace BSPOverlay
 				{
 					continue;
 				}
-				const Points *pts = EnsurePoints(q.spacing);
+				const Points *pts = BSPSeam::WallEdgePoints(q.spacing);
 				if (!pts)
 				{
 					return false; // the edges are still being built
@@ -636,11 +683,9 @@ namespace BSPOverlay
 				Pass *p = FindPass(q.values, q.spacing);
 				if (!p)
 				{
-					p = &NewPass(q.values, q.spacing);
-					if (!Load(*p))
-					{
-						Order(*p, nullptr);
-					}
+					p = &NewPass(q.values, q.spacing, *pts);
+					Load(*p);
+					Order(*p, nullptr);
 				}
 				if (p->Done())
 				{
@@ -717,7 +762,7 @@ namespace BSPOverlay
 		{
 			return -1;
 		}
-		const Points *pts = EnsurePoints(spacing);
+		const Points *pts = BSPSeam::WallEdgePoints(spacing);
 		if (!pts)
 		{
 			return -2;
@@ -727,24 +772,19 @@ namespace BSPOverlay
 			return -1;
 		}
 		Pass *p = FindPass(values, spacing);
-		if (useCache && !p)
+		if (!p)
 		{
-			p = &NewPass(values, spacing);
-			if (Load(*p))
+			p = &NewPass(values, spacing, *pts);
+			if (useCache)
 			{
-				g_active = p;
-				return 1;
+				Load(*p);
 			}
 		}
-		else if (!useCache && p)
+		else if (!useCache)
 		{
 			p->kinds.assign(p->kinds.size(), -1);
 			p->current = Current();
 			p->saved = false;
-		}
-		else if (!p)
-		{
-			p = &NewPass(values, spacing);
 		}
 		g_active = p;
 		Order(*p, origin);
@@ -831,10 +871,16 @@ namespace BSPOverlay
 
 	void OnMapEnd()
 	{
+		for (const Pass &p : g_passes)
+		{
+			if (!p.Done())
+			{
+				SaveUnfinished(p);
+			}
+		}
 		g_mapReady = false;
 		g_active = nullptr;
 		g_passes.clear();
-		g_points.clear();
 		g_queue.clear();
 	}
 } // namespace BSPOverlay

@@ -109,12 +109,13 @@ native int BSP_WallEdgePoints(float spacing, int first, float[] points, int maxP
 // as BSP_SeamCatch, BSP_HeadSeamCatch, BSP_TexturebugCatch, BSP_PixelwalkCatch and BSP_PixelwalkEnd give them by the point's bits
 // (pixelsurf with CONTINUES, RESUMES or RAMP; head seam and texturebug on bottom edges and on top edges with CONTINUES;
 // pixelwalk on top edges and rows),
-// and a point that misses next to one that catches tested again up to 16u toward it where something that blocks movement stands at
-// the edge. A pass runs in BSP_OverlayStep calls, and while the game server hibernates (the engine's flag) in the engine's Think,
+// and a point that misses next to one that catches tested again up to 16u toward it where something that blocks movement stands at the edge.
+// Entities count as they stand when tested, in a saved pass too.
+// A pass runs in BSP_OverlayStep calls, and while the game server hibernates (the engine's flag) in the engine's Think,
 // which runs once per frame, hibernating too.
 // Passes run only for the values a plugin starts or queues.
-// Finished passes stay for the map and are saved under data/bsppeek/overlay/<map>, per BSP-Peek build, spacing and values:
-// a save deletes the map's files of other BSP versions and BSP-Peek builds unused for 30 days (a load marks a file used:
+// Passes stay for the map and are saved, when finished or at map end, under data/bsppeek/overlay/<map>, per BSP-Peek build, spacing and values:
+// a finished one's save deletes the map's files of other BSP versions and BSP-Peek builds unused for 30 days (a load marks a file used:
 // servers on other builds can share the folder), and crashed saves' temporary files after an hour.
 // BSP_OverlayStart and BSP_OverlayQueue raise a native error unless the values are finite, the tick interval is above 0
 // and the spacing at least 1, as do BSP_SeamCatch, BSP_HeadSeamCatch and BSP_TexturebugCatch for their values.
@@ -126,7 +127,7 @@ native int BSP_WallEdgePoints(float spacing, int first, float[] points, int maxP
 #define BSPP_OVERLAY_PIXELSURF_WALK_IN 32    // a pixelsurf BSP_SeamCatch marks BSPP_CATCH_WALK_IN
 
 // Starts the pass for these values, points nearest origin first (NULL_VECTOR: in point order; else it must be finite).
-// With useCache this map's pass for them goes on, or is done, else a saved one is loaded; without, it starts over.
+// With useCache this map's pass for them goes on, or is done, else a saved one is loaded, finished or not; without, it starts over.
 // Returns 1 when done, 0 started, -1 without points or between maps, -2 while BSP_WallEdgePoints is building them (call again).
 native int  BSP_OverlayStart(const float values[4], float spacing, const float origin[3], bool useCache, bool surfFix = false);
 

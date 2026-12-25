@@ -72,7 +72,8 @@ An overlay pass runs the tests along every wall edge of the map, for one set of 
 | `BSP_WallEdgePoints` | the edges themselves, to run your own tests on          |
 
 While the server hibernates no frames run, and BSP-Peek carries the pass on by itself.
-Finished passes are saved in `data/bsppeek/overlay/<map>` and load when you start with `useCache`.
+Passes are saved in `data/bsppeek/overlay/<map>`, finished or not, and go on from there when you start with `useCache`.
+Doors and breakables count as they stood when tested.
 
 ### Wall edge points
 

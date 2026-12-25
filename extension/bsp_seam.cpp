@@ -556,6 +556,11 @@ namespace BSPSeam
 		return st.duck < 2;
 	}
 
+	bool CatchSearch::Caught() const
+	{
+		return m_state && m_state->flags != 0;
+	}
+
 	int CatchSearch::Result(float outSpeed[2], float outStart[6]) const
 	{
 		std::fill(outStart, outStart + 6, 0.0f);

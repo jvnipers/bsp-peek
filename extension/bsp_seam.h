@@ -52,6 +52,8 @@ namespace BSPSeam
 		~CatchSearch();
 		// False once the grid is done.
 		bool Step();
+		// A catch other than a walk-in is found: the rest of the grid only adds stances and speeds.
+		bool Caught() const;
 		int Result(float outSpeed[2], float outStart[6]) const;
 
 	private:
