@@ -1,14 +1,12 @@
 #include "bsp_overlay.h"
+#include "bsp_crc.h"
 #include "bsp_lumps.h"
 #include "bsp_seam.h"
 #include "bsp_util.h"
 #include "sm_host.h"
 
-#include "tier1/checksum_crc.h"
-
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -17,17 +15,11 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <random>
 #include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
-
-#ifdef _WIN32
-#include <process.h>
-#define getpid _getpid
-#else
-#include <unistd.h>
-#endif
 
 namespace fs = std::filesystem;
 
@@ -36,6 +28,14 @@ namespace BSPOverlay
 	namespace
 	{
 		constexpr float kSlide = 16.0f; // half a hull: how far a point is tested toward its neighbour at a side wall
+		constexpr uint32_t kFormat = 2;
+		constexpr int kAllKinds = KIND_PIXELSURF | KIND_HEADSEAM | KIND_TEXTUREBUG | KIND_PIXELWALK | KIND_PIXELWALK_EXACT | KIND_PIXELSURF_WALK_IN;
+
+		using BSPSeam::EdgePoint;
+		using BSPSeam::MoveValues;
+		using BSPUtil::Crc;
+		using Points = BSPSeam::EdgePoints;
+
 		// A pixelsurf also holds a walk-in, a pixelwalk an exact one: passes keep both bits, KindsAt gives the stronger.
 		int Covered(int kinds)
 		{
@@ -46,13 +46,6 @@ namespace BSPOverlay
 		{
 			return kinds & ~(kinds & KIND_PIXELSURF ? KIND_PIXELSURF_WALK_IN : 0) & ~(kinds & KIND_PIXELWALK ? KIND_PIXELWALK_EXACT : 0);
 		}
-
-		constexpr uint32_t kFormat = 1;
-		constexpr int kAllKinds = KIND_PIXELSURF | KIND_HEADSEAM | KIND_TEXTUREBUG | KIND_PIXELWALK | KIND_PIXELWALK_EXACT | KIND_PIXELSURF_WALK_IN;
-
-		using BSPSeam::EdgePoint;
-		using BSPSeam::MoveValues;
-		using Points = BSPSeam::EdgePoints;
 
 		// The kinds of mask caught at a point moved shift units along its edge.
 		// Pixelsurf needs the wall to go on past the edge, something holding a hull over it against the wall, or the wall rising into it as a ramp;
@@ -201,7 +194,7 @@ namespace BSPOverlay
 			MoveValues values;
 			float spacing;
 			const Points *points;                     // BSPSeam's
-			std::vector<int> kinds;                   // -1 untested
+			std::vector<int8_t> kinds;                // Covered, -1 untested
 			std::vector<std::pair<float, int>> order; // a heap of squared distance, point: sorting a big map's takes 20 ms
 			Current current;
 			bool saved = false;
@@ -237,28 +230,6 @@ namespace BSPOverlay
 		std::list<Pass> g_passes;
 		Pass *g_active = nullptr;
 		std::vector<QueueEntry> g_queue;
-
-		struct Crc
-		{
-			CRC32_t c;
-
-			Crc()
-			{
-				CRC32_Init(&c);
-			}
-
-			void Add(const void *p, size_t n)
-			{
-				CRC32_ProcessBuffer(&c, p, (int)n);
-			}
-
-			uint32_t Done()
-			{
-				CRC32_t r = c;
-				CRC32_Final(&r);
-				return (uint32_t)r;
-			}
-		};
 
 		Pass *FindPass(const MoveValues &values, float spacing)
 		{
@@ -379,7 +350,7 @@ namespace BSPOverlay
 			if (c.own)
 			{
 				c.own = false;
-				p.kinds[c.point] = c.test.kinds;
+				p.kinds[c.point] = (int8_t)c.test.kinds;
 				SlideNeighbours(p, c.point, c.test.kinds);
 				for (int step : {-1, 1})
 				{
@@ -388,7 +359,7 @@ namespace BSPOverlay
 								   [&](int j)
 								   {
 									   beside = j;
-									   kinds |= (std::max)(p.kinds[j], 0);
+									   kinds |= (std::max)((int)p.kinds[j], 0);
 								   });
 					if (kinds & ~c.test.kinds)
 					{
@@ -407,7 +378,7 @@ namespace BSPOverlay
 				}
 				if (c.got)
 				{
-					p.kinds[c.miss] |= c.got;
+					p.kinds[c.miss] |= (int8_t)c.got;
 					c.gained.push_back({c.miss, c.got});
 					SlideNeighbours(p, c.miss, c.got);
 				}
@@ -452,7 +423,7 @@ namespace BSPOverlay
 		std::string CurrentPrefix()
 		{
 			char prefix[32];
-			snprintf(prefix, sizeof(prefix), "%08x_%08x_", g_bspKey, g_buildKey);
+			std::snprintf(prefix, sizeof(prefix), "%08x_%08x_", g_bspKey, g_buildKey);
 			return prefix;
 		}
 
@@ -469,13 +440,8 @@ namespace BSPOverlay
 			std::array<float, 5> values = FileValues(p.values);
 			key.Add(values.data(), sizeof(values));
 			char name[16];
-			snprintf(name, sizeof(name), "%08x.bin", key.Done());
+			std::snprintf(name, sizeof(name), "%08x.bin", key.Value());
 			return MapDir() + "/" + CurrentPrefix() + name;
-		}
-
-		bool IsHex8(const std::string &s, size_t at)
-		{
-			return at + 8 <= s.size() && std::all_of(s.begin() + at, s.begin() + at + 8, [](char c) { return std::isxdigit((unsigned char)c); });
 		}
 
 		// Unused for this long, another BSP version's or extension build's file is stale.
@@ -489,37 +455,30 @@ namespace BSPOverlay
 			return !ec && fs::file_time_type::clock::now() - t > age;
 		}
 
-		// Files of this map's other BSP versions and extension builds unused for kStaleAfter:
-		// in MapDir, and in the flat <map>_<8 hex>_<8 hex>.bin layout of earlier builds. And crashed saves' temp files.
+		// Files of this map's other BSP versions and extension builds unused for kStaleAfter, and crashed saves' temp files.
 		void PruneStale()
 		{
 			std::string current = CurrentPrefix();
 			std::vector<fs::path> stale;
-			auto scan = [&](const std::string &dir, const char *ext, auto isStale)
+			std::error_code dirError;
+			for (fs::directory_iterator it(MapDir(), dirError), end; !dirError && it != end; it.increment(dirError))
 			{
+				const fs::path &path = it->path();
 				std::error_code ec;
-				for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+				if (!it->is_regular_file(ec))
 				{
-					const fs::path &path = it->path();
-					std::string name = path.filename().string();
-					if (it->is_regular_file(ec) && path.extension() == ext && isStale(path, name))
-					{
-						stale.push_back(path);
-					}
+					continue;
 				}
-			};
-			scan(MapDir(), ".bin", [&](const fs::path &path, const std::string &name)
-				 { return name.compare(0, current.size(), current) != 0 && OlderThan(path, kStaleAfter); });
-			// A crashed save's. Another server sharing the folder may be writing a younger one.
-			scan(MapDir(), ".tmp", [](const fs::path &path, const std::string &) { return OlderThan(path, std::chrono::hours(1)); });
-			scan(g_cacheDir, ".bin",
-				 [&](const fs::path &path, const std::string &name)
-				 {
-					 size_t stem = name.size() - 4; // <map>_XXXXXXXX_XXXXXXXX
-					 return stem == g_map.size() + 18 && name.compare(0, g_map.size(), g_map) == 0 && name[g_map.size()] == '_'
-							&& IsHex8(name, g_map.size() + 1) && name[g_map.size() + 9] == '_' && IsHex8(name, g_map.size() + 10)
-							&& OlderThan(path, kStaleAfter);
-				 });
+				// Another server may still be writing a younger .tmp.
+				bool old = path.extension() == ".tmp"
+							   ? OlderThan(path, std::chrono::hours(1))
+							   : path.extension() == ".bin" && path.filename().string().compare(0, current.size(), current) != 0
+									 && OlderThan(path, kStaleAfter);
+				if (old)
+				{
+					stale.push_back(path);
+				}
+			}
 			for (const fs::path &path : stale)
 			{
 				std::error_code ec;
@@ -544,31 +503,31 @@ namespace BSPOverlay
 			return h;
 		}
 
-		bool WriteKinds(const Pass &p, const std::vector<int> &kinds)
+		bool WriteKinds(const Pass &p, const std::vector<int8_t> &kinds)
 		{
 			std::error_code ec;
 			fs::create_directories(MapDir(), ec);
 			std::string path = CachePath(p);
-			// Per process: servers sharing the folder don't write into each other's file.
-			char pid[32];
-			snprintf(pid, sizeof(pid), ".%ld.tmp", (long)getpid());
-			std::string tmp = path + pid;
-			FILE *f = fopen(tmp.c_str(), "wb");
+			// Not the process id: servers in containers can share the folder and have the same.
+			char suffix[16];
+			std::snprintf(suffix, sizeof(suffix), ".%08x.tmp", std::random_device {}());
+			std::string tmp = path + suffix;
+			FILE *f = std::fopen(tmp.c_str(), "wb");
 			bool ok = f != nullptr;
 			if (f)
 			{
 				std::string h = Header(p);
-				ok = fwrite(h.data(), 1, h.size(), f) == h.size() && fwrite(kinds.data(), sizeof(int), kinds.size(), f) == kinds.size();
-				ok = fclose(f) == 0 && ok;
+				ok = std::fwrite(h.data(), 1, h.size(), f) == h.size() && std::fwrite(kinds.data(), 1, kinds.size(), f) == kinds.size();
+				ok = std::fclose(f) == 0 && ok;
 			}
 			if (ok)
 			{
-				remove(path.c_str());
-				ok = rename(tmp.c_str(), path.c_str()) == 0;
+				fs::rename(tmp, path, ec);
+				ok = !ec;
 			}
 			if (!ok)
 			{
-				remove(tmp.c_str());
+				fs::remove(tmp, ec);
 				if (!g_warnedSave)
 				{
 					g_warnedSave = true;
@@ -579,22 +538,22 @@ namespace BSPOverlay
 		}
 
 		// False without a file of this map, build and values.
-		bool ReadKinds(const Pass &p, std::vector<int> &kinds)
+		bool ReadKinds(const Pass &p, std::vector<int8_t> &kinds)
 		{
-			FILE *f = fopen(CachePath(p).c_str(), "rb");
+			FILE *f = std::fopen(CachePath(p).c_str(), "rb");
 			if (!f)
 			{
 				return false;
 			}
 			std::string want = Header(p), got(want.size(), '\0');
 			kinds.resize(p.points->Count());
-			bool ok = fread(&got[0], 1, got.size(), f) == got.size() && got == want
-					  && fread(kinds.data(), sizeof(int), kinds.size(), f) == kinds.size() && fgetc(f) == EOF;
-			fclose(f);
+			bool ok = std::fread(&got[0], 1, got.size(), f) == got.size() && got == want
+					  && std::fread(kinds.data(), 1, kinds.size(), f) == kinds.size() && std::fgetc(f) == EOF;
+			std::fclose(f);
 			return ok && std::all_of(kinds.begin(), kinds.end(), [](int k) { return k == -1 || (k & ~kAllKinds) == 0; });
 		}
 
-		size_t Untested(const std::vector<int> &kinds)
+		size_t Untested(const std::vector<int8_t> &kinds)
 		{
 			return std::count(kinds.begin(), kinds.end(), -1);
 		}
@@ -613,12 +572,12 @@ namespace BSPOverlay
 		void SaveUnfinished(const Pass &p)
 		{
 			// Without the running point and what its slides gave: it's tested again.
-			std::vector<int> kinds = p.kinds;
+			std::vector<int8_t> kinds = p.kinds;
 			if (p.current.point >= 0)
 			{
 				for (const auto &[point, gained] : p.current.gained)
 				{
-					kinds[point] &= ~gained;
+					kinds[point] &= (int8_t)~gained;
 				}
 				kinds[p.current.point] = -1;
 			}
@@ -627,7 +586,7 @@ namespace BSPOverlay
 			{
 				return;
 			}
-			std::vector<int> saved;
+			std::vector<int8_t> saved;
 			if (!ReadKinds(p, saved) || Untested(saved) > untested)
 			{
 				WriteKinds(p, kinds);
@@ -636,7 +595,7 @@ namespace BSPOverlay
 
 		void Load(Pass &p)
 		{
-			std::vector<int> kinds;
+			std::vector<int8_t> kinds;
 			if (!CacheOk() || !ReadKinds(p, kinds))
 			{
 				return;
@@ -716,7 +675,7 @@ namespace BSPOverlay
 
 		bool FileCrc(const char *path, uint32_t &out)
 		{
-			FILE *f = fopen(path, "rb");
+			FILE *f = std::fopen(path, "rb");
 			if (!f)
 			{
 				return false;
@@ -724,15 +683,14 @@ namespace BSPOverlay
 			Crc crc;
 			std::vector<char> buf(1 << 16);
 			size_t n;
-			while ((n = fread(buf.data(), 1, buf.size(), f)) > 0)
+			while ((n = std::fread(buf.data(), 1, buf.size(), f)) > 0)
 			{
 				crc.Add(buf.data(), n);
 			}
-			fclose(f);
-		// Also when this fails: the old pass has other values.
-		g_active = nullptr;
-			out = crc.Done();
-			return true;
+			bool read = !std::ferror(f);
+			std::fclose(f);
+			out = crc.Value();
+			return read;
 		}
 
 		// The lump directory, the size and the entity lump: a recompile moves lumps, an entity edit changes the entity lump.
@@ -749,7 +707,7 @@ namespace BSPOverlay
 			crc.Add(header->raw, sizeof(header->raw));
 			crc.Add(&size, sizeof(size));
 			crc.Add(ents.data(), ents.size());
-			out = crc.Done();
+			out = crc.Value();
 			return true;
 		}
 
@@ -771,6 +729,8 @@ namespace BSPOverlay
 
 	int Start(const MoveValues &values, float spacing, const float *origin, bool useCache)
 	{
+		// Also when this fails: the old pass has other values.
+		g_active = nullptr;
 		if (!g_mapReady)
 		{
 			return -1;
