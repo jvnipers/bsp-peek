@@ -91,11 +91,11 @@ A hover resets the velocity, so a one-tick hover counts. Stance bits come from t
 4. **Counts** where 1u further out the hull neither stands nor lands from 1u up, if it stands at the closest gap movement
    can leave it at:
 
-   | Face                             | Closest gap                                                                                                                                                                                                     |
-   | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Face                             | Closest gap                                                                                                                                                                                                |
+   | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | on an axis, standing straight up | the first float step off where the zero-length trace is clear: one, or more in a coordinate-stop band ([coordinate stop](https://docs.femboykz.com/movement/in-depth/stuck#coordinate-stop))               |
-   | a prop's                         | 0.9 ε past the closest gap where it is clear, where a creep stops ([creeping](https://docs.femboykz.com/movement/in-depth/getting-on#creep))                                                                    |
-   | leaning back                     | past the first gap that stands: right outside it the face wins the 2u trace's fraction-0 tie                                                                                                                    |
+   | a prop's                         | 0.9 ε past the closest gap where it is clear, where a creep stops ([creeping](https://docs.femboykz.com/movement/in-depth/getting-on#creep))                                                               |
+   | leaning back                     | past the first gap that stands: right outside it the face wins the 2u trace's fraction-0 tie                                                                                                               |
    | any other                        | two float steps of the coordinates past the closest gap where it is clear: closer, movement's traces disagree on what is inside ([wall hang](https://docs.femboykz.com/movement/in-depth/stuck#wall-hang)) |
 
    The strip's width in `info` is the widest gap the standing or ducked hull stands at (on a face leaning back, at the edge's height).
@@ -117,7 +117,7 @@ a floor 1u into the wall or 1u out. A prop's face gives none.
 `BSP_WallEdgePoints` lists points about every `spacing` units along the horizontal edges of wall faces, where a seam can be.
 They come from world brushes (a box brush's from its bounds, which CS:GO keeps for it in place of sides), from the brushes
 of solid `func_brush`, `func_wall`, `func_wall_toggle`, `func_conveyor`, `func_button`, `func_rot_button`, `func_breakable`,
-`func_door`, `func_door_rotating` and `func_movelinear` entities where each is at map start (the points aren't rebuilt when
+`func_door`, `func_door_rotating` and `func_movelinear` entities where each is when the points are built (not again when
 one moves, toggles or breaks), from displacements, and from the collision meshes of static props, `prop_dynamic` and
 `prop_dynamic_override` at the prop's scale.
 
@@ -171,5 +171,5 @@ A pass runs the tests at every point for one set of movement values: tick interv
    toward that stretch, which the hull still covers. What a point catches this way counts for its own neighbours too.
    A pixelsurf also counts as a walk-in there, and a pixelwalk as an exact one.
 6. **Saving:** a pass stays for the map and is saved under `data/bsppeek/overlay/<map>`, per BSP-Peek build,
-   spacing and values, when it finishes or the map ends (never over a file that has more).
+   spacing, values and wall edge points, when it finishes or the map ends (never over a file that has more).
    `BSP_OverlayStart` with `useCache` loads it. The `.inc` gives the clean-up rules.

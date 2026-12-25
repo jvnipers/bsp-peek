@@ -1,0 +1,23 @@
+# vim: set sts=4 ts=8 sw=4 tw=99 et ft=python:
+import os
+
+ext = os.path.join(builder.sourcePath, "extension")
+
+project = builder.ProgramProject("bsppeek_test")
+project.sources += ["main.cpp"] + [
+    os.path.join(ext, name) for name in ("bsp_disp.cpp", "bsp_lumps.cpp", "collide.cpp")
+]
+
+for cxx in builder.targets:
+    binary = Extension.HL2Config(builder, project, "bsppeek_test", cxx)
+    binary.compiler.cxxincludes += [ext]
+    sdklib = os.path.join(Extension.hl2sdk_root, "lib", "linux")
+    binary.compiler.linkflags += [
+        os.path.join(sdklib, "mathlib_i486.a"),
+        "-L" + sdklib,
+        "-ltier0",
+        # libtier0.so names pthread_yield, which newer glibc dropped.
+        "-Wl,--allow-shlib-undefined",
+    ]
+
+builder.Add(project)

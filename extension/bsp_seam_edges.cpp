@@ -1,5 +1,7 @@
-#include "bsp_seam.h"
+#include "bsp_seam_edges.h"
 #include "bsp_seam_move.h"
+#include "bsp_brush_geom.h"
+#include "bsp_collideable.h"
 #include "bsp_data.h"
 #include "bsp_disp.h"
 #include "bsp_props.h"
@@ -125,7 +127,7 @@ namespace BSPSeam
 			// The face under the top edge reaches out past it by more than float noise, leaning back too little for lean
 			// (a displacement sheet whose top vbsp welded onto the wall above).
 			EK_OUT_BELOW = 16,
-			EK_ROW = 32,       // a level row inside a displacement
+			EK_ROW = 32,       // a row inside a displacement or prop wall
 			EK_SHEET_END = 64, // a displacement row's end at the sheet's border, facing along the row: a hull meets the sheet edge-on
 		};
 
@@ -197,6 +199,11 @@ namespace BSPSeam
 			return fn[0] * x + fn[1] * y + lean * z;
 		}
 
+		// A displacement's wall tops or rows by corner: the other ends of those meeting there.
+		using RowEnds = std::map<std::array<float, 3>, std::vector<std::array<float, 3>>>;
+		// A row corner's face: flat normal, lean.
+		using RowFaces = std::map<std::array<float, 3>, std::array<float, 3>>;
+
 		// Edges or brushes a unit works through at once.
 		constexpr int kPart = 16;
 
@@ -243,11 +250,15 @@ namespace BSPSeam
 			template<typename F>
 			bool NextEntity(F &&edges);
 			void AddDisplacement(int d);
+			void AddRowEnds(const RowEnds &rows, const RowFaces *faces);
 			void AddDispBack(const WallEdge &e);
 			void AddDispWallEnds(const WallEdge &e);
 			void AddMesh(ICollideable *c);
 			int EndsAt(int i) const;
 			void SampleEdge(int i);
+			std::vector<int> FacesAt(const WallEdge &e) const;
+			void CutAtCrossings(const WallEdge &e, const EdgeLine &line, std::vector<float> &cuts) const;
+			int PointBits(const WallEdge &e, const float p[3], float ez, float past, bool ownAbove, bool hair, int &endBits) const;
 			void SampleSpan(int i, float s0, float s1, bool ownAbove, bool hair, int ends);
 
 			IEngineTrace *m_et;
@@ -291,156 +302,174 @@ namespace BSPSeam
 			return th.startsolid || th.fraction < 1.0f;
 		}
 
+		struct EdgeHeights
+		{
+			float z[4];
+			int count = 0;
+
+			void Add(float at)
+			{
+				if (std::none_of(z, z + count, [at](float o) { return std::fabs(o - at) < 1.0f / 64.0f; }))
+				{
+					z[count++] = at;
+				}
+			}
+		};
+
+		// Where a hull meets e at `at` units along it: a displacement row needn't be level.
+		EdgeHeights HeightsAt(const WallEdge &e, const EdgeLine &line, float at, bool first, bool last)
+		{
+			// On an axial face the hull meets it across its whole width, standing on its highest point there and meeting its lowest
+			// with its head: both; else only the corner nearest the face meets it, off the point.
+			bool axial = std::fabs(e.fn[0]) > 0.999f || std::fabs(e.fn[1]) > 0.999f;
+			float corner = -collide::HULL_HALF * ((e.fn[0] > 0.0f ? line.dir[0] : -line.dir[0]) + (e.fn[1] > 0.0f ? line.dir[1] : -line.dir[1]));
+			float lo = axial ? at - collide::HULL_HALF : at + corner, hi = axial ? at + collide::HULL_HALF : at + corner;
+			float zlo = e.z + e.slope * std::clamp(lo, 0.0f, line.span), zhi = e.z + e.slope * std::clamp(hi, 0.0f, line.span);
+			EdgeHeights zs;
+			zs.Add(axial && std::fabs(zhi - zlo) < 1.0f / 64.0f ? e.z + e.slope * at : zlo);
+			zs.Add(zhi);
+			// And its corners' heights at its ends: a hull over the end, or past it, meets the corner.
+			if (e.slope != 0.0f && first)
+			{
+				zs.Add(e.z);
+			}
+			if (e.slope != 0.0f && last)
+			{
+				zs.Add(e.z + e.slope * line.span);
+			}
+			return zs;
+		}
+
+		// EDGE_* bits, -1 for no point. endBits: an END point's there, 0 for none.
+		int EdgeBuilder::PointBits(const WallEdge &e, const float p[3], float ez, float past, bool ownAbove, bool hair, int &endBits) const
+		{
+			endBits = 0;
+			// Solid in front, just past the edge: a floor or ceiling meets the face here.
+			Vector front(p[0] + e.fn[0], p[1] + e.fn[1], p[2]);
+			if (m_et->GetPointContents(front, MASK_PLAYERSOLID) & MASK_PLAYERSOLID)
+			{
+				return -1;
+			}
+			int bits = (e.Is(EK_TOP) ? EDGE_TOP : 0) | (e.Is(EK_ROW) ? EDGE_ROW : 0);
+			if (e.Is(EK_SHEET_END))
+			{
+				// The sheet goes on above and below, edge-on: no face for a probe to meet.
+				return bits | EDGE_CONTINUES | EDGE_NONWORLD;
+			}
+			if (e.Is(EK_RAMP))
+			{
+				return bits | EDGE_RAMP;
+			}
+			if (e.Is(EK_FLOOR))
+			{
+				// A wall flush above it or set back under 1u.
+				float back = 0.0f;
+				bool wall = (Continuation(m_et, p, e.fn, 0.0f, &back) & EDGE_CONTINUES) || (back > 0.0f && back < 1.0f);
+				return wall ? bits | EDGE_LEDGE : -1;
+			}
+			if (e.shrunk)
+			{
+				// A bottom edge gets no pixelsurf test: the floor under it is lower, and has a top edge of its own.
+				if (!e.Is(EK_TOP))
+				{
+					return bits;
+				}
+				// Its own floor carries the seam, with any face flush above: a world brush's bottom edge is higher.
+				bits |= Continuation(m_et, p, e.fn, -e.lean * past);
+				if (bits & EDGE_CONTINUES)
+				{
+					return bits;
+				}
+				return Resumes(m_et, e, p, ez) ? bits | EDGE_RESUMES : -1;
+			}
+			float back = 0.0f;
+			bits |= Continuation(m_et, p, e.fn, -e.lean * past, &back);
+			// A face below under 1u tall: a covered top's seam is this edge's.
+			if (!e.Is(EK_TOP) && !(bits & EDGE_CONTINUES))
+			{
+				const float q[3] = {p[0], p[1], ez - 0.25f};
+				bits |= Continuation(m_et, q, e.fn, e.lean * 0.25f);
+			}
+			if (hair)
+			{
+				bits = (bits & ~(EDGE_CONTINUES | EDGE_NONWORLD)) | EDGE_LEDGE;
+			}
+			if (!e.Is(EK_TOP))
+			{
+				return bits;
+			}
+			// A ledge: the face above set back 0.25 to 1u.
+			if (!(bits & EDGE_CONTINUES) && back > 0.25f && back < 1.0f)
+			{
+				bits |= EDGE_LEDGE;
+			}
+			if (!e.Is(EK_PROP) && !(bits & EDGE_CONTINUES) && Resumes(m_et, e, p, ez))
+			{
+				bits |= EDGE_RESUMES;
+			}
+			// A covered top edge's ends (exact pixelwalks), before the skip: the cover's bottom edge carrying the seam has other ends.
+			if (!e.Is(EK_PROP) && (bits & EDGE_CONTINUES))
+			{
+				endBits = bits | EDGE_END;
+			}
+			// A wall leaning back holds like a ramp, whatever is above (a brush on its own bevel).
+			// Under its own bottom edge, which has the pixelsurf, only as a ramp.
+			if ((e.lean > 0.001f || e.Is(EK_OUT_BELOW)) && !(bits & EDGE_LEDGE))
+			{
+				bits |= EDGE_RAMP;
+				if (ownAbove && !(bits & EDGE_NONWORLD))
+				{
+					bits &= ~EDGE_CONTINUES;
+				}
+			}
+			// Under a world face only inside it, the brush above reaching lower: else that brush's bottom edge has the seam.
+			if (!(bits & (EDGE_NONWORLD | EDGE_LEDGE | EDGE_RAMP | EDGE_RESUMES)) && (ownAbove || !(bits & EDGE_CONTINUES)))
+			{
+				return -1;
+			}
+			return bits;
+		}
+
 		// Samples edge i between s0 and s1 units along it from a. ownAbove: a bottom edge at this height covers the stretch (set for a prop's).
 		// hair: e stands out past that bottom edge by more than float noise and under 1/64u (a ledge).
 		// ends: END points may go at a (bit 0) and c (bit 1).
 		void EdgeBuilder::SampleSpan(int i, float s0, float s1, bool ownAbove, bool hair, int ends)
 		{
-			IEngineTrace *et = m_et;
 			const WallEdge &e = m_edges[i];
 			const EdgeLine line(e);
-			float span = line.span;
 			const float (&dir)[2] = line.dir;
 			// Above a shrunk top edge a shrunk brush starts up to 1u higher.
 			float past = e.Is(EK_TOP) ? (e.shrunk ? 1.5f : 1.0f) : -1.0f;
 			int samples = (std::max)(1, (int)std::lround((s1 - s0) / m_spacing));
 			for (int k = 0; k < samples; ++k)
 			{
-				float c0 = s0 + (s1 - s0) * k / samples, c1 = s0 + (s1 - s0) * (k + 1) / samples, at = (c0 + c1) * 0.5f;
-				// A displacement row needn't be level. On an axial face the hull meets it across its whole width,
-				// standing on its highest point there and meeting its lowest with its head:
-				// both; else only the corner nearest the face meets it, off the point.
-				bool axial = std::fabs(e.fn[0]) > 0.999f || std::fabs(e.fn[1]) > 0.999f;
-				float corner = -16.0f * ((e.fn[0] > 0.0f ? dir[0] : -dir[0]) + (e.fn[1] > 0.0f ? dir[1] : -dir[1]));
-				float lo = axial ? at - 16.0f : at + corner, hi = axial ? at + 16.0f : at + corner;
-				float zs[4];
-				int nz = 0;
-				auto addZ = [&](float z)
+				float c0 = s0 + (s1 - s0) * (float)k / (float)samples, c1 = s0 + (s1 - s0) * (float)(k + 1) / (float)samples, at = (c0 + c1) * 0.5f;
+				const bool atEnd[2] = {k == 0 && s0 <= 0.001f, k == samples - 1 && std::fabs(s1 - line.span) <= 0.001f};
+				const EdgeHeights zs = HeightsAt(e, line, at, atEnd[0], atEnd[1]);
+				for (int zi = 0; zi < zs.count; ++zi)
 				{
-					for (int n = 0; n < nz; ++n)
+					float ez = zs.z[zi];
+					const float p[3] = {e.a[0] + dir[0] * at, e.a[1] + dir[1] * at, ez + past};
+					int endBits, bits = PointBits(e, p, ez, past, ownAbove, hair, endBits);
+					for (int end = 0; end < 2 && zi == 0 && endBits; ++end)
 					{
-						if (std::fabs(zs[n] - z) < 1.0f / 64.0f)
+						if (!(ends & (1 << end)) || !atEnd[end])
 						{
-							return;
+							continue;
 						}
+						const float *q = end ? e.c : e.a;
+						float in = end ? -1.0f : 1.0f;
+						m_ends.push_back({{q[0], q[1], e.z},
+										  {e.fn[0], e.fn[1]},
+										  (float)i,
+										  (float)endBits,
+										  {q[0], q[1]},
+										  {q[0] + dir[0] * in, q[1] + dir[1] * in}});
 					}
-					zs[nz++] = z;
-				};
-				float zlo = e.z + e.slope * std::clamp(lo, 0.0f, span), zhi = e.z + e.slope * std::clamp(hi, 0.0f, span);
-				addZ(axial && std::fabs(zhi - zlo) < 1.0f / 64.0f ? e.z + e.slope * at : zlo);
-				addZ(zhi);
-				// And its corners' heights at its ends: a hull over the end, or past it, meets the corner.
-				if (e.slope != 0.0f && k == 0 && s0 < 0.001f)
-				{
-					addZ(e.z);
-				}
-				if (e.slope != 0.0f && k == samples - 1 && std::fabs(s1 - span) < 0.001f)
-				{
-					addZ(e.z + e.slope * span);
-				}
-				for (int zi = 0; zi < nz; ++zi)
-				{
-					float ez = zs[zi];
-					float p[3] = {e.a[0] + dir[0] * at, e.a[1] + dir[1] * at, ez + past};
-					// Solid in front, just past the edge: a floor or ceiling meets the face here.
-					Vector front(p[0] + e.fn[0], p[1] + e.fn[1], p[2]);
-					if (et->GetPointContents(front, MASK_PLAYERSOLID) & MASK_PLAYERSOLID)
+					if (bits < 0)
 					{
 						continue;
 					}
-					int bits = (e.Is(EK_TOP) ? EDGE_TOP : 0) | (e.Is(EK_ROW) ? EDGE_ROW : 0);
-					if (e.Is(EK_SHEET_END))
-					{
-						// The sheet goes on above and below, edge-on: no face for a probe to meet.
-						bits |= EDGE_CONTINUES | EDGE_NONWORLD;
-					}
-					else if (e.Is(EK_RAMP))
-					{
-						bits |= EDGE_RAMP;
-					}
-					else if (e.Is(EK_FLOOR))
-					{
-						// A wall flush above it or set back under 1u.
-						float back = 0.0f;
-						if (!(Continuation(et, p, e.fn, 0.0f, &back) & EDGE_CONTINUES) && !(back > 0.0f && back < 1.0f))
-						{
-							continue;
-						}
-						bits |= EDGE_LEDGE;
-					}
-					else if (!e.shrunk)
-					{
-						float back = 0.0f;
-						bits |= Continuation(et, p, e.fn, -e.lean * past, &back);
-						// A face below under 1u tall: a covered top's seam is this edge's.
-						if (!e.Is(EK_TOP) && !(bits & EDGE_CONTINUES))
-						{
-							const float q[3] = {p[0], p[1], ez - 0.25f};
-							bits |= Continuation(et, q, e.fn, e.lean * 0.25f);
-						}
-						if (hair)
-						{
-							bits = (bits & ~(EDGE_CONTINUES | EDGE_NONWORLD)) | EDGE_LEDGE;
-						}
-						// A ledge: the face above set back 0.25 to 1u.
-						if (e.Is(EK_TOP) && !(bits & EDGE_CONTINUES) && back > 0.25f && back < 1.0f)
-						{
-							bits |= EDGE_LEDGE;
-						}
-						if (e.Is(EK_TOP) && !e.Is(EK_PROP) && !(bits & EDGE_CONTINUES) && Resumes(et, e, p, ez))
-						{
-							bits |= EDGE_RESUMES;
-						}
-						// A covered top edge's ends (exact pixelwalks), before the skip: the cover's bottom edge carrying the seam has other ends.
-						if (zi == 0 && e.Is(EK_TOP) && !e.Is(EK_PROP) && (bits & EDGE_CONTINUES))
-						{
-							for (int end = 0; end < 2; ++end)
-							{
-								if (!(ends & (1 << end)) || (end ? (k != samples - 1 || std::fabs(s1 - span) > 0.001f) : (k != 0 || s0 > 0.001f)))
-								{
-									continue;
-								}
-								const float *q = end ? e.c : e.a;
-								float in = end ? -1.0f : 1.0f;
-								m_ends.push_back({{q[0], q[1], e.z},
-												  {e.fn[0], e.fn[1]},
-												  (float)i,
-												  (float)(bits | EDGE_END),
-												  {q[0], q[1]},
-												  {q[0] + dir[0] * in, q[1] + dir[1] * in}});
-							}
-						}
-						// A wall leaning back holds like a ramp, whatever is above (a brush on its own bevel).
-						// Under its own bottom edge, which has the pixelsurf, only as a ramp.
-						if (e.Is(EK_TOP) && (e.lean > 0.001f || e.Is(EK_OUT_BELOW)) && !(bits & EDGE_LEDGE))
-						{
-							bits |= EDGE_RAMP;
-							if (ownAbove && !(bits & EDGE_NONWORLD))
-							{
-								bits &= ~EDGE_CONTINUES;
-							}
-						}
-						// Under a world face only inside it, the brush above reaching lower: else that brush's bottom edge has the seam.
-						if (e.Is(EK_TOP) && !(bits & (EDGE_NONWORLD | EDGE_LEDGE | EDGE_RAMP | EDGE_RESUMES))
-							&& (ownAbove || !(bits & EDGE_CONTINUES)))
-						{
-							continue;
-						}
-					}
-					else if (e.Is(EK_TOP))
-					{
-						// Its own floor carries the seam, with any face flush above: a world brush's bottom edge is higher.
-						bits |= Continuation(et, p, e.fn, -e.lean * past);
-						if (!(bits & EDGE_CONTINUES))
-						{
-							if (!Resumes(et, e, p, ez))
-							{
-								continue;
-							}
-							bits |= EDGE_RESUMES;
-						}
-					}
-					// A shrunk bottom edge gets no pixelsurf test: the floor under it is lower, and has a top edge of its own.
 					m_points.Add({{p[0], p[1], ez},
 								  {e.fn[0], e.fn[1]},
 								  (float)i,
@@ -463,57 +492,20 @@ namespace BSPSeam
 		// Horizontal edges of brush b's wall faces, moved by xf (a brush entity's collision transform) when given.
 		void EdgeBuilder::AddBrush(int b, const matrix3x4_t *xf)
 		{
-			std::vector<std::pair<Vector, std::vector<Vector>>> faces; // outward normal, winding
-			int sides = BSPData::BrushSideCount(b);
-			if (sides <= 0)
+			std::vector<BSPGeom::Face> faces;
+			BSPGeom::BrushFaces(b, faces);
+			for (const BSPGeom::Face &f : faces)
 			{
-				// A box brush has no side list (its solid is in the cboxbrush_t table): its faces are the bounds'.
-				float mn[3], mx[3];
-				if (!BSPData::BrushBounds(b, mn, mx))
-				{
-					return;
-				}
-				for (int axis = 0; axis < 2; ++axis)
-				{
-					for (int sign : {-1, 1})
-					{
-						Vector n(0.0f, 0.0f, 0.0f), lo, hi;
-						n[axis] = (float)sign;
-						lo.Init(mn[0], mn[1], mn[2]);
-						hi.Init(mx[0], mx[1], mx[2]);
-						lo[axis] = hi[axis] = sign > 0 ? mx[axis] : mn[axis];
-						int o = 1 - axis;
-						Vector q0 = lo, q1 = lo, q2 = hi, q3 = hi;
-						q1[o] = hi[o];
-						q3[o] = lo[o];
-						faces.push_back({n, {q0, q1, q2, q3}});
-					}
-				}
-			}
-			for (int s = 0; s < sides; ++s)
-			{
-				float n[3], d;
-				if (BSPData::BrushSideBevel(b, s) || !BSPData::BrushSidePlane(b, s, n, d))
+				if (f.verts.size() < 9)
 				{
 					continue;
 				}
-				std::vector<float> v;
-				int nv = BSPData::BrushSideWinding(b, s, v);
-				if (nv < 3)
-				{
-					continue;
-				}
+				Vector n(f.normal[0], f.normal[1], f.normal[2]);
 				std::vector<Vector> w;
-				for (int i = 0; i < nv; ++i)
+				for (size_t i = 0; i + 2 < f.verts.size(); i += 3)
 				{
-					w.emplace_back(v[3 * i], v[3 * i + 1], v[3 * i + 2]);
+					w.emplace_back(f.verts[i], f.verts[i + 1], f.verts[i + 2]);
 				}
-				faces.push_back({Vector(n[0], n[1], n[2]), w});
-			}
-			for (auto &f : faces)
-			{
-				Vector n = f.first;
-				std::vector<Vector> &w = f.second;
 				if (xf)
 				{
 					Vector t;
@@ -522,7 +514,7 @@ namespace BSPSeam
 						VectorTransform(q, *xf, t);
 						q = t;
 					}
-					VectorRotate(f.first, *xf, n);
+					VectorRotate(Vector(n), *xf, n);
 				}
 				float len = std::sqrt(n.x * n.x + n.y * n.y);
 				// A ramp: only its top edge, where a wall rising from it gives a pixelwalk.
@@ -728,8 +720,8 @@ namespace BSPSeam
 				}
 			}
 			// A corner only one wall top side has is the top's end; one only one row side has, the row's.
-			std::map<std::array<float, 3>, std::vector<std::array<float, 3>>> tops, rows;
-			std::map<std::array<float, 3>, std::array<float, 3>> rowFace; // a row corner's face: flat normal, lean
+			RowEnds tops, rows;
+			RowFaces rowFace;
 			for (size_t t = 0; t < count; ++t)
 			{
 				const float *n = &tris[12 * t + 9];
@@ -820,34 +812,36 @@ namespace BSPSeam
 					}
 				}
 			}
-			for (int pass = 0; pass < 2; ++pass)
+			AddRowEnds(tops, nullptr);
+			AddRowEnds(rows, &rowFace);
+		}
+
+		// faces null: wall tops.
+		void EdgeBuilder::AddRowEnds(const RowEnds &rows, const RowFaces *faces)
+		{
+			for (const auto &[q, others] : rows)
 			{
-				for (const auto &[q, others] : pass ? rows : tops)
+				if (others.size() != 1)
 				{
-					if (others.size() != 1)
-					{
-						continue;
-					}
-					float dx = q[0] - others[0][0], dy = q[1] - others[0][1], dl = std::sqrt(dx * dx + dy * dy);
-					if (dl < 0.001f)
-					{
-						continue;
-					}
-					const float fn[2] = {dx / dl, dy / dl};
-					const float a[3] = {q[0] + fn[1], q[1] - fn[0], q[2]}, c[3] = {q[0] - fn[1], q[1] + fn[0], q[2]};
-					if (pass)
-					{
-						AddEdge(a, c, q[2], fn, 0.0f, EK_ROW | EK_SHEET_END);
-						// Facing the sheet, a hull past the end meets the row's corner.
-						const auto &f = rowFace[q];
-						const float past[2] = {q[0] + fn[0] * 16.0f, q[1] + fn[1] * 16.0f}, ffn[2] = {f[0], f[1]};
-						AddEdge(q.data(), past, q[2], ffn, f[2], EK_ROW);
-					}
-					else
-					{
-						AddEdge(a, c, q[2], fn, 0.0f, EK_TOP | EK_FLOOR);
-					}
+					continue;
 				}
+				float dx = q[0] - others[0][0], dy = q[1] - others[0][1], dl = std::sqrt(dx * dx + dy * dy);
+				if (dl < 0.001f)
+				{
+					continue;
+				}
+				const float fn[2] = {dx / dl, dy / dl};
+				const float a[2] = {q[0] + fn[1], q[1] - fn[0]}, c[2] = {q[0] - fn[1], q[1] + fn[0]};
+				if (!faces)
+				{
+					AddEdge(a, c, q[2], fn, 0.0f, EK_TOP | EK_FLOOR);
+					continue;
+				}
+				AddEdge(a, c, q[2], fn, 0.0f, EK_ROW | EK_SHEET_END);
+				// Facing the sheet, a hull past the end meets the row's corner.
+				const std::array<float, 3> &f = faces->at(q);
+				const float past[2] = {q[0] + fn[0] * collide::HULL_HALF, q[1] + fn[1] * collide::HULL_HALF}, ffn[2] = {f[0], f[1]};
+				AddEdge(q.data(), past, q[2], ffn, f[2], EK_ROW);
 			}
 		}
 
@@ -873,7 +867,8 @@ namespace BSPSeam
 			auto fits = [&](float z) { return clearAt(reach, z, HullMins(), HullMaxs()); };
 			// Open just behind the edge too: a sheet laid on a wall that ends there has the wall's edge.
 			auto open = [&](float z) { return clearAt(1.0f, z, vec3_origin, vec3_origin); };
-			if (!(fits(e.z - 36.0f) || fits(e.z + 0.1f) || fits(e.z - 72.1f)) || !(open(e.z + 0.5f) || open(e.z - 0.5f)))
+			if (!(fits(e.z - collide::HULL_STANDING * 0.5f) || fits(e.z + 0.1f) || fits(e.z - (collide::HULL_STANDING + 0.1f)))
+				|| !(open(e.z + 0.5f) || open(e.z - 0.5f)))
 			{
 				return;
 			}
@@ -934,7 +929,7 @@ namespace BSPSeam
 		void EdgeBuilder::AddMesh(ICollideable *c)
 		{
 			std::vector<float> m;
-			BSPProps::CollisionMesh(c, m);
+			BSPCollideable::Mesh(c, m);
 			size_t count = m.size() / 9;
 			std::vector<Vector> normal(count);
 			std::vector<std::pair<std::array<int, 6>, size_t>> sides; // triangle sides by their corners, sorted
@@ -1087,6 +1082,82 @@ namespace BSPSeam
 			return ends;
 		}
 
+		// Edges near e's plane at its height, a shrunk top edge's up to 1u above it.
+		std::vector<int> EdgeBuilder::FacesAt(const WallEdge &e) const
+		{
+			std::vector<int> found;
+			auto add = [&found](const auto &map, const auto &key)
+			{
+				auto it = map.find(key);
+				if (it != map.end())
+				{
+					found.insert(found.end(), it->second.begin(), it->second.end());
+				}
+			};
+			if (e.shrunk)
+			{
+				// 0.49 to 1.01u above it: on a leaning plane, under the keys of that whole stretch.
+				auto lo = PlaneKey(e, 0.49f);
+				int d0 = std::get<2>(lo), d1 = std::get<2>(PlaneKey(e, 1.01f));
+				// One bucket either side: a distance on a bucket boundary splits on vertex noise.
+				for (int d = (std::min)(d0, d1) - 1; d <= (std::max)(d0, d1) + 1; ++d)
+				{
+					add(m_onPlane, std::make_tuple(std::get<0>(lo), std::get<1>(lo), d));
+				}
+				return found;
+			}
+			auto k0 = NearKey(e.z - 0.01f, e.fn[0] - 0.002f, e.fn[1] - 0.002f), k1 = NearKey(e.z + 0.01f, e.fn[0] + 0.002f, e.fn[1] + 0.002f);
+			for (int z = k0[0]; z <= k1[0]; ++z)
+			{
+				for (int x = k0[1]; x <= k1[1]; ++x)
+				{
+					for (int y = k0[2]; y <= k1[2]; ++y)
+					{
+						add(m_nearBy, std::array<int, 3> {z, x, y});
+					}
+				}
+			}
+			return found;
+		}
+
+		// A face on e's plane crossing its height: a pillar through a trim.
+		void EdgeBuilder::CutAtCrossings(const WallEdge &e, const EdgeLine &line, std::vector<float> &cuts) const
+		{
+			// A key's neighbours too: a normal or distance on a bucket boundary splits on vertex noise.
+			float de = FaceDist(e.fn, e.lean, e.a[0], e.a[1], e.z);
+			auto key = FaceKey(e.fn, de);
+			for (int nb = 0; nb < 27; ++nb)
+			{
+				auto crossing = m_wallFaces.find({std::get<0>(key) + nb % 3 - 1, std::get<1>(key) + nb / 3 % 3 - 1, std::get<2>(key) + nb / 9 - 1});
+				if (crossing == m_wallFaces.end())
+				{
+					continue;
+				}
+				for (const WallFace &f : crossing->second)
+				{
+					if (f.zMin > e.z - 0.01f || f.zMax < e.z + 0.01f || std::fabs(f.fn[0] - e.fn[0]) >= 0.001f
+						|| std::fabs(f.fn[1] - e.fn[1]) >= 0.001f || std::fabs(f.d - de) >= 1.0f / 64.0f)
+					{
+						continue;
+					}
+					for (size_t k = 0; k < f.w.size(); ++k)
+					{
+						const Vector &p = f.w[k], &q = f.w[(k + 1) % f.w.size()];
+						if (p.z == q.z || (p.z - e.z) * (q.z - e.z) > 0.0f)
+						{
+							continue;
+						}
+						Vector x = p + (q - p) * ((e.z - p.z) / (q.z - p.z));
+						float at = (x.x - e.a[0]) * line.dir[0] + (x.y - e.a[1]) * line.dir[1];
+						if (at > 0.5f && at < line.span - 0.5f)
+						{
+							cuts.push_back(at);
+						}
+					}
+				}
+			}
+		}
+
 		// A flush face can cover only part of a seam edge, a few units at its end:
 		// cut the edge where those faces start and end, so even a short flush stretch gets a point of its own.
 		// A bottom edge's are top edges at its height, a top edge's bottom edges, a shrunk top edge's bottom edges up to 1u above it.
@@ -1102,42 +1173,7 @@ namespace BSPSeam
 			int ends = EndsAt(i);
 			if (e.Is(EK_TOP) || !e.shrunk)
 			{
-				// A shrunk top edge's are 0.49 to 1.01u above it: on a leaning plane, under the keys of that whole stretch.
-				auto lo = PlaneKey(e, e.shrunk ? 0.49f : 0.0f);
-				int d0 = std::get<2>(lo), d1 = std::get<2>(PlaneKey(e, e.shrunk ? 1.01f : 0.0f));
-				std::vector<int> coplanar;
-				if (e.shrunk)
-				{
-					// One bucket either side: a distance on a bucket boundary splits on vertex noise.
-					for (int d = (std::min)(d0, d1) - 1; d <= (std::max)(d0, d1) + 1; ++d)
-					{
-						auto it = m_onPlane.find({std::get<0>(lo), std::get<1>(lo), d});
-						if (it != m_onPlane.end())
-						{
-							coplanar.insert(coplanar.end(), it->second.begin(), it->second.end());
-						}
-					}
-				}
-				else
-				{
-					// The buckets the tolerances below span.
-					auto k0 = NearKey(e.z - 0.01f, e.fn[0] - 0.002f, e.fn[1] - 0.002f), k1 = NearKey(e.z + 0.01f, e.fn[0] + 0.002f, e.fn[1] + 0.002f);
-					for (int z = k0[0]; z <= k1[0]; ++z)
-					{
-						for (int x = k0[1]; x <= k1[1]; ++x)
-						{
-							for (int y = k0[2]; y <= k1[2]; ++y)
-							{
-								auto it = m_nearBy.find({z, x, y});
-								if (it != m_nearBy.end())
-								{
-									coplanar.insert(coplanar.end(), it->second.begin(), it->second.end());
-								}
-							}
-						}
-					}
-				}
-				for (int j : coplanar)
+				for (int j : FacesAt(e))
 				{
 					const WallEdge &t = m_edges[j];
 					float up = t.z - e.z;
@@ -1172,41 +1208,7 @@ namespace BSPSeam
 						above.push_back({at[0], at[1], front[0], front[1]});
 					}
 				}
-				// So does a face on the plane that crosses the edge's height: a pillar through a trim.
-				// A key's neighbours too: a normal or distance on a bucket boundary splits on vertex noise.
-				float de = FaceDist(e.fn, e.lean, e.a[0], e.a[1], e.z);
-				auto key = FaceKey(e.fn, de);
-				for (int nb = 0; nb < 27; ++nb)
-				{
-					auto crossing =
-						m_wallFaces.find({std::get<0>(key) + nb % 3 - 1, std::get<1>(key) + nb / 3 % 3 - 1, std::get<2>(key) + nb / 9 - 1});
-					if (crossing == m_wallFaces.end())
-					{
-						continue;
-					}
-					for (const WallFace &f : crossing->second)
-					{
-						if (f.zMin > e.z - 0.01f || f.zMax < e.z + 0.01f || std::fabs(f.fn[0] - e.fn[0]) >= 0.001f
-							|| std::fabs(f.fn[1] - e.fn[1]) >= 0.001f || std::fabs(f.d - de) >= 1.0f / 64.0f)
-						{
-							continue;
-						}
-						for (size_t k = 0; k < f.w.size(); ++k)
-						{
-							const Vector &p = f.w[k], &q = f.w[(k + 1) % f.w.size()];
-							if (p.z == q.z || (p.z - e.z) * (q.z - e.z) > 0.0f)
-							{
-								continue;
-							}
-							Vector x = p + (q - p) * ((e.z - p.z) / (q.z - p.z));
-							float at = (x.x - e.a[0]) * dir[0] + (x.y - e.a[1]) * dir[1];
-							if (at > 0.5f && at < span - 0.5f)
-							{
-								cuts.push_back(at);
-							}
-						}
-					}
-				}
+				CutAtCrossings(e, line, cuts);
 				std::sort(cuts.begin(), cuts.end());
 			}
 			// Out past it by more than the vertices' float noise: a ledge thinner than the plane key's 1/64u.
@@ -1304,7 +1306,7 @@ namespace BSPSeam
 					if (m_next < BSPProps::RtCount())
 					{
 						ICollideable *c = BSPProps::RtProp(m_next++);
-						if (c && c->GetSolid() != SOLID_NONE && !(c->GetSolidFlags() & FSOLID_NOT_SOLID))
+						if (c && BSPCollideable::Solid(c))
 						{
 							AddMesh(c);
 						}

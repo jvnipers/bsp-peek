@@ -2,17 +2,17 @@
 #include "bsp_lumps.h"
 
 // BSP file lump natives
-cell_t N_FileVersion(IPluginContext *, const cell_t *)
+static cell_t N_FileVersion(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::FileVersion();
 }
 
-cell_t N_MapRevision(IPluginContext *, const cell_t *)
+static cell_t N_MapRevision(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::MapRevision();
 }
 
-cell_t N_LumpInfo(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_LumpInfo(IPluginContext *pCtx, const cell_t *params)
 {
 	int ofs = -1, len = -1, ver = -1;
 	bool ok = BSPLumps::LumpInfo(params[1], ofs, len, ver);
@@ -22,85 +22,85 @@ cell_t N_LumpInfo(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_HasLighting(IPluginContext *, const cell_t *)
+static cell_t N_HasLighting(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::HasLighting() ? 1 : 0;
 }
 
-cell_t N_EntityLump(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_EntityLump(IPluginContext *pCtx, const cell_t *params)
 {
 	return StringNative(pCtx, params, 1, 2, [&](char *buf, int maxlen) { return BSPLumps::EntityRawCopy(buf, maxlen); });
 }
 
-cell_t N_EntityCount(IPluginContext *, const cell_t *)
+static cell_t N_EntityCount(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::EntityCount();
 }
 
-cell_t N_EntityClassname(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_EntityClassname(IPluginContext *pCtx, const cell_t *params)
 {
 	return StringNative(pCtx, params, 2, 3, [&](char *buf, int maxlen) { return BSPLumps::EntityClassname(params[1], buf, maxlen); });
 }
 
-cell_t N_EntityOrigin(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_EntityOrigin(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::EntityOrigin);
 }
 
-cell_t N_EntityKeyValue(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_EntityKeyValue(IPluginContext *pCtx, const cell_t *params)
 {
 	char *key = nullptr;
 	pCtx->LocalToString(params[2], &key);
 	return StringNative(pCtx, params, 3, 4, [&](char *buf, int maxlen) { return BSPLumps::EntityKeyValue(params[1], key, buf, maxlen, params[5]); });
 }
 
-cell_t N_EntityModelIndex(IPluginContext *, const cell_t *params)
+static cell_t N_EntityModelIndex(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::EntityModelIndex(params[1]);
 }
 
-cell_t N_TexInfoCount(IPluginContext *, const cell_t *)
+static cell_t N_TexInfoCount(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::TexInfoCount();
 }
 
-cell_t N_TexInfoFlags(IPluginContext *, const cell_t *params)
+static cell_t N_TexInfoFlags(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::TexInfoFlags(params[1]);
 }
 
-cell_t N_TexInfoTexData(IPluginContext *, const cell_t *params)
+static cell_t N_TexInfoTexData(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::TexInfoTexData(params[1]);
 }
 
-cell_t N_TexDataCount(IPluginContext *, const cell_t *)
+static cell_t N_TexDataCount(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::TexDataCount();
 }
 
-cell_t N_TexDataMaterialName(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_TexDataMaterialName(IPluginContext *pCtx, const cell_t *params)
 {
 	return StringNative(pCtx, params, 2, 3, [&](char *buf, int maxlen) { return BSPLumps::TexDataMaterialName(params[1], buf, maxlen); });
 }
 
-cell_t N_TexDataReflectivity(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_TexDataReflectivity(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::TexDataReflectivity);
 }
 
-cell_t N_FaceCentroid(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_FaceCentroid(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::FaceCentroid);
 }
 
-cell_t N_NearestCubemap(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_NearestCubemap(IPluginContext *pCtx, const cell_t *params)
 {
 	float pos[3];
 	return ArgCount(pCtx, params, 2) && FiniteFloat3(pCtx, params[1], "pos", pos) ? BSPLumps::NearestCubemap(pos, MaxDist(params[2])) : -1;
 }
 
-cell_t N_FindEntityByKeyValue(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_FindEntityByKeyValue(IPluginContext *pCtx, const cell_t *params)
 {
 	char *key = nullptr, *value = nullptr;
 	pCtx->LocalToString(params[1], &key);
@@ -108,27 +108,27 @@ cell_t N_FindEntityByKeyValue(IPluginContext *pCtx, const cell_t *params)
 	return BSPLumps::FindEntityByKeyValue(key, value, params[3]);
 }
 
-cell_t N_CubemapCount(IPluginContext *, const cell_t *)
+static cell_t N_CubemapCount(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::CubemapCount();
 }
 
-cell_t N_CubemapOrigin(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_CubemapOrigin(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::CubemapOrigin);
 }
 
-cell_t N_CubemapSize(IPluginContext *, const cell_t *params)
+static cell_t N_CubemapSize(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::CubemapSize(params[1]);
 }
 
-cell_t N_EdgeCount(IPluginContext *, const cell_t *)
+static cell_t N_EdgeCount(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::EdgeCount();
 }
 
-cell_t N_EdgeVertices(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_EdgeVertices(IPluginContext *pCtx, const cell_t *params)
 {
 	int v0 = -1, v1 = -1;
 	bool ok = BSPLumps::EdgeVertices(params[1], v0, v1);
@@ -137,67 +137,67 @@ cell_t N_EdgeVertices(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_SurfedgeCount(IPluginContext *, const cell_t *)
+static cell_t N_SurfedgeCount(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::SurfedgeCount();
 }
 
-cell_t N_Surfedge(IPluginContext *, const cell_t *params)
+static cell_t N_Surfedge(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::Surfedge(params[1]);
 }
 
-cell_t N_SurfedgeVertex(IPluginContext *, const cell_t *params)
+static cell_t N_SurfedgeVertex(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::SurfedgeVertex(params[1]);
 }
 
-cell_t N_VertexCount(IPluginContext *, const cell_t *)
+static cell_t N_VertexCount(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::VertexCount();
 }
 
-cell_t N_VertexPos(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_VertexPos(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::VertexPos);
 }
 
-cell_t N_FaceCount(IPluginContext *, const cell_t *)
+static cell_t N_FaceCount(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::FaceCount();
 }
 
-cell_t N_FacePlaneIndex(IPluginContext *, const cell_t *params)
+static cell_t N_FacePlaneIndex(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::FacePlaneIndex(params[1]);
 }
 
-cell_t N_FaceFirstEdge(IPluginContext *, const cell_t *params)
+static cell_t N_FaceFirstEdge(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::FaceFirstEdge(params[1]);
 }
 
-cell_t N_FaceEdgeCount(IPluginContext *, const cell_t *params)
+static cell_t N_FaceEdgeCount(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::FaceEdgeCount(params[1]);
 }
 
-cell_t N_FaceTexInfo(IPluginContext *, const cell_t *params)
+static cell_t N_FaceTexInfo(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::FaceTexInfo(params[1]);
 }
 
-cell_t N_FaceDispInfo(IPluginContext *, const cell_t *params)
+static cell_t N_FaceDispInfo(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::FaceDispInfo(params[1]);
 }
 
-cell_t N_FaceArea(IPluginContext *, const cell_t *params)
+static cell_t N_FaceArea(IPluginContext *, const cell_t *params)
 {
 	return sp_ftoc(BSPLumps::FaceArea(params[1]));
 }
 
-cell_t N_FaceLightStyles(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_FaceLightStyles(IPluginContext *pCtx, const cell_t *params)
 {
 	uint8_t styles[4] = {255, 255, 255, 255};
 	bool ok = BSPLumps::FaceLightStyles(params[1], styles);
@@ -209,22 +209,22 @@ cell_t N_FaceLightStyles(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_FaceOrigFace(IPluginContext *, const cell_t *params)
+static cell_t N_FaceOrigFace(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::FaceOrigFace(params[1]);
 }
 
-cell_t N_FaceLightOfs(IPluginContext *, const cell_t *params)
+static cell_t N_FaceLightOfs(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::FaceLightOfs(params[1]);
 }
 
-cell_t N_LeafFaceTableCount(IPluginContext *, const cell_t *)
+static cell_t N_LeafFaceTableCount(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::LeafFaceTableCount();
 }
 
-cell_t N_LeafFaces(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_LeafFaces(IPluginContext *pCtx, const cell_t *params)
 {
 	int max;
 	if (!SizeArg(pCtx, params[3], "maxFaces", max))
@@ -236,138 +236,138 @@ cell_t N_LeafFaces(IPluginContext *pCtx, const cell_t *params)
 	return n < 0 ? -1 : ArrayOut(pCtx, params[2], max, list, n, [](uint16_t f) { return (cell_t)f; });
 }
 
-cell_t N_WorldlightCount(IPluginContext *, const cell_t *)
+static cell_t N_WorldlightCount(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::WorldlightCount();
 }
 
-cell_t N_WorldlightOrigin(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_WorldlightOrigin(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::WorldlightOrigin);
 }
 
-cell_t N_WorldlightIntensity(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_WorldlightIntensity(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::WorldlightIntensity);
 }
 
-cell_t N_WorldlightNormal(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_WorldlightNormal(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::WorldlightNormal);
 }
 
-cell_t N_WorldlightType(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightType(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::WorldlightType(params[1]);
 }
 
-cell_t N_WorldlightStyle(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightStyle(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::WorldlightStyle(params[1]);
 }
 
-cell_t N_WorldlightCluster(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightCluster(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::WorldlightCluster(params[1]);
 }
 
-cell_t N_WorldlightShadowCastOffset(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_WorldlightShadowCastOffset(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::WorldlightShadowCastOffset);
 }
 
-cell_t N_WorldlightStopDot(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightStopDot(IPluginContext *, const cell_t *params)
 {
 	return sp_ftoc(BSPLumps::WorldlightStopDot(params[1]));
 }
 
-cell_t N_WorldlightStopDot2(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightStopDot2(IPluginContext *, const cell_t *params)
 {
 	return sp_ftoc(BSPLumps::WorldlightStopDot2(params[1]));
 }
 
-cell_t N_WorldlightExponent(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightExponent(IPluginContext *, const cell_t *params)
 {
 	return sp_ftoc(BSPLumps::WorldlightExponent(params[1]));
 }
 
-cell_t N_WorldlightRadius(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightRadius(IPluginContext *, const cell_t *params)
 {
 	return sp_ftoc(BSPLumps::WorldlightRadius(params[1]));
 }
 
-cell_t N_WorldlightConstantAttn(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightConstantAttn(IPluginContext *, const cell_t *params)
 {
 	return sp_ftoc(BSPLumps::WorldlightConstantAttn(params[1]));
 }
 
-cell_t N_WorldlightLinearAttn(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightLinearAttn(IPluginContext *, const cell_t *params)
 {
 	return sp_ftoc(BSPLumps::WorldlightLinearAttn(params[1]));
 }
 
-cell_t N_WorldlightQuadraticAttn(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightQuadraticAttn(IPluginContext *, const cell_t *params)
 {
 	return sp_ftoc(BSPLumps::WorldlightQuadraticAttn(params[1]));
 }
 
-cell_t N_WorldlightFlags(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightFlags(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::WorldlightFlags(params[1]);
 }
 
-cell_t N_WorldlightTexInfo(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightTexInfo(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::WorldlightTexInfo(params[1]);
 }
 
-cell_t N_WorldlightOwner(IPluginContext *, const cell_t *params)
+static cell_t N_WorldlightOwner(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::WorldlightOwner(params[1]);
 }
 
 // Static props (sprp game lump)
-cell_t N_StaticPropCount(IPluginContext *, const cell_t *)
+static cell_t N_StaticPropCount(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::StaticPropCount();
 }
 
-cell_t N_StaticPropVersion(IPluginContext *, const cell_t *)
+static cell_t N_StaticPropVersion(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::StaticPropVersion();
 }
 
-cell_t N_StaticPropOrigin(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_StaticPropOrigin(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::StaticPropOrigin);
 }
 
-cell_t N_StaticPropAngles(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_StaticPropAngles(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::StaticPropAngles);
 }
 
-cell_t N_StaticPropSolid(IPluginContext *, const cell_t *params)
+static cell_t N_StaticPropSolid(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::StaticPropSolid(params[1]);
 }
 
-cell_t N_StaticPropFlags(IPluginContext *, const cell_t *params)
+static cell_t N_StaticPropFlags(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::StaticPropFlags(params[1]);
 }
 
-cell_t N_StaticPropModelName(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_StaticPropModelName(IPluginContext *pCtx, const cell_t *params)
 {
 	return StringNative(pCtx, params, 2, 3, [&](char *buf, int maxlen) { return BSPLumps::StaticPropModelName(params[1], buf, maxlen); });
 }
 
-cell_t N_StaticPropSkin(IPluginContext *, const cell_t *params)
+static cell_t N_StaticPropSkin(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::StaticPropSkin(params[1]);
 }
 
-cell_t N_StaticPropFadeDist(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_StaticPropFadeDist(IPluginContext *pCtx, const cell_t *params)
 {
 	float mn = 0.0f, mx = 0.0f;
 	bool ok = BSPLumps::StaticPropFadeDist(params[1], mn, mx);
@@ -376,22 +376,22 @@ cell_t N_StaticPropFadeDist(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_StaticPropForcedFadeScale(IPluginContext *, const cell_t *params)
+static cell_t N_StaticPropForcedFadeScale(IPluginContext *, const cell_t *params)
 {
 	return sp_ftoc(BSPLumps::StaticPropForcedFadeScale(params[1]));
 }
 
-cell_t N_StaticPropLightingOrigin(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_StaticPropLightingOrigin(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::StaticPropLightingOrigin);
 }
 
-cell_t N_StaticPropFlagsEx(IPluginContext *, const cell_t *params)
+static cell_t N_StaticPropFlagsEx(IPluginContext *, const cell_t *params)
 {
 	return BSPLumps::StaticPropFlagsEx(params[1]);
 }
 
-cell_t N_StaticPropLeaves(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_StaticPropLeaves(IPluginContext *pCtx, const cell_t *params)
 {
 	int max;
 	if (!SizeArg(pCtx, params[3], "maxLeaves", max))
@@ -403,24 +403,24 @@ cell_t N_StaticPropLeaves(IPluginContext *pCtx, const cell_t *params)
 	return n < 0 ? -1 : ArrayOut(pCtx, params[2], max, list, n, [](uint16_t l) { return (cell_t)l; });
 }
 
-cell_t N_StaticPropScale(IPluginContext *, const cell_t *params)
+static cell_t N_StaticPropScale(IPluginContext *, const cell_t *params)
 {
 	return sp_ftoc(BSPLumps::StaticPropScale(params[1]));
 }
 
-cell_t N_NearestStaticProp(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_NearestStaticProp(IPluginContext *pCtx, const cell_t *params)
 {
 	float pos[3];
 	return FiniteFloat3(pCtx, params[1], "pos", pos) ? BSPLumps::NearestStaticProp(pos, MaxDist(params[2])) : -1;
 }
 
 // Leaf water data
-cell_t N_LeafWaterCount(IPluginContext *, const cell_t *)
+static cell_t N_LeafWaterCount(IPluginContext *, const cell_t *)
 {
 	return BSPLumps::LeafWaterCount();
 }
 
-cell_t N_LeafWaterData(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_LeafWaterData(IPluginContext *pCtx, const cell_t *params)
 {
 	float surfaceZ, minZ;
 	int texinfo;
@@ -431,7 +431,7 @@ cell_t N_LeafWaterData(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_WaterSurfaceZAt(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_WaterSurfaceZAt(IPluginContext *pCtx, const cell_t *params)
 {
 	float pos[3];
 	return FiniteFloat3(pCtx, params[1], "pos", pos) ? sp_ftoc(BSPLumps::WaterSurfaceZAt(pos)) : 0;
@@ -439,17 +439,17 @@ cell_t N_WaterSurfaceZAt(IPluginContext *pCtx, const cell_t *params)
 
 // Brush-entity / trigger helpers
 
-cell_t N_EntityBrushBounds(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_EntityBrushBounds(IPluginContext *pCtx, const cell_t *params)
 {
 	return BoundsNative(pCtx, params, BSPLumps::EntityBrushBounds);
 }
 
-cell_t N_TriggerPushVelocity(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_TriggerPushVelocity(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::TriggerPushVelocity);
 }
 
-cell_t N_EntityTargetOrigin(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_EntityTargetOrigin(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPLumps::EntityTargetOrigin);
 }

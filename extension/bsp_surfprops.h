@@ -8,7 +8,7 @@ namespace SourceMod
 	class IGameConfig;
 }
 
-// Surface physics properties from the live IPhysicsSurfaceProps, by its own index (as in BSPProps::TraceHull's surfaceProps), not a texdata one.
+// Surface physics properties from the live IPhysicsSurfaceProps, by its own index (as in BSPTrace::TraceHull's surfaceProps), not a texdata one.
 namespace BSPSurfProps
 {
 	struct Data

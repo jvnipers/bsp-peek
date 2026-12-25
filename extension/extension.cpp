@@ -4,7 +4,7 @@
 #include "bsp_lumps.h"
 #include "bsp_overlay.h"
 #include "bsp_props.h"
-#include "bsp_seam.h"
+#include "bsp_seam_edges.h"
 #include "bsp_surfprops.h"
 #include "bsp_util.h"
 #include "engine_ifaces.h"

@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <cstring>
 
-cell_t N_SelfTest(IPluginContext *, const cell_t *)
+static cell_t N_SelfTest(IPluginContext *, const cell_t *)
 {
 	int mask = BSPData::SelfTest();
 	if (BSPDisp::EngineResolved())
@@ -58,7 +58,7 @@ static int EngineBuild(char *buf, int maxlen, int &serverVersion)
 						 product[0] ? product : "?");
 }
 
-cell_t N_EngineBuild(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_EngineBuild(IPluginContext *pCtx, const cell_t *params)
 {
 	if (!ArgCount(pCtx, params, 3))
 	{

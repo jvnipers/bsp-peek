@@ -648,7 +648,8 @@ void Section_Trace()
     P("  endpos           : (%.1f %.1f %.1f)", ep[0], ep[1], ep[2]);
     P("  normal           : (%.2f %.2f %.2f) planeDist=%.2f", n[0], n[1], n[2], pd);
 
-    if (r == 1 && FloatAbs(n[2]) < 0.3)
+    // A hull starting solid has no normal.
+    if (r == 1 && !ss && FloatAbs(n[2]) < 0.3)
     {
         float wall[3], heights[64], speed[2], first[6];
         for (int k = 0; k < 3; k++)

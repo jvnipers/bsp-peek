@@ -1,3 +1,6 @@
+#if !defined _bsppeek_included
+    #include <bsppeek>
+#endif
 #if defined _bsppeek_lumps_included
     #endinput
 #endif

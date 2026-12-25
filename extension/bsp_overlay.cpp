@@ -2,6 +2,7 @@
 #include "bsp_crc.h"
 #include "bsp_lumps.h"
 #include "bsp_seam.h"
+#include "bsp_seam_edges.h"
 #include "bsp_util.h"
 #include "sm_host.h"
 
@@ -413,7 +414,7 @@ namespace BSPOverlay
 
 		bool CacheOk();
 
-		// <cacheDir>/<map>/: one file per BSP version, extension build and pass.
+		// <cacheDir>/<map>/: one file per BSP version, extension build, pass and point set.
 		std::string MapDir()
 		{
 			return g_cacheDir + "/" + g_map;
@@ -432,7 +433,8 @@ namespace BSPOverlay
 			return {v.frametime, v.gravity, v.airaccelerate, v.maxspeed, v.surfFix ? 1.0f : 0.0f};
 		}
 
-		std::string CachePath(const Pass &p)
+		// Shared by the pass's files, one per point set: an entity that moved changes the points.
+		std::string PassPrefix(const Pass &p)
 		{
 			Crc key;
 			key.Add(&kFormat, sizeof(kFormat));
@@ -440,11 +442,23 @@ namespace BSPOverlay
 			std::array<float, 5> values = FileValues(p.values);
 			key.Add(values.data(), sizeof(values));
 			char name[16];
-			std::snprintf(name, sizeof(name), "%08x.bin", key.Value());
-			return MapDir() + "/" + CurrentPrefix() + name;
+			std::snprintf(name, sizeof(name), "%08x_", key.Value());
+			return CurrentPrefix() + name;
 		}
 
-		// Unused for this long, another BSP version's or extension build's file is stale.
+		std::string FileName(const Pass &p)
+		{
+			char name[16];
+			std::snprintf(name, sizeof(name), "%08x.bin", p.points->Crc());
+			return PassPrefix(p) + name;
+		}
+
+		std::string CachePath(const Pass &p)
+		{
+			return MapDir() + "/" + FileName(p);
+		}
+
+		// Unused for this long, another BSP version's, extension build's or point set's file is stale.
 		// Servers on other builds can share the folder: a load marks a file used.
 		constexpr auto kStaleAfter = std::chrono::hours(24 * 30);
 
@@ -455,10 +469,12 @@ namespace BSPOverlay
 			return !ec && fs::file_time_type::clock::now() - t > age;
 		}
 
-		// Files of this map's other BSP versions and extension builds unused for kStaleAfter, and crashed saves' temp files.
-		void PruneStale()
+		// Files stale beside p's, and crashed saves' temp files.
+		void PruneStale(const Pass &p)
 		{
-			std::string current = CurrentPrefix();
+			std::string current = CurrentPrefix(), pass = PassPrefix(p), own = FileName(p);
+			auto superseded = [&](const std::string &name)
+			{ return name.compare(0, current.size(), current) != 0 || (name.compare(0, pass.size(), pass) == 0 && name != own); };
 			std::vector<fs::path> stale;
 			std::error_code dirError;
 			for (fs::directory_iterator it(MapDir(), dirError), end; !dirError && it != end; it.increment(dirError))
@@ -472,8 +488,7 @@ namespace BSPOverlay
 				// Another server may still be writing a younger .tmp.
 				bool old = path.extension() == ".tmp"
 							   ? OlderThan(path, std::chrono::hours(1))
-							   : path.extension() == ".bin" && path.filename().string().compare(0, current.size(), current) != 0
-									 && OlderThan(path, kStaleAfter);
+							   : path.extension() == ".bin" && superseded(path.filename().string()) && OlderThan(path, kStaleAfter);
 				if (old)
 				{
 					stale.push_back(path);
@@ -537,7 +552,7 @@ namespace BSPOverlay
 			return ok;
 		}
 
-		// False without a file of this map, build and values.
+		// False without a file of this map, build, values and point set.
 		bool ReadKinds(const Pass &p, std::vector<int8_t> &kinds)
 		{
 			FILE *f = std::fopen(CachePath(p).c_str(), "rb");
@@ -564,7 +579,7 @@ namespace BSPOverlay
 			p.saved = true;
 			if (CacheOk() && WriteKinds(p, p.kinds))
 			{
-				PruneStale();
+				PruneStale(p);
 			}
 		}
 
@@ -716,7 +731,8 @@ namespace BSPOverlay
 			if (!g_keyTried)
 			{
 				g_keyTried = true;
-				g_cacheOk = g_buildKey != 0 && BSPLumps::IsLoaded(g_mapName.c_str()) && BspKey(g_bspKey);
+				const char *loaded = BSPLumps::LoadedMap();
+				g_cacheOk = g_buildKey != 0 && loaded && g_mapName == loaded && BspKey(g_bspKey);
 				if (!g_cacheOk && !g_warnedKey)
 				{
 					g_warnedKey = true;

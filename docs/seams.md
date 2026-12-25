@@ -46,12 +46,12 @@ Tests the height as the bottom edge of a box brush, the world's or an unrotated 
 Counts when a hull stands at the closest distance a player can get to the wall, and doesn't stand 1u further out.
 `info` gives how wide the strip is and where the feet rest.
 
-| Wall            | Closest distance tested                                                                                                  |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Wall            | Closest distance tested                                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------------------------- |
 | facing ±X or ±Y | one float step (more [just past a power of two](https://docs.femboykz.com/movement/in-depth/stuck#coordinate-stop)) |
-| a prop's        | 0.9 ε, as close as a [creep](https://docs.femboykz.com/movement/in-depth/getting-on#creep) gets                          |
-| leaning back    | just past the first distance that stands                                                                                 |
-| any other       | two float steps                                                                                                          |
+| a prop's        | 0.9 ε, as close as a [creep](https://docs.femboykz.com/movement/in-depth/getting-on#creep) gets                     |
+| leaning back    | just past the first distance that stands                                                                            |
+| any other       | two float steps                                                                                                     |
 
 - **`BSPP_CATCH_EXACT`:** it only stands exactly on the wall's plane, so only a teleport gets there.
 - **`BSP_PixelwalkEnd`** finds those at the end of an edge another brush covers.
@@ -82,7 +82,7 @@ Edges come from:
 
 - world brushes and displacements
 - `func_brush`, `func_wall`, `func_wall_toggle`, `func_conveyor`, `func_button`, `func_rot_button`, `func_breakable`, `func_door`, `func_door_rotating`,
-  `func_movelinear`, if solid, where they stand at map start
+  `func_movelinear`, if solid, where they stand when the edges are collected
 - static props, `prop_dynamic` and `prop_dynamic_override`, at their scale
 
 Each point has bits that say what kind of edge it is, and so which tests it gets:
@@ -93,9 +93,9 @@ Each point has bits that say what kind of edge it is, and so which tests it gets
 | `CONTINUES` | the wall goes on flush past the edge: a seam                          | pixelsurf, head bounce, texturebug                       |
 | `NONWORLD`  | with `CONTINUES`: what goes on is a displacement, a prop or an entity |                                                          |
 | `RESUMES`   | nothing flush above, but something higher up can still hold you       | pixelsurf                                                |
-| `ROW`       | a level row inside a displacement or a prop's wall                    | pixelwalk                                                |
+| `ROW`       | a row, level or nearly, inside a displacement or a prop's wall        | pixelwalk                                                |
 | `RAMP`      | the top of a steep ramp or a wall leaning back                        | pixelsurf                                                |
-| `LEDGE`     | the wall above is set back a little                                   |                                                          |
+| `LEDGE`     | the wall above is set back a little                                   | pixelwalk                                                |
 | `END`       | the end of a top edge that another brush covers                       | exact pixelwalk only                                     |
 
 ## More

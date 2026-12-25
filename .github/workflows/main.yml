@@ -165,12 +165,14 @@ jobs:
             -w /work/project \
             ${{ matrix.runtime.image }} \
             bash -ec '
+              git config --global --add safe.directory /work/project
               mkdir -p build && cd build
               python3 ../configure.py \
                 --sm-path=/work/sourcemod \
                 --mms-path=/work/metamod-source \
                 --enable-optimize
               ambuild
+              bash ../tests/run.sh --sm-path=/work/sourcemod --mms-path=/work/metamod-source
             '
 
       - name: Stage release files

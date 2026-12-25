@@ -11,6 +11,8 @@ From the [latest release](https://github.com/jvnipers/bsp-peek/releases/latest),
 `bsp-peek-<linux|windows>--sm-<1.12|1.13>.zip` (the server's OS and SourceMod version) into the server's `csgo/` folder.
 To build it yourself, see [BUILDING.md](/BUILDING.md).
 
+Recompile plugins built against a 1.x include.
+
 ## What it gives
 
 Natives are in [bsppeek.inc](/include/bsppeek.inc), which includes one file per topic:

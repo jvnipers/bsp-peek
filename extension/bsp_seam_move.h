@@ -100,7 +100,7 @@ namespace BSPSeam
 		void RunListed(const Vector &from, const Vector &to, CGameTrace &tr, float extraDown = 0.0f)
 		{
 			// Movement pads its list box (MovementListBox): a brush only touching the hull's box is in it.
-			const Vector pad(18.0f, 18.0f, 18.0f);
+			const Vector pad(collide::STEP_SIZE, collide::STEP_SIZE, collide::STEP_SIZE);
 			Vector lo, hi;
 			VectorMin(from, to, lo);
 			VectorMax(from, to, hi);

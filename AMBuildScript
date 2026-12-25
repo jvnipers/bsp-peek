@@ -1,9 +1,21 @@
-# vim: set sts=2 ts=8 sw=2 tw=99 et ft=python:
-import json, os
+# vim: set sts=4 ts=8 sw=4 tw=99 et ft=python:
+import json, os, subprocess
 
 
 def Normalize(path):
     return os.path.abspath(os.path.normpath(path))
+
+
+# A release's version is its tag.
+def GitVersion():
+    try:
+        return subprocess.check_output(
+            ["git", "describe", "--tags", "--always"],
+            cwd=builder.sourcePath,
+            universal_newlines=True,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
 
 
 def SetArchFlags(compiler):
@@ -17,6 +29,7 @@ class ExtensionConfig(object):
         self.sm_root = None
         self.all_targets = []
         self.target_archs = set()
+        self.version = GitVersion()
 
         for arch in builder.options.targets.split(","):
             cxx = builder.DetectCxx(target_arch=arch)
@@ -192,6 +205,7 @@ class ExtensionConfig(object):
                 sdk = json.load(f)
             compiler.defines += ["SE_{0}={1}".format(sdk["define"], sdk["code"])]
         compiler.defines += ["SOURCE_ENGINE=SE_CSGO"]
+        compiler.defines += ['BSPPEEK_VERSION="{0}"'.format(self.version)]
         if compiler.like("msvc"):
             compiler.defines += ["COMPILER_MSVC", "COMPILER_MSVC32"]
         else:
@@ -216,7 +230,7 @@ Extension.configure()
 builder.targets = builder.CloneableList(Extension.all_targets)
 
 BuildScripts = [
-    "extension/AMBuilder",
+    "tests/AMBuilder" if builder.options.tests == "1" else "extension/AMBuilder",
 ]
 
 builder.Build(BuildScripts, {"Extension": Extension})

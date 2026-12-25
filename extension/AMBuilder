@@ -1,4 +1,4 @@
-# vim: set sts=2 ts=8 sw=2 tw=99 et ft=python:
+# vim: set sts=4 ts=8 sw=4 tw=99 et ft=python:
 import os
 
 projectName = "bsppeek"
@@ -11,6 +11,8 @@ sourceFiles = [
     os.path.join("natives", "lumps.cpp"),
     os.path.join("natives", "props.cpp"),
     os.path.join("natives", "seam.cpp"),
+    "bsp_brush_geom.cpp",
+    "bsp_collideable.cpp",
     "bsp_data.cpp",
     "bsp_disp.cpp",
     "bsp_lumps.cpp",
@@ -21,13 +23,16 @@ sourceFiles = [
     "bsp_seam_edges.cpp",
     "bsp_seam_move.cpp",
     "bsp_surfprops.cpp",
+    "bsp_trace.cpp",
     "collide.cpp",
     "engine_ifaces.cpp",
     "sm_host.cpp",
 ]
 
 project = Extension.HL2Project(projectName + ".ext")
-project.sources += [os.path.join(Extension.sm_root, "public", "smsdk_ext.cpp")] + sourceFiles
+project.sources += [
+    os.path.join(Extension.sm_root, "public", "smsdk_ext.cpp")
+] + sourceFiles
 
 for cxx in builder.targets:
     binary = Extension.HL2Config(builder, project, projectName + ".ext", cxx)

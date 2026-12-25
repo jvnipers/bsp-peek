@@ -1,6 +1,7 @@
 #ifndef _INCLUDE_BSPPEEK_BSP_SEAM_FILTER_H_
 #define _INCLUDE_BSPPEEK_BSP_SEAM_FILTER_H_
 
+#include "bsp_collideable.h"
 #include "engine_ifaces.h"
 
 #include "bspflags.h"
@@ -34,7 +35,7 @@ namespace BSPSeam
 		static bool Blocks(IHandleEntity *ent)
 		{
 			ICollideable *c = static_cast<IServerUnknown *>(ent)->GetCollideable();
-			if (!c || c->GetSolid() == SOLID_NONE || (c->GetSolidFlags() & FSOLID_NOT_SOLID))
+			if (!c || !BSPCollideable::Solid(c))
 			{
 				return false;
 			}

@@ -493,212 +493,241 @@ namespace collide
 				}
 			}
 		}
-	} // namespace
 
-	void SeamOrders(const Bsp &bsp, const SeamOrderQuery &q, std::vector<SeamOrderCell> &out)
-	{
-		out.clear();
-		auto originAt = [&](double t, float o[3])
-		{
-			for (int k = 0; k < 3; ++k)
-			{
-				o[k] = (float)(q.origin[k] + t * q.along[k]);
-			}
-		};
-		auto radiusOf = [&](double speed) { return (speed + q.maxspeed) * q.frametime + 1.0; };
-		double rMin = radiusOf(0.0), rMax = radiusOf(q.speedMax);
-
-		float unionMins[3], unionMaxs[3];
-		{
-			float o[3], mn[3], mx[3];
-			const float v[3] = {q.speedMax, 0.0f, 0.0f};
-			for (int end = 0; end < 2; ++end)
-			{
-				originAt(end ? q.alongMax : q.alongMin, o);
-				MovementListBox(o, v, q.maxspeed, q.frametime, q.stepsize, mn, mx);
-				for (int k = 0; k < 3; ++k)
-				{
-					unionMins[k] = end ? std::fmin(unionMins[k], mn[k]) : mn[k];
-					unionMaxs[k] = end ? std::fmax(unionMaxs[k], mx[k]) : mx[k];
-				}
-			}
-		}
-		std::vector<const Plane *> planes;
-		StraddledPlanes(bsp, unionMins, unionMaxs, planes);
-		std::sort(planes.begin(), planes.end());
-		planes.erase(std::unique(planes.begin(), planes.end()), planes.end());
-
-		// Flips where |d0 + k t| = r0 + s r: grown list box centre origin + 36 z, half extents 17 + r (xy), 37 + stepsize + r (z).
+		// Where a plane's side of the list box flips: |d0 + k t| = r0 + s r, for a box of radius r (MovementListBox) at t along.
 		struct Line
 		{
 			double d0, k, r0, s;
-		};
 
-		std::vector<Line> lines;
-		for (const Plane *p : planes)
-		{
-			const float *n = p->normal;
-			double d0 = n[0] * (double)q.origin[0] + n[1] * (double)q.origin[1] + n[2] * ((double)q.origin[2] + 36.0) - p->dist;
-			double k = n[0] * (double)q.along[0] + n[1] * (double)q.along[1] + n[2] * (double)q.along[2];
-			double s = std::fabs(n[0]) + std::fabs(n[1]) + std::fabs(n[2]);
-			double r0 = 17.0 * (std::fabs(n[0]) + std::fabs(n[1])) + (37.0 + q.stepsize) * std::fabs(n[2]);
-			lines.push_back({d0, k, r0, s});
-		}
-		auto rOf = [](const Line &l, double t) { return (std::fabs(l.d0 + l.k * t) - l.r0) / l.s; };
-
-		// Where the cells can change along the wall: ends, apexes, rMin/rMax crossings, pairwise crossings.
-		std::vector<double> ts {q.alongMin, q.alongMax};
-		auto addT = [&](double t)
-		{
-			if (t > q.alongMin && t < q.alongMax)
+			double RadiusAt(double t) const
 			{
-				ts.push_back(t);
+				return (std::fabs(d0 + k * t) - r0) / s;
+			}
+
+			// 0 in front, 1 behind, 2 straddled.
+			int ClassAt(double t, double r) const
+			{
+				double d = d0 + k * t, R = r0 + s * r;
+				return std::fabs(d) < R ? 2 : (d > 0.0 ? 0 : 1);
 			}
 		};
-		for (const Line &l : lines)
+
+		struct OrderSearch
 		{
-			if (l.k == 0.0)
+			const Bsp &bsp;
+			const SeamOrderQuery &q;
+			double rMin, rMax;
+			// Clear of float rounding at these coordinates.
+			double delta;
+			std::vector<Line> lines;
+			// One walk per plane-class state. Along a column one plane changes class at each crossing.
+			std::unordered_map<uint64_t, SeamOrder> orders;
+			std::vector<uint16_t> list;
+
+			OrderSearch(const Bsp &bsp, const SeamOrderQuery &q) : bsp(bsp), q(q), rMin(RadiusOf(0.0)), rMax(RadiusOf(q.speedMax))
 			{
-				continue;
-			}
-			addT(-l.d0 / l.k);
-			for (double r : {rMin, rMax})
-			{
-				for (double sign : {-1.0, 1.0})
+				float unionMins[3], unionMaxs[3];
+				for (int end = 0; end < 2; ++end)
 				{
-					addT((sign * (l.r0 + r * l.s) - l.d0) / l.k);
+					float mn[3], mx[3];
+					ListBox(end ? q.alongMax : q.alongMin, q.speedMax, mn, mx);
+					for (int k = 0; k < 3; ++k)
+					{
+						unionMins[k] = end ? std::fmin(unionMins[k], mn[k]) : mn[k];
+						unionMaxs[k] = end ? std::fmax(unionMaxs[k], mx[k]) : mx[k];
+					}
+				}
+				double magnitude = 0.0;
+				for (int k = 0; k < 3; ++k)
+				{
+					magnitude = std::fmax(magnitude, std::fmax(std::fabs(unionMins[k]), std::fabs(unionMaxs[k])));
+				}
+				delta = std::fmax(1e-3, magnitude * std::ldexp(1.0, -20));
+
+				std::vector<const Plane *> planes;
+				StraddledPlanes(bsp, unionMins, unionMaxs, planes);
+				std::sort(planes.begin(), planes.end());
+				planes.erase(std::unique(planes.begin(), planes.end()), planes.end());
+				// BuildTraceList grows the list box by 1.
+				const double halfZ = HULL_STANDING * 0.5, flat = HULL_HALF + 1.0, tall = halfZ + 1.0 + q.stepsize;
+				for (const Plane *p : planes)
+				{
+					const float *n = p->normal;
+					double d0 = n[0] * (double)q.origin[0] + n[1] * (double)q.origin[1] + n[2] * ((double)q.origin[2] + halfZ) - p->dist;
+					double k = n[0] * (double)q.along[0] + n[1] * (double)q.along[1] + n[2] * (double)q.along[2];
+					double s = std::fabs(n[0]) + std::fabs(n[1]) + std::fabs(n[2]);
+					double r0 = flat * (std::fabs(n[0]) + std::fabs(n[1])) + tall * std::fabs(n[2]);
+					lines.push_back({d0, k, r0, s});
 				}
 			}
-		}
-		for (size_t i = 0; i < lines.size(); ++i)
-		{
-			for (size_t j = i + 1; j < lines.size(); ++j)
+
+			double RadiusOf(double speed) const
 			{
-				const Line &a = lines[i], &b = lines[j];
-				for (double sa : {-1.0, 1.0})
+				return (speed + q.maxspeed) * q.frametime + 1.0;
+			}
+
+			double SpeedOf(double r) const
+			{
+				return std::fmax(0.0, (r - 1.0) / q.frametime - q.maxspeed);
+			}
+
+			void ListBox(double t, double speed, float mn[3], float mx[3]) const
+			{
+				float o[3];
+				for (int k = 0; k < 3; ++k)
 				{
-					for (double sb : {-1.0, 1.0})
+					o[k] = (float)(q.origin[k] + t * q.along[k]);
+				}
+				const float v[3] = {(float)speed, 0.0f, 0.0f};
+				MovementListBox(o, v, q.maxspeed, q.frametime, q.stepsize, mn, mx);
+			}
+
+			// Where the cells can change along the wall (ends, apexes, rMin/rMax crossings, pairwise crossings), and midway between.
+			std::vector<double> Samples() const
+			{
+				std::vector<double> ts {q.alongMin, q.alongMax};
+				auto addT = [&](double t)
+				{
+					if (t > q.alongMin && t < q.alongMax)
 					{
-						double ka = sa * a.k / a.s, kb = sb * b.k / b.s;
-						if (ka == kb)
+						ts.push_back(t);
+					}
+				};
+				for (const Line &l : lines)
+				{
+					if (l.k == 0.0)
+					{
+						continue;
+					}
+					addT(-l.d0 / l.k);
+					for (double r : {rMin, rMax})
+					{
+						for (double sign : {-1.0, 1.0})
 						{
-							continue;
-						}
-						double ca = (sa * a.d0 - a.r0) / a.s, cb = (sb * b.d0 - b.r0) / b.s;
-						double t = (cb - ca) / (ka - kb);
-						double r = ca + ka * t;
-						if (r > rMin && r < rMax)
-						{
-							addT(t);
+							addT((sign * (l.r0 + r * l.s) - l.d0) / l.k);
 						}
 					}
 				}
+				for (size_t i = 0; i < lines.size(); ++i)
+				{
+					for (size_t j = i + 1; j < lines.size(); ++j)
+					{
+						const Line &a = lines[i], &b = lines[j];
+						for (double sa : {-1.0, 1.0})
+						{
+							for (double sb : {-1.0, 1.0})
+							{
+								double ka = sa * a.k / a.s, kb = sb * b.k / b.s;
+								if (ka == kb)
+								{
+									continue;
+								}
+								double ca = (sa * a.d0 - a.r0) / a.s, cb = (sb * b.d0 - b.r0) / b.s;
+								double t = (cb - ca) / (ka - kb);
+								double r = ca + ka * t;
+								if (r > rMin && r < rMax)
+								{
+									addT(t);
+								}
+							}
+						}
+					}
+				}
+				std::sort(ts.begin(), ts.end());
+				ts.erase(std::unique(ts.begin(), ts.end()), ts.end());
+				std::vector<double> samples;
+				for (size_t i = 0; i < ts.size(); ++i)
+				{
+					samples.push_back(ts[i]);
+					if (i + 1 < ts.size())
+					{
+						samples.push_back((ts[i] + ts[i + 1]) * 0.5);
+					}
+				}
+				return samples;
 			}
-		}
-		std::sort(ts.begin(), ts.end());
-		ts.erase(std::unique(ts.begin(), ts.end()), ts.end());
-		std::vector<double> samples;
-		for (size_t i = 0; i < ts.size(); ++i)
-		{
-			samples.push_back(ts[i]);
-			if (i + 1 < ts.size())
-			{
-				samples.push_back((ts[i] + ts[i + 1]) * 0.5);
-			}
-		}
 
-		// One walk per plane-class state. Along a column one plane changes class at each crossing.
-		double magnitude = 0.0;
-		for (int k = 0; k < 3; ++k)
-		{
-			magnitude = std::fmax(magnitude, std::fmax(std::fabs(unionMins[k]), std::fabs(unionMaxs[k])));
-		}
-		// Clear of float rounding at these coordinates.
-		const double delta = std::fmax(1e-3, magnitude * std::ldexp(1.0, -20));
-		auto mix = [](uint64_t x)
-		{
-			x += 0x9E3779B97F4A7C15ull;
-			x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
-			x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
-			return x ^ (x >> 31);
-		};
-		auto classOf = [](const Line &l, double t, double r)
-		{
-			double d = l.d0 + l.k * t, R = l.r0 + l.s * r;
-			return std::fabs(d) < R ? 2 : (d > 0.0 ? 0 : 1);
-		};
-
-		std::unordered_map<uint64_t, SeamOrder> orders;
-		std::vector<uint16_t> list;
-		std::vector<std::pair<double, size_t>> events;
-		for (double t : samples)
-		{
-			float o[3];
-			originAt(t, o);
-			auto orderAt = [&](uint64_t state, double r)
+			SeamOrder OrderAt(uint64_t state, double t, double r)
 			{
 				auto it = orders.find(state);
 				if (it != orders.end())
 				{
 					return it->second;
 				}
-				double speed = std::fmax(0.0, (r - 1.0) / q.frametime - q.maxspeed);
-				const float v[3] = {(float)speed, 0.0f, 0.0f};
 				float mn[3], mx[3];
-				MovementListBox(o, v, q.maxspeed, q.frametime, q.stepsize, mn, mx);
+				ListBox(t, SpeedOf(r), mn, mx);
 				BuildTraceList(bsp, mn, mx, list);
 				SeamOrder order = OrderOf(list, q.lower, q.upper);
 				orders.emplace(state, order);
 				return order;
-			};
-			auto emit = [&](double r0, double r1, SeamOrder order)
-			{
-				float s0 = (float)std::fmax(0.0, (r0 - 1.0) / q.frametime - q.maxspeed);
-				float s1 = (float)std::fmax(0.0, (r1 - 1.0) / q.frametime - q.maxspeed);
-				if (!out.empty() && out.back().along == (float)t && out.back().order == order)
-				{
-					out.back().speedMax = s1;
-				}
-				else
-				{
-					out.push_back({(float)t, s0, s1, order});
-				}
-			};
+			}
 
-			uint64_t state = 0;
-			events.clear();
-			for (size_t i = 0; i < lines.size(); ++i)
+			void Column(double t, std::vector<SeamOrderCell> &out)
 			{
-				int c = classOf(lines[i], t, rMin + delta);
-				state ^= mix(i * 3 + c);
-				double r = rOf(lines[i], t);
-				if (c != 2 && r < rMax)
+				auto mix = [](uint64_t x)
 				{
-					events.push_back({r, i});
+					x += 0x9E3779B97F4A7C15ull;
+					x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+					x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+					return x ^ (x >> 31);
+				};
+				auto emit = [&](double r0, double r1, SeamOrder order)
+				{
+					float s0 = (float)SpeedOf(r0), s1 = (float)SpeedOf(r1);
+					if (!out.empty() && out.back().along == (float)t && out.back().order == order)
+					{
+						out.back().speedMax = s1;
+					}
+					else
+					{
+						out.push_back({(float)t, s0, s1, order});
+					}
+				};
+				uint64_t state = 0;
+				std::vector<std::pair<double, size_t>> events;
+				for (size_t i = 0; i < lines.size(); ++i)
+				{
+					int c = lines[i].ClassAt(t, rMin + delta);
+					state ^= mix(i * 3 + c);
+					double r = lines[i].RadiusAt(t);
+					if (c != 2 && r < rMax)
+					{
+						events.push_back({r, i});
+					}
 				}
+				std::sort(events.begin(), events.end());
+				double start = rMin;
+				SeamOrder order = OrderAt(state, t, rMin + delta);
+				for (size_t j = 0; j < events.size(); ++j)
+				{
+					double r = events[j].first;
+					size_t i = events[j].second;
+					state ^= mix(i * 3 + lines[i].ClassAt(t, r - delta)) ^ mix(i * 3 + 2);
+					double next = j + 1 < events.size() ? events[j + 1].first : rMax;
+					if (next - r <= 2 * delta)
+					{
+						continue; // narrower than float resolution
+					}
+					SeamOrder now = OrderAt(state, t, std::fmin(r + delta, (r + next) * 0.5));
+					if (now != order)
+					{
+						emit(start, r, order);
+						start = r;
+						order = now;
+					}
+				}
+				emit(start, rMax, order);
 			}
-			std::sort(events.begin(), events.end());
-			double start = rMin;
-			SeamOrder order = orderAt(state, rMin + delta);
-			for (size_t j = 0; j < events.size(); ++j)
-			{
-				double r = events[j].first;
-				size_t i = events[j].second;
-				state ^= mix(i * 3 + classOf(lines[i], t, r - delta)) ^ mix(i * 3 + 2);
-				double next = j + 1 < events.size() ? events[j + 1].first : rMax;
-				if (next - r <= 2 * delta)
-				{
-					continue; // narrower than float resolution
-				}
-				SeamOrder now = orderAt(state, std::fmin(r + delta, (r + next) * 0.5));
-				if (now != order)
-				{
-					emit(start, r, order);
-					start = r;
-					order = now;
-				}
-			}
-			emit(start, rMax, order);
+		};
+	} // namespace
+
+	void SeamOrders(const Bsp &bsp, const SeamOrderQuery &q, std::vector<SeamOrderCell> &out)
+	{
+		out.clear();
+		OrderSearch search(bsp, q);
+		for (double t : search.Samples())
+		{
+			search.Column(t, out);
 		}
 	}
 } // namespace collide

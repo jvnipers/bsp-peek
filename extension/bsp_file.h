@@ -38,21 +38,6 @@ namespace BSPFile
 		LUMP_WORLDLIGHTS_HDR = 54,
 	};
 
-	constexpr int kSizeofVertex = 12;
-	constexpr int kSizeofEdge = 4;
-	constexpr int kSizeofSurfedge = 4;
-	// dface_t
-	constexpr int kSizeofFace = 56;
-	constexpr int kFace_PlaneNum = 0;  // uint16
-	constexpr int kFace_FirstEdge = 4; // int32
-	constexpr int kFace_NumEdges = 8;  // int16
-	constexpr int kFace_TexInfo = 10;  // int16
-	constexpr int kFace_DispInfo = 12; // int16
-	constexpr int kFace_Styles = 16;   // uint8[4]
-	constexpr int kFace_LightOfs = 20; // int32
-	constexpr int kFace_Area = 24;     // float
-	constexpr int kFace_OrigFace = 44; // int32
-
 	struct Lump
 	{
 		int32_t fileofs;

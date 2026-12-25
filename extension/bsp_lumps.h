@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-// BSP file lump readers: the current map's .bsp, read at map start.
+// BSP file lump readers: the current map's .bsp, read at map start. Every buf holds at least one char.
 // Source: BSP file format (LUMP_*).
 namespace BSPLumps
 {
@@ -15,8 +15,6 @@ namespace BSPLumps
 	// Every accessor reads the current map's file, loading it if needed (one attempt per map). Clear drops it.
 	void Clear();
 	bool Loaded();
-	// True if the lumps held are mapname's.
-	bool IsLoaded(const char *mapname);
 	// The map whose lumps are held, nullptr when none.
 	const char *LoadedMap();
 	// A lump read raw at load (BSPFile::LUMP_*: models, leaf water, cubemaps, vertexes, edges, surfedges, faces, texinfo,
@@ -101,8 +99,6 @@ namespace BSPLumps
 	int NearestCubemap(const float pos[3], float maxDist);
 	// Find first entity at or after startIdx where a value under key equals value. -1 if none.
 	int FindEntityByKeyValue(const char *key, const char *value, int startIdx);
-	// First entity whose targetname matches like the engine: case-insensitive, trailing '*' wildcard. -1 if none.
-	int FindEntityByName(const char *name);
 	// AngleVectors(pushdir) * speed (100 if unset, as CTriggerPush::Spawn). false unless a trigger_push.
 	bool TriggerPushVelocity(int idx, float vel[3]);
 	// Origin of the entity idx's "target" names. false without one.

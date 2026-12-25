@@ -2,6 +2,7 @@
 #include "bsp_seam_brushes.h"
 #include "bsp_seam_move.h"
 #include "bsp_data.h"
+#include "bsp_trace.h"
 #include "engine_ifaces.h"
 #include "collide.h"
 
@@ -20,6 +21,8 @@
 
 namespace BSPSeam
 {
+	using collide::HULL_HALF;
+
 	namespace
 	{
 		// A box hovers only at the top of the window at speed.
@@ -112,9 +115,8 @@ namespace BSPSeam
 		// tr.plane.dist in world space: a brush entity's is in its model space.
 		float WorldPlaneDist(const CGameTrace &tr)
 		{
-			IHandleEntity *hit = reinterpret_cast<IHandleEntity *>(tr.m_pEnt);
-			bool prop = !hit || EngineIfaces::IsStaticProp(hit);
-			ICollideable *ent = prop ? nullptr : static_cast<IServerUnknown *>(hit)->GetCollideable();
+			IHandleEntity *hit = BSPTrace::HitEntity(tr);
+			ICollideable *ent = hit ? static_cast<IServerUnknown *>(hit)->GetCollideable() : nullptr;
 			return tr.plane.dist + (ent && ent->GetSolid() == SOLID_BSP ? DotProduct(tr.plane.normal, ent->GetCollisionOrigin()) : 0.0f);
 		}
 
@@ -273,8 +275,8 @@ namespace BSPSeam
 			float qmn[3], qmx[3];
 			qmn[axis] = face - slack;
 			qmx[axis] = face + slack;
-			qmn[o] = wallPos[o] - 16.0f;
-			qmx[o] = wallPos[o] + 16.0f;
+			qmn[o] = wallPos[o] - HULL_HALF;
+			qmx[o] = wallPos[o] + HULL_HALF;
 			qmn[2] = z - 0.01f;
 			qmx[2] = z + 0.01f;
 			std::vector<PlacedBrush> brushes;
@@ -291,14 +293,209 @@ namespace BSPSeam
 					mn[k] += pb.origin[k];
 					mx[k] += pb.origin[k];
 				}
-				if (std::fabs(mn[2] - z) > 0.01f || std::fabs((sign > 0.0f ? mx[axis] : mn[axis]) - face) > slack || mn[o] >= wallPos[o] + 16.0f
-					|| mx[o] <= wallPos[o] - 16.0f)
+				if (std::fabs(mn[2] - z) > 0.01f || std::fabs((sign > 0.0f ? mx[axis] : mn[axis]) - face) > slack || mn[o] >= wallPos[o] + HULL_HALF
+					|| mx[o] <= wallPos[o] - HULL_HALF)
 				{
 					continue;
 				}
 				return true;
 			}
 			return false;
+		}
+
+		struct TexturebugTest
+		{
+			MoveTrace &mt;
+			const float *wallPos, *normal;
+			float edgeZ;
+			const MoveValues &values;
+			int axis;
+			float sign;
+			// The last face found, and whether a box's bottom is at edgeZ on it.
+			float face = NAN;
+			bool boxBottom = false;
+
+			bool Run(float info[2])
+			{
+				for (float vz : kTbSpeeds)
+				{
+					for (float top : kTbTops)
+					{
+						if (Tick(vz, top, info))
+						{
+							return true;
+						}
+					}
+				}
+				return false;
+			}
+
+			// top: the share of the tick's drop before the hull's top passes the edge.
+			bool Tick(float vz, float top, float info[2])
+			{
+				float frametime = values.frametime, vm = vz + values.gravity * 0.5f * frametime;
+				float z = edgeZ - mt.maxs.z + top * vm * frametime;
+				CGameTrace hit;
+				if (!FindWall(mt, wallPos, normal, z, false, [&](const CGameTrace &tr) { return tr.plane.normal[axis] * sign > 0.999f; }, hit))
+				{
+					return false;
+				}
+				bool own;
+				float at = HitDist(hit, mt.mins, mt.maxs, &own) * sign;
+				if (at != face)
+				{
+					face = at;
+					boxBottom = own && BoxBottomAt(axis, sign, face, 0.01f, wallPos, edgeZ);
+				}
+				if (!boxBottom)
+				{
+					return false;
+				}
+				// The first clear float step off: the closest a hug gets.
+				Vector start = hit.endpos;
+				CGameTrace tr;
+				float coord = face + HULL_HALF * sign;
+				bool clear = FirstClearStep(coord, sign,
+											[&](float c)
+											{
+												start[axis] = c;
+												mt.RunUnlisted(start, start, tr);
+												return !tr.startsolid;
+											});
+				if (!clear)
+				{
+					return false;
+				}
+				// Ground within 2u: CategorizePosition would have landed the player at the end of the tick before.
+				const float fall[3] = {0.0f, 0.0f, -vz};
+				mt.ListForMove(start, fall, values.maxspeed, frametime);
+				mt.Run(start, start - Vector(0.0f, 0.0f, 2.0f), tr);
+				if (IsFloor(tr))
+				{
+					return false;
+				}
+				float gap = (start[axis] - face) * sign - HULL_HALF;
+				auto pushed = [&](float push)
+				{
+					// Movement builds its list box before gravity.
+					const float vel[3] = {-normal[0] * push, -normal[1] * push, -vm}, listVel[3] = {vel[0], vel[1], -vz};
+					mt.ListForMove(start, listVel, values.maxspeed, frametime);
+					mt.Run(start, start + Vector(vel[0], vel[1], vel[2]) * frametime, tr);
+					// A floor at fraction 0 above the feet is the box's top.
+					float boxTop = WorldPlaneDist(tr);
+					info[0] = boxTop - edgeZ;
+					info[1] = gap;
+					return !tr.startsolid && tr.fraction < 0.0001f && tr.plane.normal.z > kFloorZ && boxTop > start.z + 1.0f;
+				};
+				return std::any_of(std::begin(kTbPushes), std::end(kTbPushes), [&](float k) { return pushed(k * vm); })
+					   || std::any_of(std::begin(kTbOverLow), std::end(kTbOverLow), [&](float k) { return pushed(k * gap / (top * frametime)); });
+			}
+		};
+
+		struct FaceGaps
+		{
+			Vector f, p; // the face's normal, the hull where it hit
+			bool own;    // the hit gave the face's own plane (HitDist): no prop's
+			int axis;    // an axial face's, else -1. A prop's face isn't a plane movement clips exactly: taken as a slanted one.
+			float sign, onFace, dist;
+			double pGap, h;
+
+			FaceGaps(const CGameTrace &hit, const MoveTrace &mt, float z) : f(hit.plane.normal), p(hit.endpos.x, hit.endpos.y, z)
+			{
+				dist = HitDist(hit, mt.mins, mt.maxs, &own);
+				// Not plane.type: it doesn't follow the normal on a box brush's hit.
+				axis = !own ? -1 : (std::fabs(f.x) == 1.0f ? 0 : (std::fabs(f.y) == 1.0f ? 1 : -1));
+				sign = axis >= 0 && f[axis] < 0.0f ? -1.0f : 1.0f;
+				onFace = axis >= 0 ? (dist + HULL_HALF) * sign : 0.0f;
+				// A face leaning out meets the hull's top edge.
+				pGap = (double)p.x * f.x + (double)p.y * f.y + (double)p.z * f.z - dist - (double)HULL_HALF * (std::fabs(f.x) + std::fabs(f.y))
+					   + (std::min)(0.0, (double)mt.maxs.z * f.z);
+				h = (double)f.x * f.x + (double)f.y * f.y;
+			}
+
+			Vector At(float gap) const
+			{
+				Vector q = p;
+				if (axis >= 0)
+				{
+					q[axis] = onFace + sign * gap;
+				}
+				else
+				{
+					q.x = (float)(p.x + f.x * (gap - pGap) / h);
+					q.y = (float)(p.y + f.y * (gap - pGap) / h);
+				}
+				return q;
+			}
+		};
+
+		// crept: as close as a creep gets. setpos: where only a setpos stands (exactly on an axial face; on a prop, closer than a creep stops).
+		// False when no gap up to 1/32u is clear, or none of a face leaning back stands.
+		bool ClosestGaps(HullTests &ht, const FaceGaps &g, float &crept, float &setpos)
+		{
+			setpos = 0.0f;
+			if (g.axis >= 0)
+			{
+				// None clear: the crept hull starts solid and can't stand, the exact test still runs.
+				float c = g.onFace;
+				FirstClearStep(c, g.sign, [&](float coord) { return ht.Clear(g.At((coord - g.onFace) * g.sign)); });
+				crept = (c - g.onFace) * g.sign;
+				return true;
+			}
+			// Two float steps past the clear boundary: closer, list traces start solid at other heights.
+			float lo = 0.0f, hi = collide::DIST_EPSILON, groundZ;
+			if (!ht.Clear(g.At(hi)))
+			{
+				return false;
+			}
+			for (int k = 0; k < 24 && g.At(lo) != g.At(hi); ++k)
+			{
+				float mid = (lo + hi) * 0.5f;
+				(ht.Clear(g.At(mid)) ? hi : lo) = mid;
+			}
+			float c = (std::max)(std::fabs(g.p.x), std::fabs(g.p.y)), step = std::nextafter(c, 2.0f * c + 1.0f) - c;
+			crept = hi + 2.0f * step;
+			// Right outside a face leaning back it wins the ground trace's fraction-0 tie: from the first gap that stands.
+			if (g.f.z > 0.001f && !ht.Stands(g.At(crept), groundZ))
+			{
+				float out = crept, last = crept;
+				bool any = false;
+				for (int k = 1; k <= 32 && !any; ++k)
+				{
+					last = out;
+					out = crept + (float)k / 1024.0f;
+					any = ht.Stands(g.At(out), groundZ);
+				}
+				if (!any)
+				{
+					return false;
+				}
+				for (int k = 0; k < 16 && g.At(last) != g.At(out); ++k)
+				{
+					float mid = (last + out) * 0.5f;
+					(ht.Stands(g.At(mid), groundZ) ? out : last) = mid;
+				}
+				crept = out + 2.0f * step;
+			}
+			// A creep against a vphysics face stops 0.9 ε off it (docs.femboykz.com/movement/in-depth/getting-on#creep).
+			if (!g.own)
+			{
+				setpos = crept;
+				crept = (std::max)(crept, hi + 0.9f * collide::DIST_EPSILON);
+			}
+			return true;
+		}
+
+		// On a face leaning back, across at the edge's height.
+		float StripWidth(HullTests &ht, const FaceGaps &g, float crept)
+		{
+			float lo = crept, hi = 1.0f, groundZ;
+			for (int k = 0; k < 16 && g.At(lo) != g.At(hi); ++k)
+			{
+				float mid = (lo + hi) * 0.5f;
+				(ht.Stands(g.At(mid), groundZ) ? lo : hi) = mid;
+			}
+			return g.f.z > 0.0f ? (lo - g.f.z * collide::DIST_EPSILON) / (float)std::sqrt(g.h) : lo;
 		}
 	} // namespace
 
@@ -495,9 +692,7 @@ namespace BSPSeam
 
 	int TexturebugCatch(const float wallPos[3], const float normal[3], float edgeZ, const MoveValues &values, float outInfo[2])
 	{
-		float frametime = values.frametime, maxspeed = values.maxspeed;
-		outInfo[0] = 0.0f;
-		outInfo[1] = 0.0f;
+		outInfo[0] = outInfo[1] = 0.0f;
 		IEngineTrace *et = EngineIfaces::EngineTrace();
 		if (!et)
 		{
@@ -509,8 +704,6 @@ namespace BSPSeam
 			return 0;
 		}
 		float sign = normal[axis] > 0.0f ? 1.0f : -1.0f;
-		int flags = 0;
-		float halfG = values.gravity * 0.5f * frametime;
 		MoveTrace mt(et);
 		if (!mt.list)
 		{
@@ -521,104 +714,21 @@ namespace BSPSeam
 		{
 			return 0;
 		}
-		float boxFace = NAN;
-		bool boxBottom = false;
+		TexturebugTest test {mt, wallPos, normal, edgeZ, values, axis, sign};
+		int flags = 0;
 		for (int duck = 0; duck < 2; ++duck)
 		{
 			mt.Hull(duck);
-			bool caught = false;
-			for (float vz : kTbSpeeds)
+			float info[2];
+			if (!test.Run(info))
 			{
-				float vm = vz + halfG;
-				for (float top : kTbTops)
-				{
-					float z = edgeZ - mt.maxs.z + top * vm * frametime;
-					CGameTrace hit;
-					if (!FindWall(mt, wallPos, normal, z, false, [&](const CGameTrace &tr) { return tr.plane.normal[axis] * sign > 0.999f; }, hit))
-					{
-						continue;
-					}
-					bool own;
-					float face = HitDist(hit, mt.mins, mt.maxs, &own) * sign;
-					if (face != boxFace)
-					{
-						boxFace = face;
-						boxBottom = own && BoxBottomAt(axis, sign, face, 0.01f, wallPos, edgeZ);
-					}
-					if (!boxBottom)
-					{
-						continue;
-					}
-					// The first clear float step off: the closest a hug gets.
-					Vector start = hit.endpos;
-					CGameTrace at;
-					float coord = face + 16.0f * sign;
-					bool clear = FirstClearStep(coord, sign,
-												[&](float c)
-												{
-													start[axis] = c;
-													mt.RunUnlisted(start, start, at);
-													return !at.startsolid;
-												});
-					if (!clear)
-					{
-						continue;
-					}
-					// Ground within 2u: CategorizePosition would have landed the player at the end of the tick before.
-					{
-						const float fall[3] = {0.0f, 0.0f, -vz};
-						mt.ListForMove(start, fall, maxspeed, frametime);
-						mt.Run(start, start - Vector(0.0f, 0.0f, 2.0f), at);
-					}
-					if (IsFloor(at))
-					{
-						continue;
-					}
-					float gap = (start[axis] - face) * sign - 16.0f;
-					float pushes[std::size(kTbPushes) + std::size(kTbOverLow)];
-					size_t n = 0;
-					for (float k : kTbPushes)
-					{
-						pushes[n++] = k * vm;
-					}
-					for (float k : kTbOverLow)
-					{
-						pushes[n++] = k * gap / (top * frametime);
-					}
-					for (float push : pushes)
-					{
-						// Movement builds its list box before gravity.
-						float vel[3] = {-normal[0] * push, -normal[1] * push, -vm}, listVel[3] = {vel[0], vel[1], -vz};
-						mt.ListForMove(start, listVel, maxspeed, frametime);
-						CGameTrace tr;
-						mt.Run(start, start + Vector(vel[0], vel[1], vel[2]) * frametime, tr);
-						// A floor at fraction 0 above the feet is the box's top.
-						float boxTop = WorldPlaneDist(tr);
-						if (!tr.startsolid && tr.fraction < 0.0001f && tr.plane.normal.z > kFloorZ && boxTop > start.z + 1.0f)
-						{
-							if (!flags)
-							{
-								outInfo[0] = boxTop - edgeZ;
-								outInfo[1] = gap;
-							}
-							caught = true;
-							break;
-						}
-					}
-					if (caught)
-					{
-						break;
-					}
-				}
-				if (caught)
-				{
-					break;
-				}
+				continue;
 			}
-			if (caught)
+			if (!flags)
 			{
-				flags |= duck ? CATCH_DUCKED : CATCH_STANDING;
+				std::copy(info, info + 2, outInfo);
 			}
+			flags |= duck ? CATCH_DUCKED : CATCH_STANDING;
 		}
 		return flags;
 	}
@@ -658,126 +768,43 @@ namespace BSPSeam
 			{
 				continue;
 			}
-			// gap: the hull's nearest edge to the face's plane.
-			const Vector &f = hit.plane.normal;
-			// Not plane.type: it doesn't follow the normal on a box brush's hit.
-			// A prop's face isn't a plane movement clips exactly: search it as a slanted one.
-			bool own;
-			float dist = HitDist(hit, mt.mins, mt.maxs, &own);
-			int axis = !own ? -1 : (std::fabs(f.x) == 1.0f ? 0 : (std::fabs(f.y) == 1.0f ? 1 : -1));
-			float sign = axis >= 0 && f[axis] < 0.0f ? -1.0f : 1.0f;
-			float onFace = axis >= 0 ? (dist + 16.0f) * sign : 0.0f, groundZ;
-			Vector p(hit.endpos.x, hit.endpos.y, z);
-			// A face leaning out meets the hull's top edge.
-			double pGap = (double)p.x * f.x + (double)p.y * f.y + (double)p.z * f.z - dist - 16.0 * (std::fabs(f.x) + std::fabs(f.y))
-						  + (std::min)(0.0, (double)mt.maxs.z * f.z);
-			double h = (double)f.x * f.x + (double)f.y * f.y;
-			auto at = [&](float gap)
-			{
-				Vector q = p;
-				if (axis >= 0)
-				{
-					q[axis] = onFace + sign * gap;
-				}
-				else
-				{
-					q.x = (float)(p.x + f.x * (gap - pGap) / h);
-					q.y = (float)(p.y + f.y * (gap - pGap) / h);
-				}
-				return q;
-			};
-			// setposGap: where only a setpos stands it (exactly on an axial face; on a prop, closer than a creep stops).
-			float creptGap, setposGap = 0.0f;
-			if (axis >= 0)
-			{
-				// None clear: the crept hull starts solid and can't stand, the exact test below still runs.
-				float c = onFace;
-				FirstClearStep(c, sign, [&](float coord) { return ht.Clear(at((coord - onFace) * sign)); });
-				creptGap = (c - onFace) * sign;
-			}
-			else
-			{
-				// Two float steps past the clear boundary: closer, list traces start solid at other heights.
-				float lo = 0.0f, hi = collide::DIST_EPSILON;
-				if (!ht.Clear(at(hi)))
-				{
-					continue;
-				}
-				for (int k = 0; k < 24 && at(lo) != at(hi); ++k)
-				{
-					float mid = (lo + hi) * 0.5f;
-					(ht.Clear(at(mid)) ? hi : lo) = mid;
-				}
-				float c = (std::max)(std::fabs(p.x), std::fabs(p.y)), step = std::nextafter(c, 2.0f * c + 1.0f) - c;
-				creptGap = hi + 2.0f * step;
-				// Right outside a face leaning back it wins the ground trace's fraction-0 tie: from the first gap that stands.
-				if (f.z > 0.001f && !ht.Stands(at(creptGap), groundZ))
-				{
-					float out = creptGap, last = creptGap;
-					bool any = false;
-					for (int k = 1; k <= 32 && !any; ++k)
-					{
-						last = out;
-						out = creptGap + k / 1024.0f;
-						any = ht.Stands(at(out), groundZ);
-					}
-					if (!any)
-					{
-						continue;
-					}
-					for (int k = 0; k < 16 && at(last) != at(out); ++k)
-					{
-						float mid = (last + out) * 0.5f;
-						(ht.Stands(at(mid), groundZ) ? out : last) = mid;
-					}
-					creptGap = out + 2.0f * step;
-				}
-				// A creep against a vphysics face stops 0.9 ε off it (docs.femboykz.com/movement/in-depth/getting-on#creep).
-				if (!own)
-				{
-					setposGap = creptGap;
-					creptGap = (std::max)(creptGap, hi + 0.9f * collide::DIST_EPSILON);
-				}
-			}
-			Vector crept = at(creptGap);
-			int bit = duck ? CATCH_DUCKED : CATCH_STANDING;
-			if (ht.Stands(at(1.0f), groundZ) || ht.FloorOut(at(1.0f)))
+			const FaceGaps g(hit, mt, z);
+			float creptGap, setposGap, groundZ;
+			if (!ClosestGaps(ht, g, creptGap, setposGap) || ht.Stands(g.At(1.0f), groundZ) || ht.FloorOut(g.At(1.0f)))
 			{
 				continue;
 			}
-			if (ht.Stands(crept, groundZ))
+			int bit = duck ? CATCH_DUCKED : CATCH_STANDING;
+			auto standsAt = [&](const Vector &at)
+			{
+				outInfo[1] = groundZ;
+				outInfo[2] = at.x;
+				outInfo[3] = at.y;
+			};
+			if (ht.Stands(g.At(creptGap), groundZ))
 			{
 				// The standing hull's origin: under an overhang the ducked one gets closer.
 				if (!creep)
 				{
-					outInfo[1] = groundZ;
-					outInfo[2] = crept.x;
-					outInfo[3] = crept.y;
+					standsAt(g.At(creptGap));
 				}
 				creep |= bit;
-				float lo = creptGap, hi = 1.0f;
-				for (int k = 0; k < 16 && at(lo) != at(hi); ++k)
-				{
-					float mid = (lo + hi) * 0.5f, g;
-					(ht.Stands(at(mid), g) ? lo : hi) = mid;
-				}
-				// On a face leaning back, across at the edge's height.
-				outInfo[0] = (std::max)(outInfo[0], f.z > 0.0f ? (lo - f.z * collide::DIST_EPSILON) / (float)std::sqrt(h) : lo);
+				outInfo[0] = (std::max)(outInfo[0], StripWidth(ht, g, creptGap));
 			}
-			else if ((axis >= 0 || !own) && !creep && ht.Stands(at(setposGap), groundZ) && ht.Moves(at(setposGap), own))
+			else if ((g.axis >= 0 || !g.own) && !creep && ht.Stands(g.At(setposGap), groundZ) && ht.Moves(g.At(setposGap), g.own))
 			{
 				if (!exact)
 				{
-					Vector on = at(setposGap);
-					outInfo[1] = groundZ;
-					outInfo[2] = on.x;
-					outInfo[3] = on.y;
+					standsAt(g.At(setposGap));
 				}
 				exact |= bit;
 			}
 		}
 		return creep ? creep : (exact ? exact | CATCH_EXACT : 0);
 	}
+
+	// Clear of the end's corner.
+	constexpr float kEndSlide = HULL_HALF + 1.0f;
 
 	int PixelwalkEnd(const float endPos[3], const float normal[3], const float along[2], float edgeZ, float outInfo[4])
 	{
@@ -803,7 +830,7 @@ namespace BSPSeam
 		for (int duck = 0; duck < 2; ++duck)
 		{
 			mt.Hull(duck);
-			const float in[3] = {endPos[0] + along[0] * 17.0f, endPos[1] + along[1] * 17.0f, z};
+			const float in[3] = {endPos[0] + along[0] * kEndSlide, endPos[1] + along[1] * kEndSlide, z};
 			CGameTrace hit;
 			if (!FindWall(mt, in, normal, z, true, [&](const CGameTrace &tr) { return tr.plane.normal[axis] * sign > 0.999f; }, hit))
 			{
@@ -815,7 +842,7 @@ namespace BSPSeam
 			{
 				continue;
 			}
-			float onFace = dist * sign + 16.0f * sign;
+			float onFace = dist * sign + HULL_HALF * sign;
 			auto origin = [&](float s, float gap)
 			{
 				Vector q(endPos[0] + along[0] * s, endPos[1] + along[1] * s, z);
@@ -823,26 +850,22 @@ namespace BSPSeam
 				return q;
 			};
 			// Held: on ground or stuck; inside: stuck. Both only grow from off the end along the edge.
-			auto held = [&](float s)
+			auto stuckOr = [&](float s, bool ground)
 			{
 				CGameTrace tr;
 				ht.Down(origin(s, 0.0f), tr);
-				return tr.startsolid || ht.Stuck(origin(s, 0.0f)) || IsFloor(tr);
+				return tr.startsolid || ht.Stuck(origin(s, 0.0f)) || (ground && IsFloor(tr));
 			};
-			auto inside = [&](float s)
-			{
-				CGameTrace tr;
-				ht.Down(origin(s, 0.0f), tr);
-				return tr.startsolid || ht.Stuck(origin(s, 0.0f));
-			};
-			if (held(-17.0f) || !inside(17.0f))
+			auto held = [&](float s) { return stuckOr(s, true); };
+			auto inside = [&](float s) { return stuckOr(s, false); };
+			if (held(-kEndSlide) || !inside(kEndSlide))
 			{
 				continue;
 			}
 			// The first s where test holds; a midpoint landing on an end's origin counts as that end.
 			auto bisect = [&](auto test)
 			{
-				float a = -17.0f, b = 17.0f;
+				float a = -kEndSlide, b = kEndSlide;
 				for (int k = 0; k < 24; ++k)
 				{
 					float m = (a + b) * 0.5f;

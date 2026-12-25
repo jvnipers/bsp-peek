@@ -1,9 +1,9 @@
-#include "bsp_seam.h"
 #include "bsp_seam_brushes.h"
 #include "bsp_seam_move.h"
+#include "bsp_brush_geom.h"
+#include "bsp_collideable.h"
 #include "bsp_data.h"
 #include "bsp_disp.h"
-#include "bsp_props.h"
 #include "bsp_util.h"
 #include "engine_ifaces.h"
 
@@ -70,6 +70,9 @@ namespace BSPSeam
 
 	namespace
 	{
+		// How far off a brush's footprint and its top or bottom a seam point still belongs to it.
+		constexpr float kSeamSlack = 0.1f;
+
 		// A box whose XY holds the sample and whose top (bottom) is at seamZ, within kSeamSlack, is the lower (upper) one, the first of each.
 		// True once both are found.
 		bool SeamPairMatch(const float mn[3], const float mx[3], const float samplePos[3], float seamZ, int i, int &outLower, int &outUpper)
@@ -196,7 +199,7 @@ namespace BSPSeam
 				return;
 			}
 			std::vector<float> mesh;
-			BSPProps::CollisionMesh(c, mesh);
+			BSPCollideable::Mesh(c, mesh);
 			// Corners of triangles reaching over the box.
 			for (size_t t = 0; t + 8 < mesh.size(); t += 9)
 			{
@@ -209,90 +212,114 @@ namespace BSPSeam
 				zs.insert(zs.end(), {v[2], v[5], v[8]});
 			}
 		}
+
+		void AddBrushHeights(const PlacedBrush &pb, const float wallPos[3], const float normal[3], const float mn[3], const float mx[3],
+							 std::vector<float> &zs)
+		{
+			const Vector &o = pb.origin;
+			const float along[2] = {-normal[1], normal[0]};
+			for (float off : {0.0f, -8.0f, 8.0f, -15.0f, 15.0f})
+			{
+				float top, bottom;
+				float x = wallPos[0] - normal[0] * 0.25f + along[0] * off;
+				float y = wallPos[1] - normal[1] * 0.25f + along[1] * off;
+				if (BSPGeom::BrushColumnSpan(pb.brush, x - o.x, y - o.y, kSeamSlack, bottom, top))
+				{
+					zs.insert(zs.end(), {top + o.z, bottom + o.z});
+				}
+			}
+			std::vector<BSPGeom::Face> faces;
+			BSPGeom::BrushFaces(pb.brush, faces);
+			for (const BSPGeom::Face &f : faces)
+			{
+				float zTop = -FLT_MAX;
+				for (size_t i = 0; i + 2 < f.verts.size(); i += 3)
+				{
+					float x = f.verts[i] + o.x, y = f.verts[i + 1] + o.y, z = f.verts[i + 2] + o.z;
+					zTop = (std::max)(zTop, z);
+					// A thin or sloped brush's edges the column misses.
+					if (x >= mn[0] && x <= mx[0] && y >= mn[1] && y <= mx[1])
+					{
+						zs.push_back(z);
+					}
+				}
+				// Where the wall rises from a ramp, outside the column.
+				const float *n = f.normal;
+				if (f.verts.size() >= 9 && n[2] > 0.001f && n[2] < kFloorZ
+					&& n[0] * normal[0] + n[1] * normal[1] >= 0.999f * std::sqrt(n[0] * n[0] + n[1] * n[1]))
+				{
+					zs.push_back(zTop);
+				}
+			}
+		}
+
+		struct WallSample
+		{
+			bool hit;
+			const void *ent;
+			const char *surface;
+			float depth;
+
+			bool operator==(const WallSample &o) const
+			{
+				return hit == o.hit && ent == o.ent && (surface == o.surface || (surface && o.surface && !std::strcmp(surface, o.surface)))
+					   && std::fabs(depth - o.depth) < 0.01f;
+			}
+		};
+
+		// Heights where a ray into the wall meets something else.
+		void AddRayHeights(const float wallPos[3], const float normal[3], float zMin, float zMax, std::vector<float> &zs)
+		{
+			auto probe = [&](float z)
+			{
+				MovementFilter filter;
+				Ray_t ray;
+				ray.Init(Vector(wallPos[0] + normal[0] * 2.0f, wallPos[1] + normal[1] * 2.0f, z),
+						 Vector(wallPos[0] - normal[0] * 2.0f, wallPos[1] - normal[1] * 2.0f, z));
+				CGameTrace tr;
+				tr.fraction = 1.0f;
+				EngineIfaces::EngineTrace()->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+				return WallSample {tr.fraction < 1.0f, tr.m_pEnt, tr.surface.name, tr.endpos.x * normal[0] + tr.endpos.y * normal[1]};
+			};
+			WallSample last = probe(zMin);
+			for (float z = zMin + 1.0f; z <= zMax; z += 1.0f)
+			{
+				WallSample now = probe(z);
+				if (!(last == now))
+				{
+					float lo = z - 1.0f, hi = z;
+					// Down to neighbouring floats: the scan tests the height as found.
+					for (int i = 0; i < 40; ++i)
+					{
+						float mid = (lo + hi) * 0.5f;
+						if (mid <= lo || mid >= hi)
+						{
+							break;
+						}
+						(last == probe(mid) ? lo : hi) = mid;
+					}
+					zs.push_back(hi);
+				}
+				last = now;
+			}
+		}
 	} // namespace
 
 	void Candidates(const float wallPos[3], const float normal[3], float zMin, float zMax, std::vector<float> &out)
 	{
-		// Past the map the 1-unit scan below runs for ever (z + 1 == z from 2^24).
+		// Past the map the 1-unit scan runs for ever (z + 1 == z from 2^24).
 		zMin = (std::max)(zMin, -32768.0f);
 		zMax = (std::min)(zMax, 32768.0f);
 		std::vector<float> zs;
-		float along[2] = {-normal[1], normal[0]};
-		float mn[3] = {wallPos[0] - 24.0f, wallPos[1] - 24.0f, zMin};
-		float mx[3] = {wallPos[0] + 24.0f, wallPos[1] + 24.0f, zMax};
+		const float mn[3] = {wallPos[0] - 24.0f, wallPos[1] - 24.0f, zMin};
+		const float mx[3] = {wallPos[0] + 24.0f, wallPos[1] + 24.0f, zMax};
 		if (BSPData::Ready())
 		{
 			std::vector<PlacedBrush> brushes;
 			SolidBrushesInBox(mn, mx, brushes);
-			std::vector<float> v;
 			for (const PlacedBrush &pb : brushes)
 			{
-				int b = pb.brush;
-				const Vector &o = pb.origin;
-				for (float off : {0.0f, -8.0f, 8.0f, -15.0f, 15.0f})
-				{
-					float top, bottom;
-					float x = wallPos[0] - normal[0] * 0.25f + along[0] * off;
-					float y = wallPos[1] - normal[1] * 0.25f + along[1] * off;
-					if (BSPData::BrushColumnSpan(b, x - o.x, y - o.y, kSeamSlack, bottom, top))
-					{
-						zs.push_back(top + o.z);
-						zs.push_back(bottom + o.z);
-					}
-				}
-				// A box brush has no sides: its corners are its bounds'.
-				float bmn[3], bmx[3];
-				if (BSPData::IsBoxBrush(b) && BSPData::BrushBounds(b, bmn, bmx))
-				{
-					for (int c = 0; c < 4; ++c)
-					{
-						float x = ((c & 1) ? bmx[0] : bmn[0]) + o.x, y = ((c & 2) ? bmx[1] : bmn[1]) + o.y;
-						if (x >= mn[0] && x <= mx[0] && y >= mn[1] && y <= mx[1])
-						{
-							zs.push_back(bmn[2] + o.z);
-							zs.push_back(bmx[2] + o.z);
-							break;
-						}
-					}
-				}
-				for (int s = 0, sides = BSPData::BrushSideCount(b); s < sides; ++s)
-				{
-					float n[3], d;
-					if (BSPData::BrushSideBevel(b, s) || !BSPData::BrushSidePlane(b, s, n, d))
-					{
-						continue;
-					}
-					int nv = BSPData::BrushSideWinding(b, s, v);
-					for (int i = 0; i < nv; ++i)
-					{
-						for (int k = 0; k < 3; ++k)
-						{
-							v[3 * i + k] += o[k];
-						}
-					}
-					// Its corners in the box: a thin or sloped brush's edges the column misses.
-					for (int i = 0; i < nv; ++i)
-					{
-						if (v[3 * i] >= mn[0] && v[3 * i] <= mx[0] && v[3 * i + 1] >= mn[1] && v[3 * i + 1] <= mx[1])
-						{
-							zs.push_back(v[3 * i + 2]);
-						}
-					}
-					// The top of a face leaning back the way the wall faces: where the wall rises from a ramp, outside the column.
-					if (n[2] <= 0.001f || n[2] >= kFloorZ || n[0] * normal[0] + n[1] * normal[1] < 0.999f * std::sqrt(n[0] * n[0] + n[1] * n[1]))
-					{
-						continue;
-					}
-					float zTop = -FLT_MAX;
-					for (int i = 0; i < nv; ++i)
-					{
-						zTop = (std::max)(zTop, v[3 * i + 2]);
-					}
-					if (nv >= 3)
-					{
-						zs.push_back(zTop);
-					}
-				}
+				AddBrushHeights(pb, wallPos, normal, mn, mx, zs);
 			}
 		}
 		BSPDisp::VertexZsInBox(mn, mx, zs);
@@ -306,7 +333,7 @@ namespace BSPSeam
 				EngineIfaces::StaticPropMgr()->GetAllStaticPropsInAABB(boxMin, boxMax, &props);
 				for (int i = 0; i < props.Count(); ++i)
 				{
-					if (props[i])
+					if (props[i] && BSPCollideable::Solid(props[i]))
 					{
 						AddBounds(props[i], mn, mx, zs);
 					}
@@ -316,63 +343,7 @@ namespace BSPSeam
 			{
 				AddBounds(c, mn, mx, zs);
 			}
-
-			MovementFilter filter;
-			Vector from(wallPos[0] + normal[0] * 2.0f, wallPos[1] + normal[1] * 2.0f, 0.0f);
-			Vector to(wallPos[0] - normal[0] * 2.0f, wallPos[1] - normal[1] * 2.0f, 0.0f);
-
-			struct Sample
-			{
-				bool hit;
-				const void *ent;
-				const char *surface;
-				float depth;
-			};
-
-			auto probe = [&](float z)
-			{
-				from.z = to.z = z;
-				Ray_t ray;
-				ray.Init(from, to);
-				CGameTrace tr;
-				tr.fraction = 1.0f;
-				EngineIfaces::EngineTrace()->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
-				return Sample {tr.fraction < 1.0f, tr.m_pEnt, tr.surface.name, tr.endpos.x * normal[0] + tr.endpos.y * normal[1]};
-			};
-			auto same = [](const Sample &a, const Sample &b)
-			{
-				return a.hit == b.hit && a.ent == b.ent && (a.surface == b.surface || (a.surface && b.surface && !std::strcmp(a.surface, b.surface)))
-					   && std::fabs(a.depth - b.depth) < 0.01f;
-			};
-			Sample last = probe(zMin);
-			for (float z = zMin + 1.0f; z <= zMax; z += 1.0f)
-			{
-				Sample now = probe(z);
-				if (!same(last, now))
-				{
-					float lo = z - 1.0f, hi = z;
-					Sample low = last;
-					// Down to neighbouring floats: the scan tests the height as found.
-					for (int i = 0; i < 40; ++i)
-					{
-						float mid = (lo + hi) * 0.5f;
-						if (mid <= lo || mid >= hi)
-						{
-							break;
-						}
-						if (same(low, probe(mid)))
-						{
-							lo = mid;
-						}
-						else
-						{
-							hi = mid;
-						}
-					}
-					zs.push_back(hi);
-				}
-				last = now;
-			}
+			AddRayHeights(wallPos, normal, zMin, zMax, zs);
 		}
 
 		std::sort(zs.begin(), zs.end());

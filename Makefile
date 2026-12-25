@@ -3,8 +3,9 @@
 # make build      Linux in docker if it runs, else natively on a Linux host; Windows natively (MSVC) on a Windows host
 # make release    dist/bsp-peek-<platform>--sm-<SourceMod major.minor>.zip from the builds that exist, as CI's release job packs them
 # make update     SourceMod and Metamod:Source pulled to the head of their branch (the submodules stay on their pins)
-# make format     clang-format -i on extension/ (CLANG_FORMAT, else PATH, else Visual Studio's C++ Clang tools), in CI with FORMAT_ARGS="--dry-run -Werror"
+# make format     clang-format -i on extension/ and tests/ (CLANG_FORMAT, else PATH, else Visual Studio's C++ Clang tools), in CI with FORMAT_ARGS="--dry-run -Werror"
 # make plugin     tools/inccheck.py, then scripting/bsppeek_test.sp against include/ into build/ (SPCOMP, else spcomp64), as CI
+# make test       tests/run.sh in docker if it runs, else natively on a Linux host
 # make docs       broken links and anchors in the Markdown files (CI's docs check)
 # Recipes are POSIX sh and GNU make 3.81 (GnuWin32's make on Windows runs them in Git Bash's sh).
 
@@ -28,7 +29,7 @@ else
 PYTHON ?= python3
 endif
 
-.PHONY: all setup update build build-linux build-windows plugin release clean-dist format docs
+.PHONY: all setup update build build-linux build-windows plugin test release clean-dist format docs
 
 all: setup build release
 
@@ -112,6 +113,15 @@ plugin:
 	mkdir -p build
 	$(SPCOMP) scripting/bsppeek_test.sp -iinclude -obuild/bsppeek_test.smx
 
+test:
+	@if docker info >/dev/null 2>&1; then \
+		docker compose run --rm build bash tests/run.sh; \
+	elif [ "$$(uname -s)" = Linux ]; then \
+		bash tests/run.sh; \
+	else \
+		echo "test: docker isn't running and this isn't a Linux host"; exit 1; \
+	fi
+
 clean-dist:
 	rm -rf dist
 
@@ -126,7 +136,7 @@ format:
 	fi; \
 	if [ -z "$$cf" ]; then echo "format: no clang-format (CLANG_FORMAT, PATH, or Visual Studio's C++ Clang tools)"; exit 1; fi; \
 	"$$cf" --version; \
-	find extension \( -name '*.cpp' -o -name '*.h' \) -exec "$$cf" $(FORMAT_ARGS) {} +
+	find extension tests \( -name '*.cpp' -o -name '*.h' \) -exec "$$cf" $(FORMAT_ARGS) {} +
 
 docs:
 	$(PYTHON) -I tools/doccheck.py . $(wildcard *.md docs/*.md)

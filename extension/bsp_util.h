@@ -1,11 +1,15 @@
 #ifndef _INCLUDE_BSPPEEK_BSP_UTIL_H_
 #define _INCLUDE_BSPPEEK_BSP_UTIL_H_
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <utility>
+#include <vector>
 
 namespace BSPUtil
 {
@@ -197,6 +201,60 @@ namespace BSPUtil
 		ClosestPtPointTriangle(p, a, b, c, q);
 		float dx = p.x - q[0], dy = p.y - q[1], dz = p.z - q[2];
 		return dx * dx + dy * dy + dz * dz;
+	}
+
+	inline float DistSqToBox(const float p[3], const float mn[3], const float mx[3])
+	{
+		float sum = 0.0f;
+		for (int k = 0; k < 3; ++k)
+		{
+			float d = (std::max)({mn[k] - p[k], p[k] - mx[k], 0.0f});
+			sum += d * d;
+		}
+		return sum;
+	}
+
+	// Ties go to the lowest owner.
+	struct NearestTri
+	{
+		float distSq;
+		int owner = -1;
+		Vec3 v[3] = {};
+
+		explicit NearestTri(float maxDist) : distSq(maxDist * maxDist) {}
+
+		bool Offer(const Vec3 &p, int from, const Vec3 &a, const Vec3 &b, const Vec3 &c)
+		{
+			float d = DistSqToTri(p, a, b, c);
+			if (!(d < distSq || (d == distSq && from < owner)))
+			{
+				return false;
+			}
+			distSq = d;
+			owner = from;
+			v[0] = a;
+			v[1] = b;
+			v[2] = c;
+			return true;
+		}
+	};
+
+	// visit(i) for boxes (squared distance, i), nearest first, while one can hold a triangle as near as best.
+	template<typename Visit>
+	void NearestFirst(std::vector<std::pair<float, int>> &boxes, const NearestTri &best, Visit visit)
+	{
+		std::make_heap(boxes.begin(), boxes.end(), std::greater<>());
+		while (!boxes.empty())
+		{
+			// Slack for DistSqToTri's rounding.
+			if (std::sqrt(boxes.front().first) > std::sqrt(best.distSq) + 0.01f)
+			{
+				return;
+			}
+			visit(boxes.front().second);
+			std::pop_heap(boxes.begin(), boxes.end(), std::greater<>());
+			boxes.pop_back();
+		}
 	}
 
 } // namespace BSPUtil

@@ -1,64 +1,65 @@
 #include "natives.h"
+#include "bsp_brush_geom.h"
 #include "bsp_data.h"
 
 // Counts
-cell_t N_BrushCount(IPluginContext *, const cell_t *)
+static cell_t N_BrushCount(IPluginContext *, const cell_t *)
 {
 	return BSPData::BrushCount();
 }
 
-cell_t N_BrushSideTableCount(IPluginContext *, const cell_t *)
+static cell_t N_BrushSideTableCount(IPluginContext *, const cell_t *)
 {
 	return BSPData::BrushSideTableCount();
 }
 
-cell_t N_LeafCount(IPluginContext *, const cell_t *)
+static cell_t N_LeafCount(IPluginContext *, const cell_t *)
 {
 	return BSPData::LeafCount();
 }
 
-cell_t N_NodeCount(IPluginContext *, const cell_t *)
+static cell_t N_NodeCount(IPluginContext *, const cell_t *)
 {
 	return BSPData::NodeCount();
 }
 
-cell_t N_PlaneCount(IPluginContext *, const cell_t *)
+static cell_t N_PlaneCount(IPluginContext *, const cell_t *)
 {
 	return BSPData::PlaneCount();
 }
 
-cell_t N_BoxBrushCount(IPluginContext *, const cell_t *)
+static cell_t N_BoxBrushCount(IPluginContext *, const cell_t *)
 {
 	return BSPData::BoxBrushCount();
 }
 
-cell_t N_CModelCount(IPluginContext *, const cell_t *)
+static cell_t N_CModelCount(IPluginContext *, const cell_t *)
 {
 	return BSPData::CModelCount();
 }
 
-cell_t N_AreaCount(IPluginContext *, const cell_t *)
+static cell_t N_AreaCount(IPluginContext *, const cell_t *)
 {
 	return BSPData::AreaCount();
 }
 
-cell_t N_AreaPortalCount(IPluginContext *, const cell_t *)
+static cell_t N_AreaPortalCount(IPluginContext *, const cell_t *)
 {
 	return BSPData::AreaPortalCount();
 }
 
-cell_t N_ClusterCount(IPluginContext *, const cell_t *)
+static cell_t N_ClusterCount(IPluginContext *, const cell_t *)
 {
 	return BSPData::ClusterCount();
 }
 
 // Visibility (PVS)
-cell_t N_ClustersVisible(IPluginContext *, const cell_t *params)
+static cell_t N_ClustersVisible(IPluginContext *, const cell_t *params)
 {
 	return BSPData::ClustersVisible(params[1], params[2]) ? 1 : 0;
 }
 
-cell_t N_VisRowDecompress(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_VisRowDecompress(IPluginContext *pCtx, const cell_t *params)
 {
 	int maxBytes;
 	if (!SizeArg(pCtx, params[3], "maxBytes", maxBytes))
@@ -76,7 +77,7 @@ cell_t N_VisRowDecompress(IPluginContext *pCtx, const cell_t *params)
 }
 
 // Areas / area portals
-cell_t N_AreaInfo(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_AreaInfo(IPluginContext *pCtx, const cell_t *params)
 {
 	int numPortals = -1, firstPortal = -1;
 	bool ok = BSPData::AreaInfo(params[1], numPortals, firstPortal);
@@ -85,7 +86,7 @@ cell_t N_AreaInfo(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_AreaPortalInfo(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_AreaPortalInfo(IPluginContext *pCtx, const cell_t *params)
 {
 	int v[5] = {-1, -1, -1, -1, -1}; // portalKey, otherArea, firstClipVert, clipVerts, planenum
 	bool ok = BSPData::AreaPortalInfo(params[1], v[0], v[1], v[2], v[3], v[4]);
@@ -97,56 +98,56 @@ cell_t N_AreaPortalInfo(IPluginContext *pCtx, const cell_t *params)
 }
 
 // Misc
-cell_t N_MapPathName(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_MapPathName(IPluginContext *pCtx, const cell_t *params)
 {
 	return StringNative(pCtx, params, 1, 2, [](char *buf, int maxlen) { return BSPData::MapPathName(buf, maxlen); });
 }
 
-cell_t N_EmptyLeaf(IPluginContext *, const cell_t *)
+static cell_t N_EmptyLeaf(IPluginContext *, const cell_t *)
 {
 	return BSPData::EmptyLeaf();
 }
 
-cell_t N_SolidLeaf(IPluginContext *, const cell_t *)
+static cell_t N_SolidLeaf(IPluginContext *, const cell_t *)
 {
 	return BSPData::SolidLeaf();
 }
 
 // Point queries
-cell_t N_LeafAtPoint(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_LeafAtPoint(IPluginContext *pCtx, const cell_t *params)
 {
 	float p[3];
 	return FiniteFloat3(pCtx, params[1], "pos", p) ? BSPData::LeafAtPoint(p) : 0;
 }
 
-cell_t N_PointContents(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_PointContents(IPluginContext *pCtx, const cell_t *params)
 {
 	float p[3];
 	return FiniteFloat3(pCtx, params[1], "pos", p) ? BSPData::PointContents(p) : 0;
 }
 
 // Brush accessors
-cell_t N_BrushContents(IPluginContext *, const cell_t *params)
+static cell_t N_BrushContents(IPluginContext *, const cell_t *params)
 {
 	return BSPData::BrushContents(params[1]);
 }
 
-cell_t N_BrushBounds(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_BrushBounds(IPluginContext *pCtx, const cell_t *params)
 {
 	return BoundsNative(pCtx, params, BSPData::BrushBounds);
 }
 
-cell_t N_IsBoxBrush(IPluginContext *, const cell_t *params)
+static cell_t N_IsBoxBrush(IPluginContext *, const cell_t *params)
 {
 	return BSPData::IsBoxBrush(params[1]) ? 1 : 0;
 }
 
-cell_t N_BrushSideCount(IPluginContext *, const cell_t *params)
+static cell_t N_BrushSideCount(IPluginContext *, const cell_t *params)
 {
 	return BSPData::BrushSideCount(params[1]);
 }
 
-cell_t N_BrushRaw(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_BrushRaw(IPluginContext *pCtx, const cell_t *params)
 {
 	int rawNumSides = 0, firstSide = 0, contents = 0;
 	bool ok = BSPData::BrushRaw(params[1], rawNumSides, firstSide, contents);
@@ -156,7 +157,7 @@ cell_t N_BrushRaw(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_BrushSidePlane(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_BrushSidePlane(IPluginContext *pCtx, const cell_t *params)
 {
 	float normal[3];
 	float dist = 0.0f;
@@ -166,40 +167,40 @@ cell_t N_BrushSidePlane(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_BrushSideBevel(IPluginContext *, const cell_t *params)
+static cell_t N_BrushSideBevel(IPluginContext *, const cell_t *params)
 {
 	return BSPData::BrushSideBevel(params[1], params[2]);
 }
 
-cell_t N_BrushSideThin(IPluginContext *, const cell_t *params)
+static cell_t N_BrushSideThin(IPluginContext *, const cell_t *params)
 {
 	return BSPData::BrushSideThin(params[1], params[2]);
 }
 
-cell_t N_BrushSideTexData(IPluginContext *, const cell_t *params)
+static cell_t N_BrushSideTexData(IPluginContext *, const cell_t *params)
 {
 	return BSPData::BrushSideTexData(params[1], params[2]);
 }
 
-cell_t N_BrushSidePlaneIndex(IPluginContext *, const cell_t *params)
+static cell_t N_BrushSidePlaneIndex(IPluginContext *, const cell_t *params)
 {
 	return BSPData::BrushSidePlaneIndex(params[1], params[2]);
 }
 
 // Exact brush geometry / collision (plane-accurate)
-cell_t N_PointInBrush(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_PointInBrush(IPluginContext *pCtx, const cell_t *params)
 {
 	float p[3];
-	return FiniteFloat3(pCtx, params[2], "pos", p) && BSPData::PointInBrush(params[1], p) ? 1 : 0;
+	return FiniteFloat3(pCtx, params[2], "pos", p) && BSPGeom::PointInBrush(params[1], p) ? 1 : 0;
 }
 
-cell_t N_PointContentsBrushes(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_PointContentsBrushes(IPluginContext *pCtx, const cell_t *params)
 {
 	float p[3];
-	return FiniteFloat3(pCtx, params[1], "pos", p) ? BSPData::PointContentsBrushes(p) : 0;
+	return FiniteFloat3(pCtx, params[1], "pos", p) ? BSPGeom::PointContentsBrushes(p) : 0;
 }
 
-cell_t N_BrushColumnSpan(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_BrushColumnSpan(IPluginContext *pCtx, const cell_t *params)
 {
 	float x, y, zMin = 0.0f, zMax = 0.0f;
 	if (!FiniteFloat(pCtx, params[2], "x", x) || !FiniteFloat(pCtx, params[3], "y", y))
@@ -207,13 +208,13 @@ cell_t N_BrushColumnSpan(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	// BSP_BrushColumnSpan's documented 0.1u past a vertical side.
-	bool ok = BSPData::BrushColumnSpan(params[1], x, y, 0.1f, zMin, zMax);
+	bool ok = BSPGeom::BrushColumnSpan(params[1], x, y, 0.1f, zMin, zMax);
 	*Phys(pCtx, params[4]) = sp_ftoc(ok ? zMin : 0.0f);
 	*Phys(pCtx, params[5]) = sp_ftoc(ok ? zMax : 0.0f);
 	return ok ? 1 : 0;
 }
 
-cell_t N_BrushSideWinding(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_BrushSideWinding(IPluginContext *pCtx, const cell_t *params)
 {
 	int maxVerts;
 	if (!SizeArg(pCtx, params[4], "maxVerts", maxVerts))
@@ -221,7 +222,7 @@ cell_t N_BrushSideWinding(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	std::vector<float> verts;
-	int total = BSPData::BrushSideWinding(params[1], params[2], verts);
+	int total = BSPGeom::BrushSideWinding(params[1], params[2], verts);
 	cell_t *out = Phys(pCtx, params[3]);
 	for (int i = 0; i < total * 3 && i < maxVerts * 3; ++i)
 	{
@@ -230,7 +231,7 @@ cell_t N_BrushSideWinding(IPluginContext *pCtx, const cell_t *params)
 	return total;
 }
 
-cell_t N_BrushClipBox(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_BrushClipBox(IPluginContext *pCtx, const cell_t *params)
 {
 	float start[3], end[3], mins[3], maxs[3];
 	if (!ArgCount(pCtx, params, 9) || !SweepArgs(pCtx, params, 2, start, end, mins, maxs))
@@ -239,7 +240,7 @@ cell_t N_BrushClipBox(IPluginContext *pCtx, const cell_t *params)
 	}
 	float frac = 1.0f, normal[3] = {0, 0, 0};
 	bool startSolid = false;
-	int rc = BSPData::BrushClipBox(params[1], start, end, mins, maxs, frac, normal, startSolid);
+	int rc = BSPGeom::BrushClipBox(params[1], start, end, mins, maxs, frac, normal, startSolid);
 	float endpos[3];
 	for (int k = 0; k < 3; ++k)
 	{
@@ -250,7 +251,7 @@ cell_t N_BrushClipBox(IPluginContext *pCtx, const cell_t *params)
 }
 
 // Leaf accessors
-cell_t N_LeafBrushes(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_LeafBrushes(IPluginContext *pCtx, const cell_t *params)
 {
 	int max;
 	if (!SizeArg(pCtx, params[3], "maxBrushes", max))
@@ -262,7 +263,7 @@ cell_t N_LeafBrushes(IPluginContext *pCtx, const cell_t *params)
 	return n < 0 ? -1 : ArrayOut(pCtx, params[2], max, list, n, [](uint16_t b) { return (cell_t)b; });
 }
 
-cell_t N_LeafDisps(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_LeafDisps(IPluginContext *pCtx, const cell_t *params)
 {
 	int max;
 	if (!SizeArg(pCtx, params[3], "maxDisps", max))
@@ -274,33 +275,33 @@ cell_t N_LeafDisps(IPluginContext *pCtx, const cell_t *params)
 	return n < 0 ? -1 : ArrayOut(pCtx, params[2], max, list, n, [](uint16_t d) { return (cell_t)d; });
 }
 
-cell_t N_LeafContents(IPluginContext *, const cell_t *params)
+static cell_t N_LeafContents(IPluginContext *, const cell_t *params)
 {
 	return BSPData::LeafContents(params[1]);
 }
 
-cell_t N_LeafCluster(IPluginContext *, const cell_t *params)
+static cell_t N_LeafCluster(IPluginContext *, const cell_t *params)
 {
 	return BSPData::LeafCluster(params[1]);
 }
 
-cell_t N_LeafArea(IPluginContext *, const cell_t *params)
+static cell_t N_LeafArea(IPluginContext *, const cell_t *params)
 {
 	return BSPData::LeafArea(params[1]);
 }
 
-cell_t N_LeafFlags(IPluginContext *, const cell_t *params)
+static cell_t N_LeafFlags(IPluginContext *, const cell_t *params)
 {
 	return BSPData::LeafFlags(params[1]);
 }
 
-cell_t N_LeafBounds(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_LeafBounds(IPluginContext *pCtx, const cell_t *params)
 {
 	return BoundsNative(pCtx, params, BSPData::LeafBounds);
 }
 
 // Node accessors (manual BSP walking)
-cell_t N_NodePlane(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_NodePlane(IPluginContext *pCtx, const cell_t *params)
 {
 	float normal[3];
 	float dist = 0.0f;
@@ -310,7 +311,7 @@ cell_t N_NodePlane(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_NodeChildren(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_NodeChildren(IPluginContext *pCtx, const cell_t *params)
 {
 	int left = -1, right = -1;
 	bool ok = BSPData::NodeChildren(params[1], left, right);
@@ -319,13 +320,13 @@ cell_t N_NodeChildren(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_NodeBounds(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_NodeBounds(IPluginContext *pCtx, const cell_t *params)
 {
 	return BoundsNative(pCtx, params, BSPData::NodeBounds);
 }
 
 // Plane table access
-cell_t N_PlaneAt(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_PlaneAt(IPluginContext *pCtx, const cell_t *params)
 {
 	float normal[3];
 	float dist = 0.0f;
@@ -335,23 +336,23 @@ cell_t N_PlaneAt(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_PlaneType(IPluginContext *, const cell_t *params)
+static cell_t N_PlaneType(IPluginContext *, const cell_t *params)
 {
 	return BSPData::PlaneType(params[1]);
 }
 
 // Box brush (cboxbrush_t) accessors
-cell_t N_BoxBrushBounds(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_BoxBrushBounds(IPluginContext *pCtx, const cell_t *params)
 {
 	return BoundsNative(pCtx, params, BSPData::BoxBrushBounds);
 }
 
-cell_t N_BoxBrushOriginalBrush(IPluginContext *, const cell_t *params)
+static cell_t N_BoxBrushOriginalBrush(IPluginContext *, const cell_t *params)
 {
 	return BSPData::BoxBrushOriginalBrush(params[1]);
 }
 
-cell_t N_BoxBrushTexData(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_BoxBrushTexData(IPluginContext *pCtx, const cell_t *params)
 {
 	int surf[6];
 	bool ok = BSPData::BoxBrushTexData(params[1], surf);
@@ -364,29 +365,29 @@ cell_t N_BoxBrushTexData(IPluginContext *pCtx, const cell_t *params)
 }
 
 // Submodel (cmodel_t) accessors
-cell_t N_CModelBounds(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_CModelBounds(IPluginContext *pCtx, const cell_t *params)
 {
 	return BoundsNative(pCtx, params, BSPData::CModelBounds);
 }
 
-cell_t N_CModelOrigin(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_CModelOrigin(IPluginContext *pCtx, const cell_t *params)
 {
 	return Vec3Native(pCtx, params, BSPData::CModelOrigin);
 }
 
-cell_t N_CModelHeadnode(IPluginContext *, const cell_t *params)
+static cell_t N_CModelHeadnode(IPluginContext *, const cell_t *params)
 {
 	return BSPData::CModelHeadnode(params[1]);
 }
 
 // Brush AABB cache management
-cell_t N_RebuildCache(IPluginContext *, const cell_t *)
+static cell_t N_RebuildCache(IPluginContext *, const cell_t *)
 {
 	BSPData::RebuildCache();
 	return BSPData::BrushCount();
 }
 
-cell_t N_FindBrushWithContents(IPluginContext *, const cell_t *params)
+static cell_t N_FindBrushWithContents(IPluginContext *, const cell_t *params)
 {
 	return BSPData::FindBrushWithContents(params[2], params[1]);
 }

@@ -1,4 +1,4 @@
-# vim: set sts=2 ts=8 sw=2 tw=99 et:
+# vim: set sts=4 ts=8 sw=4 tw=99 et:
 import sys
 
 try:
@@ -57,6 +57,13 @@ parser.options.add_argument(
     const="1",
     dest="opt",
     help="Enable optimization",
+)
+parser.options.add_argument(
+    "--enable-tests",
+    action="store_const",
+    const="1",
+    dest="tests",
+    help="Build the tests instead of the extension",
 )
 parser.options.add_argument(
     "--targets",

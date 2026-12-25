@@ -2,7 +2,7 @@
 #include "bsp_disp.h"
 
 // Displacement queries (engine-first, disk fallback: the disk meshes need the lumps)
-cell_t N_DispHeightAt(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_DispHeightAt(IPluginContext *pCtx, const cell_t *params)
 {
 	float x, y;
 	if (!ArgCount(pCtx, params, 4) || !FiniteFloat(pCtx, params[1], "x", x) || !FiniteFloat(pCtx, params[2], "y", y))
@@ -17,7 +17,7 @@ cell_t N_DispHeightAt(IPluginContext *pCtx, const cell_t *params)
 	return sp_ftoc(z);
 }
 
-cell_t N_DispNearestTri(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_DispNearestTri(IPluginContext *pCtx, const cell_t *params)
 {
 	float pos[3], normal[3], v0[3], v1[3], v2[3];
 	if (!ArgCount(pCtx, params, 7) || !FiniteFloat3(pCtx, params[1], "pos", pos))
@@ -34,7 +34,7 @@ cell_t N_DispNearestTri(IPluginContext *pCtx, const cell_t *params)
 	return sp_ftoc(d);
 }
 
-cell_t N_DispHeightAtMulti(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_DispHeightAtMulti(IPluginContext *pCtx, const cell_t *params)
 {
 	int max;
 	if (!SizeArg(pCtx, params[4], "maxHeights", max))
@@ -52,32 +52,32 @@ cell_t N_DispHeightAtMulti(IPluginContext *pCtx, const cell_t *params)
 }
 
 // Displacement - engine accessors
-cell_t N_DispReady(IPluginContext *, const cell_t *)
+static cell_t N_DispReady(IPluginContext *, const cell_t *)
 {
 	return BSPDisp::EngineReady() ? 1 : 0;
 }
 
-cell_t N_DispCount(IPluginContext *, const cell_t *)
+static cell_t N_DispCount(IPluginContext *, const cell_t *)
 {
 	return BSPDisp::EngineCount();
 }
 
-cell_t N_DispBounds(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_DispBounds(IPluginContext *pCtx, const cell_t *params)
 {
 	return BoundsNative(pCtx, params, BSPDisp::EngineBounds);
 }
 
-cell_t N_DispPower(IPluginContext *, const cell_t *params)
+static cell_t N_DispPower(IPluginContext *, const cell_t *params)
 {
 	return BSPDisp::EnginePower(params[1]);
 }
 
-cell_t N_DispContents(IPluginContext *, const cell_t *params)
+static cell_t N_DispContents(IPluginContext *, const cell_t *params)
 {
 	return BSPDisp::EngineContents(params[1]);
 }
 
-cell_t N_DispSurfaceProps(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_DispSurfaceProps(IPluginContext *pCtx, const cell_t *params)
 {
 	int props[5] = {-1, -1, -1, -1, -1};
 	bool ok = BSPDisp::EngineSurfaceProps(params[1], props);
@@ -90,17 +90,17 @@ cell_t N_DispSurfaceProps(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_DispVertCount(IPluginContext *, const cell_t *params)
+static cell_t N_DispVertCount(IPluginContext *, const cell_t *params)
 {
 	return BSPDisp::EngineVertCount(params[1]);
 }
 
-cell_t N_DispTriCount(IPluginContext *, const cell_t *params)
+static cell_t N_DispTriCount(IPluginContext *, const cell_t *params)
 {
 	return BSPDisp::EngineTriCount(params[1]);
 }
 
-cell_t N_DispVert(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_DispVert(IPluginContext *pCtx, const cell_t *params)
 {
 	float pos[3];
 	bool ok = BSPDisp::EngineVert(params[1], params[2], pos);
@@ -108,7 +108,7 @@ cell_t N_DispVert(IPluginContext *pCtx, const cell_t *params)
 	return ok ? 1 : 0;
 }
 
-cell_t N_DispTri(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_DispTri(IPluginContext *pCtx, const cell_t *params)
 {
 	float v[3][3] = {};
 	bool ok = BSPDisp::EngineTri(params[1], params[2], v[0], v[1], v[2]);
@@ -120,12 +120,12 @@ cell_t N_DispTri(IPluginContext *pCtx, const cell_t *params)
 }
 
 // Displacement - disk-only (explicit fallback access)
-cell_t N_DispDiskCount(IPluginContext *, const cell_t *)
+static cell_t N_DispDiskCount(IPluginContext *, const cell_t *)
 {
 	return BSPDisp::DiskCount();
 }
 
-cell_t N_DispDiskBounds(IPluginContext *pCtx, const cell_t *params)
+static cell_t N_DispDiskBounds(IPluginContext *pCtx, const cell_t *params)
 {
 	return BoundsNative(pCtx, params, BSPDisp::DiskBounds);
 }
