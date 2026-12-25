@@ -4,7 +4,7 @@
 //        spcomp bsppeek_test.sp
 //
 // Usage (in-game / server console):
-//   sm_bsp            - run the whole suite at your aim/origin (everything)
+//   sm_bsp            - run the whole suite at your aim/origin (all but sm_bsp_seams)
 //   sm_bsp_info       - selftest, engine build, counts, lumps
 //   sm_bsp_point      - point/leaf/brush queries at your position
 //   sm_bsp_brush <i>  - dump brush i (sides, planes, geometry, clip)
@@ -13,11 +13,10 @@
 //   sm_bsp_trace      - unified hull trace along your aim
 //   sm_bsp_ents       - entity lump dump
 //   sm_bsp_surf       - surfaceprop database
+//   sm_bsp_seams      - wall edges, seam tests on the first ones, an overlay pass (replaces other plugins' started one)
 //
 // Pure smoke test: confirms the ext loaded and its signatures resolved.
-// Every native is called at least once except:
-// BSP_BrushRaw, BSP_SeamOrder, BSP_SurfacePropAddress, BSP_TexturebugCatch, BSP_PixelwalkCatch, BSP_PixelwalkEnd,
-// BSP_WallEdgePoints and the BSP_Overlay* pass.
+// Every native is called at least once.
 
 #include <sourcemod>
 #include <sdktools>
@@ -30,7 +29,7 @@ public Plugin myinfo =
 {
     name        = "BSP-Peek Test plugin",
     author      = "jvnipers",
-    description = "Exercises the bsppeek natives (the header lists the ones it skips)",
+    description = "Exercises the bsppeek natives",
     version     = "1.0",
     url         = "https://github.com/jvnipers/bsp-peek"
 };
@@ -93,6 +92,7 @@ public void OnPluginStart()
     RegAdminCmd("sm_bsp_trace", Cmd_Trace, ADMFLAG_ROOT);
     RegAdminCmd("sm_bsp_ents", Cmd_Ents, ADMFLAG_ROOT);
     RegAdminCmd("sm_bsp_surf", Cmd_Surf, ADMFLAG_ROOT);
+    RegAdminCmd("sm_bsp_seams", Cmd_Seams, ADMFLAG_ROOT);
 }
 
 public void OnMapStart()
@@ -163,6 +163,13 @@ public Action Cmd_Surf(int client, int args)
 {
     g_Target = client;
     if (Avail()) Section_Surf();
+    return Plugin_Handled;
+}
+
+public Action Cmd_Seams(int client, int args)
+{
+    g_Target = client;
+    if (Avail()) Section_Seams();
     return Plugin_Handled;
 }
 
@@ -425,6 +432,9 @@ void Section_Brush(int b)
     int sides = BSP_BrushSideCount(b);
     P("Brush %d           : contents=0x%X sides=%d isBox=%d",
       b, BSP_BrushContents(b), sides, BSP_IsBoxBrush(b));
+    int rawSides, firstSide, rawContents;
+    if (BSP_BrushRaw(b, rawSides, firstSide, rawContents))
+        P("Raw                : sides=%d firstSide=%d contents=0x%X", rawSides, firstSide, rawContents);
     P("Bounds             : (%.1f %.1f %.1f)-(%.1f %.1f %.1f)", mins[0], mins[1], mins[2], maxs[0], maxs[1], maxs[2]);
 
     // Side 0 details
@@ -599,7 +609,7 @@ void Section_Props()
         end = pos;
         end[2] -= 64.0;
     }
-    P("StaticPropAtRay    : %d", BSP_RtStaticPropAtRay(eye, end));
+    P("RtStaticPropAtRay  : %d", BSP_RtStaticPropAtRay(eye, end));
 }
 
 void Section_Trace()
@@ -666,7 +676,7 @@ void Section_Ents()
     // Raw text length sanity (don't dump the whole thing)
     char raw[64];
     int  copied = BSP_EntityLump(raw, sizeof raw);
-    P("RawCopy(64)        : %d bytes, head=\"%s\"", copied, raw);
+    P("RawCopy(64)        : head=\"%s\" (of %d bytes)", raw, copied);
 
     // First few classnames
     int show = n < 5 ? n : 5;
@@ -715,7 +725,7 @@ void Section_Surf()
     if (!BSP_SurfacePropsReady()) return;
 
     int concrete = BSP_SurfacePropIndex("concrete");
-    P("Index(\"concrete\")  : %d", concrete);
+    P("Index(\"concrete\")  : %d at 0x%X", concrete, view_as<int>(BSP_SurfacePropAddress(concrete)));
 
     int show = BSP_SurfacePropCount();
     if (show > 8) show = 8;
@@ -730,4 +740,53 @@ void Section_Surf()
         P("Surf[%d] %-16s fric=%.2f elas=%.2f dens=%.0f maxSpd=%.2f jump=%.2f mat='%c' climb=%d",
           i, name, fr, el, den, msf, jf, matc, climb);
     }
+}
+
+void Section_Seams()
+{
+    Hdr("SEAMS");
+    float points[64 * BSPP_EDGE_FLOATS];
+    int   total = BSP_WallEdgePoints(32.0, 0, points, 64);
+    P("WallEdgePoints     : %d%s", total, total == -2 ? " (still building, run this again)" : "");
+    if (total <= 0) return;
+
+    int   shown  = total < 64 ? total : 64, caught[3];
+    float values[4];
+    values[0] = GetTickInterval();
+    values[1] = 800.0;
+    values[2] = 12.0;
+    values[3] = 250.0;
+    for (int i = 0; i < shown; i++)
+    {
+        int   o = i * BSPP_EDGE_FLOATS;
+        float wall[3], normal[3], along[3], tb[2], info[4];
+        for (int k = 0; k < 3; k++)
+            wall[k] = points[o + k];
+        for (int k = 0; k < 2; k++)
+        {
+            normal[k] = points[o + 3 + k];
+            along[k]  = points[o + 9 + k] - points[o + 7 + k];
+        }
+        if (BSP_TexturebugCatch(wall, normal, wall[2], values[0], values[1], values[3], tb) > 0) caught[0]++;
+        if (BSP_PixelwalkCatch(wall, normal, wall[2], info) > 0) caught[1]++;
+        if (BSP_PixelwalkEnd(wall, normal, along, wall[2], info) > 0) caught[2]++;
+    }
+    P("First %d points     : TexturebugCatch %d, PixelwalkCatch %d, PixelwalkEnd %d", shown, caught[0], caught[1], caught[2]);
+
+    float at[3], along[3], lowerFirst[2], upperFirst[2];
+    at[0]    = points[0] + points[3] * 16.03125;
+    at[1]    = points[1] + points[4] * 16.03125;
+    at[2]    = points[2];
+    along[0] = -points[4];
+    along[1] = points[3];
+    if (BSP_BrushCount() > 1)
+        P("SeamOrder(0, 1)    : 0x%X", BSP_SeamOrder(0, 1, at, along, -8.0, 8.0, 3500.0, values[0], values[3], lowerFirst, upperFirst));
+
+    int started = BSP_OverlayStart(values, 32.0, NULL_VECTOR, true);
+    BSP_OverlayQueue(values, 32.0);
+    int nearest = BSP_OverlayNearest(at), left = BSP_OverlayStep(0.05), kinds[64];
+    int points2 = BSP_OverlayKinds(0, kinds, sizeof kinds), tested;
+    for (int i = 0; i < shown; i++)
+        if (kinds[i] != -1) tested++;
+    P("Overlay pass       : start=%d, %d left, %d after a step, %d points, %d of the first %d tested", started, nearest, left, points2, tested, shown);
 }
