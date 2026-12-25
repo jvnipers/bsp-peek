@@ -30,7 +30,7 @@ namespace BSPProps
 		// model path -> its FirstSolid (engine-owned, not freed here).
 		// Props commonly share a model, so cache per name.
 		// A cached nullptr means "resolved, no collide".
-		std::unordered_map<std::string, vcollide_t *> g_vcollideCache;
+		std::unordered_map<std::string, CPhysCollide *> g_solidCache;
 
 		// Runtime (post-combine) static-prop count, cached per map. -1 = uncomputed.
 		int g_rtPropCount = -1;
@@ -80,36 +80,35 @@ namespace BSPProps
 			}
 		};
 
-		vcollide_t *GetPropVCollide(int propIdx)
+		// The engine traces a vcollide's first solid only. nullptr without modelinfo, a model or a solid.
+		CPhysCollide *FirstSolid(const model_t *m)
+		{
+			IVModelInfo *modelinfo = EngineIfaces::ModelInfo();
+			vcollide_t *vc = m && modelinfo ? modelinfo->GetVCollide(m) : nullptr;
+			return vc && vc->solidCount > 0 && vc->solids ? vc->solids[0] : nullptr;
+		}
+
+		CPhysCollide *PropSolid(int propIdx)
 		{
 			char name[256];
 			if (BSPLumps::StaticPropModelName(propIdx, name, sizeof(name)) <= 0)
 			{
 				return nullptr;
 			}
-			auto it = g_vcollideCache.find(name);
-			if (it != g_vcollideCache.end())
+			auto [entry, added] = g_solidCache.try_emplace(name);
+			if (added)
 			{
-				return it->second;
+				entry->second = FirstSolid(EngineIfaces::FindOrLoadModel(name));
 			}
-			vcollide_t *vc = nullptr;
-			const model_t *m = EngineIfaces::FindOrLoadModel(name);
-			if (m == nullptr)
-			{
-				g_vcollideCache[name] = nullptr;
-				return nullptr;
-			}
-			vc = EngineIfaces::ModelInfo()->GetVCollide(m);
-			// solidCount is a 15-bit field, reject absurd values / null array so a bogus vcollide can't drive the trace loop off into garbage.
-			// The engine traces the first solid only: without it there's no collision model.
-			if (vc && (vc->solidCount == 0 || vc->solidCount > 64 || !vc->solids || !vc->solids[0]))
-			{
-				vc = nullptr;
-			}
-			g_vcollideCache[name] = vc;
-			return vc;
+			return entry->second;
 		}
 
+		void ClearTrace(CGameTrace &tr)
+		{
+			tr.fraction = 1.0f;
+			tr.startsolid = false;
+			tr.allsolid = false;
+		}
 	} // namespace
 
 	bool Ready()
@@ -124,7 +123,7 @@ namespace BSPProps
 
 	void Clear()
 	{
-		g_vcollideCache.clear();
+		g_solidCache.clear();
 		g_rtPropCount = -1;
 		g_collToIndex.clear();
 		g_collMapBuilt = false;
@@ -151,9 +150,7 @@ namespace BSPProps
 
 		bool ClipToProp(const Ray_t &ray, unsigned int mask, ICollideable *c, CGameTrace &tr)
 		{
-			tr.fraction = 1.0f;
-			tr.startsolid = false;
-			tr.allsolid = false;
+			ClearTrace(tr);
 			EngineIfaces::EngineTrace()->ClipRayToCollideable(ray, mask, c, &tr);
 			return tr.fraction < 1.0f || tr.startsolid;
 		}
@@ -236,9 +233,7 @@ namespace BSPProps
 		InitBoxRay(ray, start, end, mins, maxs);
 
 		CGameTrace tr;
-		tr.fraction = 1.0f;
-		tr.startsolid = false;
-		tr.allsolid = false;
+		ClearTrace(tr);
 		if (hitEntities)
 		{
 			BrushEntityFilter filter;
@@ -315,8 +310,8 @@ namespace BSPProps
 		{
 			return -1;
 		}
-		vcollide_t *vc = GetPropVCollide(propIdx);
-		if (!vc)
+		CPhysCollide *solidModel = PropSolid(propIdx);
+		if (!solidModel)
 		{
 			return -1;
 		}
@@ -335,10 +330,8 @@ namespace BSPProps
 		QAngle vang(pa[0], pa[1], pa[2]); // QAngle(pitch, yaw, roll)
 
 		CGameTrace tr;
-		tr.fraction = 1.0f;
-		tr.startsolid = false;
-		tr.allsolid = false;
-		EngineIfaces::PhysCollision()->TraceBox(vstart, vend, vmins, vmaxs, vc->solids[0], vorg, vang, &tr);
+		ClearTrace(tr);
+		EngineIfaces::PhysCollision()->TraceBox(vstart, vend, vmins, vmaxs, solidModel, vorg, vang, &tr);
 		if (tr.fraction >= 1.0f && !tr.startsolid)
 		{
 			return 0;
@@ -514,7 +507,7 @@ namespace BSPProps
 		// Trace world + static props to find where (and whether) a prop is hit.
 		WorldPropsFilter filter;
 		CGameTrace tr;
-		tr.fraction = 1.0f;
+		ClearTrace(tr);
 		EngineIfaces::EngineTrace()->TraceRay(ray, MASK_SOLID, &filter, &tr);
 		if (!(tr.fraction < 1.0f && tr.surface.name && std::strcmp(tr.surface.name, "**studio**") == 0))
 		{
@@ -591,19 +584,18 @@ namespace BSPProps
 		else if (solid == SOLID_VPHYSICS || solid == SOLID_BSP)
 		{
 			// SOLID_OBB and SOLID_OBB_YAW are their OBB, whatever model they have.
-			const model_t *model = c->GetCollisionModel();
-			vcollide_t *vc = (model && EngineIfaces::ModelInfo()) ? EngineIfaces::ModelInfo()->GetVCollide(model) : nullptr;
+			CPhysCollide *solidModel = FirstSolid(c->GetCollisionModel());
 			// Without its scale the mesh would be wrong for a scaled prop: none, as for no vcollide.
-			float scale = vc ? EngineIfaces::CollisionScale(c) : NAN;
-			if (vc && vc->solidCount > 0 && vc->solids && vc->solids[0] && EngineIfaces::PhysCollision() && !std::isnan(scale))
+			float scale = solidModel ? EngineIfaces::CollisionScale(c) : NAN;
+			if (EngineIfaces::PhysCollision() && !std::isnan(scale))
 			{
-				// The engine traces the first solid only; a scale of 0 or less means unscaled.
+				// A scale of 0 or less means unscaled.
 				if (scale <= 0.0f)
 				{
 					scale = 1.0f;
 				}
 				Vector *verts = nullptr;
-				int n = EngineIfaces::PhysCollision()->CreateDebugMesh(vc->solids[0], &verts);
+				int n = EngineIfaces::PhysCollision()->CreateDebugMesh(solidModel, &verts);
 				for (int i = 0; verts && i + 2 < n; i += 3)
 				{
 					Vector a, b, cc;

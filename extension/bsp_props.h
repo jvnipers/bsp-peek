@@ -14,7 +14,7 @@ namespace BSPProps
 {
 	// Rt*: the static-prop-manager (runtime) index; StaticPropTraceHull and RuntimePropOf: the sprp-lump index.
 
-	// TraceHull's outHitType (BSPP_HIT_* in bsppeek/props.inc).
+	// TraceHull's hitType (BSPP_HIT_* in bsppeek/props.inc).
 	enum
 	{
 		HIT_NONE,
