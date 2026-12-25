@@ -1,7 +1,7 @@
 # Seam natives in depth
 
 How each test decides, and how the map's edges are picked. To just use the natives: [Seam natives](seams.md).
-The physics: [seams](https://docs.femboykz.com/movement/in-depth/seams), [other bugs](https://docs.femboykz.com/movement/in-depth/other-bugs) and
+The physics: [seams](https://docs.femboykz.com/movement/in-depth/seams), [getting stuck](https://docs.femboykz.com/movement/in-depth/stuck) and
 [traces](https://docs.femboykz.com/movement/in-depth/traces) on the FKZ docs site.
 
 ε is `DIST_EPSILON`, 1/32u. A head bounce is what the natives call a head seam (`BSP_HeadSeamCatch`, `BSPP_OVERLAY_HEADSEAM`).
@@ -45,7 +45,7 @@ A hover resets the velocity, so a one-tick hover counts. Stance bits come from t
   so one height can be both a pixelsurf and a head bounce.
 - **Push into the wall:** both seam tests scale the ducked hull's push by 0.34 (its maxspeed is 0.34 of itself),
   and by a quarter after a rise of 140 u/s or less, where `CategorizePosition` leaves surface friction at 0.25,
-  before air acceleration's 30 u/s cap ([head bounce push](https://docs.femboykz.com/movement/in-depth/jumps#head-bounce)).
+  before air acceleration's 30 u/s cap ([head bounce push](https://docs.femboykz.com/movement/in-depth/head-bounce#push)).
 
 ## Head bounce
 
@@ -57,12 +57,12 @@ A hover resets the velocity, so a one-tick hover counts. Stance bits come from t
 
 ## Texturebug
 
-`BSP_TexturebugCatch` tests the height as a box brush's bottom edge ([texturebug](https://docs.femboykz.com/movement/in-depth/other-bugs#texturebug)):
+`BSP_TexturebugCatch` tests the height as a box brush's bottom edge ([texturebug](https://docs.femboykz.com/movement/in-depth/texturebug)):
 
 - **Where:** only where the bottom of a box brush, the world's or an unturned brush entity's, is at that height on that face.
   A fall past the edge in a tick that started higher, or past the box's top too, stops the same way, and would list the one
   seam at other heights. A prop's face gives none.
-- **Hull:** the first float step off the face where it starts clear (more in a coordinate-stop band, [coordinate stop](https://docs.femboykz.com/movement/in-depth/other-bugs#coordinate-stop)),
+- **Hull:** the first float step off the face where it starts clear (more in a coordinate-stop band, [coordinate stop](https://docs.femboykz.com/movement/in-depth/stuck#coordinate-stop)),
   never starting within 2u of ground: the tick before would have landed it.
 - **Tries:** the hull's top passing the edge this tick, at a few fall speeds and heights, pushing into the face across the window.
 - **Counts when:** that move gets a floor at fraction 0 above the feet, the box's top. So brush order counts.
@@ -70,7 +70,7 @@ A hover resets the velocity, so a one-tick hover counts. Stance bits come from t
 
 ## Pixelwalk
 
-`BSP_PixelwalkCatch` tests the height as a pixelwalk ([pixelwalk](https://docs.femboykz.com/movement/in-depth/other-bugs#pixelwalk)):
+`BSP_PixelwalkCatch` tests the height as a pixelwalk ([pixelwalk](https://docs.femboykz.com/movement/in-depth/pixelwalk)):
 
 1. **The face:** found with a hull 1u above the feet (lower, a ramp rising into the wall is in the way),
    from 0.1u in front of the point to 1u behind it (a face further out holds a strip of its own),
@@ -86,22 +86,22 @@ A hover resets the velocity, so a one-tick hover counts. Stance bits come from t
    - from there, its on-ground trace, 20u (2u + the default step size), meets one within 0.1u.
 
    The quadrant traces `CategorizePosition` adds after a steep hit aren't run, and a spot that holds the hull only while
-   stuck ([pixelwalk](https://docs.femboykz.com/movement/in-depth/other-bugs#pixelwalk), "Stuck on the floor") doesn't count.
+   stuck ([pixelwalk](https://docs.femboykz.com/movement/in-depth/pixelwalk), "Stuck on the floor") doesn't count.
 
 4. **Counts** where 1u further out the hull neither stands nor lands from 1u up, if it stands at the closest gap movement
    can leave it at:
 
    | Face                             | Closest gap                                                                                                                                                                                                     |
    | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | on an axis, standing straight up | the first float step off where the zero-length trace is clear: one, or more in a coordinate-stop band ([coordinate stop](https://docs.femboykz.com/movement/in-depth/other-bugs#coordinate-stop))               |
+   | on an axis, standing straight up | the first float step off where the zero-length trace is clear: one, or more in a coordinate-stop band ([coordinate stop](https://docs.femboykz.com/movement/in-depth/stuck#coordinate-stop))               |
    | a prop's                         | 0.9 ε past the closest gap where it is clear, where a creep stops ([creeping](https://docs.femboykz.com/movement/in-depth/getting-on#creep))                                                                    |
    | leaning back                     | past the first gap that stands: right outside it the face wins the 2u trace's fraction-0 tie                                                                                                                    |
-   | any other                        | two float steps of the coordinates past the closest gap where it is clear: closer, movement's traces disagree on what is inside ([wall hang](https://docs.femboykz.com/movement/in-depth/other-bugs#wall-hang)) |
+   | any other                        | two float steps of the coordinates past the closest gap where it is clear: closer, movement's traces disagree on what is inside ([wall hang](https://docs.femboykz.com/movement/in-depth/stuck#wall-hang)) |
 
    The strip's width in `info` is the widest gap the standing or ducked hull stands at (on a face leaning back, at the edge's height).
 
 5. **Else exact** (`BSPP_CATCH_EXACT`, width 0): exactly on a face standing straight up on an axis, or on a prop's two float
-   steps past where it is clear ([seam stand](https://docs.femboykz.com/movement/in-depth/other-bugs#seam-stand)). Against a face that goes on over the hull, a hull there is stuck,
+   steps past where it is clear ([seam stand](https://docs.femboykz.com/movement/in-depth/stuck#seam-stand)). Against a face that goes on over the hull, a hull there is stuck,
    so this holds only past a cover's end. A drop from 2u up must land there (not on a prop's face), and a 2u rise must move:
    exactly on a face every move can stop at fraction 0.
 

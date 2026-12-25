@@ -48,7 +48,7 @@ Counts when a hull stands at the closest distance a player can get to the wall, 
 
 | Wall            | Closest distance tested                                                                                                  |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| facing ±X or ±Y | one float step (more [just past a power of two](https://docs.femboykz.com/movement/in-depth/other-bugs#coordinate-stop)) |
+| facing ±X or ±Y | one float step (more [just past a power of two](https://docs.femboykz.com/movement/in-depth/stuck#coordinate-stop)) |
 | a prop's        | 0.9 ε, as close as a [creep](https://docs.femboykz.com/movement/in-depth/getting-on#creep) gets                          |
 | leaning back    | just past the first distance that stands                                                                                 |
 | any other       | two float steps                                                                                                          |

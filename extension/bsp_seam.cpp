@@ -248,7 +248,7 @@ namespace BSPSeam
 			return false;
 		}
 
-		// On the face itself the clip takes the hull as inside, and in a coordinate-stop band (docs.femboykz.com/movement/in-depth/other-bugs#coordinate-stop)
+		// On the face itself the clip takes the hull as inside, and in a coordinate-stop band (docs.femboykz.com/movement/in-depth/stuck#coordinate-stop)
 		// the first float step off rounds back onto it: up to 4 steps. False (coord at the 4th) when none clears.
 		template<typename Clear>
 		bool FirstClearStep(float &coord, float sign, Clear clear)
