@@ -1,8 +1,8 @@
 #include "bsp_overlay.h"
 #include "bsp_lumps.h"
-#include "engine_ifaces.h"
 #include "bsp_seam.h"
 #include "bsp_util.h"
+#include "sm_host.h"
 
 #include "tier1/checksum_crc.h"
 
@@ -547,7 +547,7 @@ namespace BSPOverlay
 				if (!g_warnedSave)
 				{
 					g_warnedSave = true;
-					EngineIfaces::LogError("Seam overlay pass not saved to %s", path.c_str());
+					SMHost::LogError("Seam overlay pass not saved to %s", path.c_str());
 				}
 			}
 		}
@@ -695,8 +695,7 @@ namespace BSPOverlay
 				if (!g_cacheOk && !g_warnedKey)
 				{
 					g_warnedKey = true;
-					EngineIfaces::LogError("Seam overlay passes of %s not saved: its BSP lumps didn't load, or no extension build key",
-										   g_mapName.c_str());
+					SMHost::LogError("Seam overlay passes of %s not saved: its BSP lumps didn't load, or no extension build key", g_mapName.c_str());
 				}
 			}
 			return g_cacheOk;

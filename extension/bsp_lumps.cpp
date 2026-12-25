@@ -1,7 +1,7 @@
 #include "bsp_lumps.h"
 #include "bsp_file.h"
 #include "bsp_util.h"
-#include "engine_ifaces.h"
+#include "sm_host.h"
 
 #include "mathlib/mathlib.h"
 
@@ -637,17 +637,17 @@ namespace BSPLumps
 		// By name: a load between map end and the next map's LevelInit holds the previous map, which LevelInit drops again.
 		State &G()
 		{
-			const char *mapname = EngineIfaces::CurrentMap();
+			const char *mapname = SMHost::CurrentMap();
 			if (!mapname || (s_state.loaded && s_state.loadedMap == mapname) || s_state.failedMap == mapname)
 			{
 				return s_state;
 			}
 			char bspPath[512];
-			EngineIfaces::BspPath(mapname, bspPath, sizeof(bspPath));
+			SMHost::BspPath(mapname, bspPath, sizeof(bspPath));
 			char err[256] = {0};
 			if (!LoadFile(mapname, bspPath, err, sizeof(err)))
 			{
-				EngineIfaces::LogError("Lump load failed for '%s': %s", mapname, err);
+				SMHost::LogError("Lump load failed for '%s': %s", mapname, err);
 				s_state.failedMap = mapname;
 			}
 			return s_state;

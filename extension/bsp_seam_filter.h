@@ -8,7 +8,6 @@
 #include "mathlib/mathlib.h"
 #include "engine/ICollideable.h"
 #include "engine/IEngineTrace.h"
-#include "engine/IStaticPropMgr.h"
 #include "iserverunknown.h"
 
 #include <utility>
@@ -23,17 +22,12 @@ namespace BSPSeam
 	public:
 		bool ShouldHitEntity(IHandleEntity *ent, int) override
 		{
-			return IsStaticProp(ent) || Blocks(ent);
+			return EngineIfaces::IsStaticProp(ent) || Blocks(ent);
 		}
 
 		TraceType_t GetTraceType() const override
 		{
 			return TRACE_EVERYTHING;
-		}
-
-		static bool IsStaticProp(IHandleEntity *ent)
-		{
-			return EngineIfaces::StaticPropMgr() && EngineIfaces::StaticPropMgr()->IsStaticProp(ent);
 		}
 
 		// An entity that isn't a static prop: whether movement collides with it.
@@ -79,7 +73,7 @@ namespace BSPSeam
 
 			bool EnumEntity(IHandleEntity *ent) override
 			{
-				if (MovementFilter::IsStaticProp(ent) || !MovementFilter::Blocks(ent))
+				if (EngineIfaces::IsStaticProp(ent) || !MovementFilter::Blocks(ent))
 				{
 					return true;
 				}

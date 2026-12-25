@@ -7,6 +7,7 @@
 #include "engine_ifaces.h"
 #include "bsp_seam.h"
 #include "bsp_util.h"
+#include "sm_host.h"
 #include "datacache/imdlcache.h"
 
 BSPPeek g_BSPPeek;
@@ -159,7 +160,7 @@ void BSPPeek::OnCoreMapEnd()
 void BSPPeek::OnCoreMapStart(edict_t *pEdictList, int edictCount, int clientMax)
 {
 	// By name: a load between map end and the next map's OnMapInit holds the previous map.
-	const char *mapname = EngineIfaces::CurrentMap();
+	const char *mapname = SMHost::CurrentMap();
 	if (!mapname)
 	{
 		return;

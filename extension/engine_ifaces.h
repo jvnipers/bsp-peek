@@ -4,8 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 
-// Not smsdk_ext.h: bsp_lumps.cpp includes this, and through Metamod that header reaches the SDK's bspfile.h,
-// whose global LUMP_* clash with BSPFile's.
 namespace SourceMod
 {
 	class IGameConfig;
@@ -26,7 +24,7 @@ class IStaticPropMgrServer;
 class IVModelInfo;
 struct model_t;
 
-// The engine's interfaces, calls hl2sdk-csgo's headers misplace, and what the other layers need of SourceMod.
+// The engine's interfaces and calls hl2sdk-csgo's headers misplace.
 namespace EngineIfaces
 {
 	// The interfaces from the engine and physics factories, and datacache's. False with err listing the missing ones.
@@ -49,20 +47,13 @@ namespace EngineIfaces
 	const model_t *FindOrLoadModel(const char *name);
 	// ICollideable::GetCollisionScale (gamedata Offsets), NaN without the offset.
 	float CollisionScale(ICollideable *c);
-	// The game dir's steam.inf: "ServerVersion=N PatchVersion=X ProductName=Y" into buf (snprintf's return), serverVersion N (0 unreadable).
-	int EngineBuild(char *buf, int maxlen, int &serverVersion);
+	bool IsStaticProp(IHandleEntity *ent);
 	// N of a brush model ("*N", cmodel N), -1 for another model, none or without modelinfo.
 	int BrushModelIndex(const model_t *m);
 
 	// An entity's reference that goes stale when it's removed (SourceMod's), and its collideable while it lives.
 	int32_t EntityRef(IHandleEntity *ent);
 	ICollideable *RefCollideable(int32_t ref);
-
-	// The current map, null between maps; its .bsp's path into buf.
-	const char *CurrentMap();
-	void BspPath(const char *mapname, char *buf, size_t maxlen);
-	// SourceMod's error log, as this extension's.
-	void LogError(const char *fmt, ...);
 } // namespace EngineIfaces
 
 #endif

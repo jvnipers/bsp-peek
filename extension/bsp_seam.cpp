@@ -193,7 +193,7 @@ namespace BSPSeam
 		float WorldPlaneDist(const CGameTrace &tr)
 		{
 			IHandleEntity *hit = reinterpret_cast<IHandleEntity *>(tr.m_pEnt);
-			bool prop = !hit || MovementFilter::IsStaticProp(hit);
+			bool prop = !hit || EngineIfaces::IsStaticProp(hit);
 			ICollideable *ent = prop ? nullptr : static_cast<IServerUnknown *>(hit)->GetCollideable();
 			return tr.plane.dist + (ent && ent->GetSolid() == SOLID_BSP ? DotProduct(tr.plane.normal, ent->GetCollisionOrigin()) : 0.0f);
 		}
