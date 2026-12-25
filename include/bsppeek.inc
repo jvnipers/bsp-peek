@@ -28,15 +28,15 @@
 // Bits returned by BSP_SelfTest.
 #define BSPP_SELFTEST_BRUSHES     0x01    // BSPData base + brush table sane
 #define BSPP_SELFTEST_TREE        0x02    // leaf + node tables present
-#define BSPP_SELFTEST_BOXBRUSHES  0x04    // cboxbrush_t SIMD table present
-#define BSPP_SELFTEST_VIS         0x08    // visibility blob present
+#define BSPP_SELFTEST_BOXBRUSHES  0x04    // cboxbrush_t SIMD table sane
+#define BSPP_SELFTEST_VIS         0x08    // visibility blob sane
 #define BSPP_SELFTEST_DISP        0x10    // displacement engine reader
 #define BSPP_SELFTEST_PROPS       0x20    // the static-prop natives' engine interfaces (surfaceprops: BSP_SurfacePropsReady;
                                           // a missing gamedata offset they use is logged at load)
 #define BSPP_SELFTEST_LUMPS       0x40    // disk BSP lumps loaded
 
 // Health check: BSPP_SELFTEST_* bits of the subsystems that resolved + sanity-checked OK.
-// Distinguishes "map has no such data" from "a signature broke after an update".
+// A clear bit on a loaded map means a signature or offset broke, not that the map has no such data.
 // No BSPP_SELFTEST_BRUSHES when g_BSPData is unresolved or pointing at garbage.
 native int BSP_SelfTest();
 

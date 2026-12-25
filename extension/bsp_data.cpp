@@ -612,13 +612,18 @@ namespace BSPData
 		{
 			mask |= SelfTestBits::TREE;
 		}
-		// Bit 2: cboxbrush_t SIMD table present.
-		if (BoxBrushCount() > 0 && OFF_MAP_BOXBRUSHES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_BOXBRUSHES) != nullptr)
+		// Bits 2 and 3: a map can have none, but zeroed memory reads the same, so only over a sane brush table.
+		// Raw counts: ReadCount turns a garbage one into 0.
+		bool sane = (mask & SelfTestBits::BRUSHES) != 0;
+		if (sane && OFF_NUMBOXBRUSHES >= 0 && OFF_MAP_BOXBRUSHES >= 0)
 		{
-			mask |= SelfTestBits::BOXBRUSHES;
+			int n = ReadI32(g_pBSPData, OFF_NUMBOXBRUSHES);
+			if (n == 0 || (n > 0 && n <= kMaxCount && ReadPtr(g_pBSPData, OFF_MAP_BOXBRUSHES) != nullptr))
+			{
+				mask |= SelfTestBits::BOXBRUSHES;
+			}
 		}
-		// Bit 3: visibility blob present.
-		if (ClusterCount() > 0)
+		if (sane && OFF_NUMVISIBILITY >= 0 && OFF_MAP_VISIBILITY >= 0 && (ReadI32(g_pBSPData, OFF_NUMVISIBILITY) == 0 || ClusterCount() > 0))
 		{
 			mask |= SelfTestBits::VIS;
 		}

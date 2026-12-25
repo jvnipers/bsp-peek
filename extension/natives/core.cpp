@@ -10,7 +10,7 @@
 cell_t N_SelfTest(IPluginContext *, const cell_t *)
 {
 	int mask = BSPData::SelfTest();
-	if (BSPDisp::EngineReady())
+	if (BSPDisp::EngineResolved())
 	{
 		mask |= SelfTestBits::DISP;
 	}

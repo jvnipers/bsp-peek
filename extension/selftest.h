@@ -8,6 +8,7 @@ namespace SelfTestBits
 	{
 		BRUSHES = 0x01, // g_BSPData resolved, the brush count sane and its table there
 		TREE = 0x02,    // leaf + node tables present
+		// These three also on a map that has none.
 		BOXBRUSHES = 0x04,
 		VIS = 0x08,
 		DISP = 0x10,

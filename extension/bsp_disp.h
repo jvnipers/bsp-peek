@@ -31,6 +31,9 @@ namespace BSPDisp
 	// The z of every triangle corner, of triangles reaching over the box in x and y, inside the box.
 	void VertexZsInBox(const float mins[3], const float maxs[3], std::vector<float> &out);
 
+	// The globals read sane, on a map without displacements too.
+	bool EngineResolved();
+	// And the map has displacements.
 	bool EngineReady();
 	int EngineCount();
 	bool EngineBounds(int idx, float mins[3], float maxs[3]);

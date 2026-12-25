@@ -49,6 +49,12 @@ namespace BSPDisp
 		int SZ_VERT = -1;
 		constexpr uint16_t TRI_VERT_MASK = 0x1FF; // index_t::uiVert is 9 bits
 
+		// Past MAX_MAP_DISPINFO many times over the global is garbage.
+		bool CountSane(int n)
+		{
+			return n >= 0 && n <= 65536;
+		}
+
 		uint8_t *TreeArrayBase()
 		{
 			return g_ppTreeArrayBase ? *g_ppTreeArrayBase : nullptr;
@@ -154,14 +160,15 @@ namespace BSPDisp
 			const std::vector<uint8_t> &surfedges = BSPLumps::Lump(BSPFile::LUMP_SURFEDGES);
 			const std::vector<uint8_t> &edges = BSPLumps::Lump(BSPFile::LUMP_EDGES);
 			const std::vector<uint8_t> &verts = BSPLumps::Lump(BSPFile::LUMP_VERTEXES);
-			if (faceIdx < 0 || (size_t)(faceIdx + 1) * BSPFile::kSizeofFace > faces.size())
+			// Divided, not multiplied: size_t is 32 bits on x86.
+			if (faceIdx < 0 || (size_t)faceIdx >= faces.size() / BSPFile::kSizeofFace)
 			{
 				return false;
 			}
 			const uint8_t *face = faces.data() + (size_t)faceIdx * BSPFile::kSizeofFace;
 			int firstedge = ReadI32(face, BSPFile::kFace_FirstEdge);
 			int numedges = BSPUtil::ReadI16(face, BSPFile::kFace_NumEdges);
-			if (numedges != 4 || firstedge < 0 || (size_t)(firstedge + numedges) * BSPFile::kSizeofSurfedge > surfedges.size())
+			if (numedges != 4 || firstedge < 0 || (size_t)firstedge + numedges > surfedges.size() / BSPFile::kSizeofSurfedge)
 			{
 				return false;
 			}
@@ -170,12 +177,12 @@ namespace BSPDisp
 			{
 				int se = ReadI32(surfedges.data(), (firstedge + i) * BSPFile::kSizeofSurfedge);
 				uint32_t e = (uint32_t)(se < 0 ? -(int64_t)se : se);
-				if ((size_t)(e + 1) * BSPFile::kSizeofEdge > edges.size())
+				if (e >= edges.size() / BSPFile::kSizeofEdge)
 				{
 					return false;
 				}
 				uint16_t v = ReadU16(edges.data(), (int)e * BSPFile::kSizeofEdge + (se < 0 ? 2 : 0));
-				if ((size_t)(v + 1) * BSPFile::kSizeofVertex > verts.size())
+				if (v >= verts.size() / BSPFile::kSizeofVertex)
 				{
 					return false;
 				}
@@ -215,7 +222,7 @@ namespace BSPDisp
 			const std::vector<uint8_t> &dispVerts = BSPLumps::Lump(BSPFile::LUMP_DISP_VERTS);
 			int side = (1 << power) + 1;
 			int numVerts = side * side;
-			if (dispVertStart < 0 || (size_t)(dispVertStart + numVerts) * kSizeofDispVert > dispVerts.size())
+			if (dispVertStart < 0 || (size_t)dispVertStart + numVerts > dispVerts.size() / kSizeofDispVert)
 			{
 				return;
 			}
@@ -447,11 +454,15 @@ namespace BSPDisp
 		return engine::g_pTreeCount && engine::TreeArrayBase() && EngineCount() > 0;
 	}
 
+	bool EngineResolved()
+	{
+		return engine::g_pTreeCount && engine::CountSane(*engine::g_pTreeCount) && (*engine::g_pTreeCount == 0 || engine::TreeArrayBase());
+	}
+
 	int EngineCount()
 	{
-		// Past MAX_MAP_DISPINFO many times over the global is garbage.
 		int n = engine::g_pTreeCount ? *engine::g_pTreeCount : 0;
-		return n >= 0 && n <= 65536 ? n : 0;
+		return engine::CountSane(n) ? n : 0;
 	}
 
 	bool EngineBounds(int idx, float mins[3], float maxs[3])
