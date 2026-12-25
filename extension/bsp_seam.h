@@ -127,7 +127,7 @@ namespace BSPSeam
 
 	// Pixelsurf brush pairs:
 	// of the world's player-solid brushes whose XY bounds, grown 0.1u, hold samplePos, the first whose top (lower)
-	// and the first whose bottom (upper) is within 0.1u of seamZ. True when both are found.
+	// and the first whose bottom (upper) is within 0.1u of seamZ, a thinner brush by its nearer end. True when both are found.
 	bool FindBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper);
 	// The same over the box-optimized brushes: cboxbrush_t indices.
 	bool FindBoxBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper);

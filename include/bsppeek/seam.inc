@@ -144,7 +144,8 @@ native int  BSP_OverlayKinds(int first, int[] kinds, int maxKinds);
 native void BSP_OverlayQueue(const float values[4], float spacing, bool surfFix = false);
 
 // Pixelsurf brush pairs. Of the world's player-solid brushes (BSPP_MASK_PLAYERSOLID) whose XY bounds, grown 0.1u, hold samplePos:
-// lowerBrush the first whose top is within 0.1u of seamZ, upperBrush the first whose bottom is (-1 when not found).
+// lowerBrush the first whose top is within 0.1u of seamZ, upperBrush the first whose bottom is (-1 when not found);
+// a brush too thin to tell counts by its nearer end.
 // Returns true if both found.
 native bool BSP_FindBrushPairAtSeam(const float samplePos[3], float seamZ, int &lowerBrush, int &upperBrush);
 

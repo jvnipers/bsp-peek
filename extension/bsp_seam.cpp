@@ -1400,11 +1400,19 @@ namespace BSPSeam
 			{
 				return false;
 			}
-			if (std::fabs(mx[2] - seamZ) < kSeamSlack && outLower < 0)
+			float top = std::fabs(mx[2] - seamZ), bottom = std::fabs(mn[2] - seamZ);
+			bool lower = top < kSeamSlack, upper = bottom < kSeamSlack;
+			if (lower && upper)
+			{
+				// A thin brush: its nearer end only, or it would pair with itself.
+				lower = top <= bottom;
+				upper = !lower;
+			}
+			if (lower && outLower < 0)
 			{
 				outLower = i;
 			}
-			if (std::fabs(mn[2] - seamZ) < kSeamSlack && outUpper < 0)
+			if (upper && outUpper < 0)
 			{
 				outUpper = i;
 			}
