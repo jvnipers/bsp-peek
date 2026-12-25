@@ -285,10 +285,6 @@
             "cplane_type"            "16"    // byte: PLANE_X(0)/Y(1)/Z(2)/ANYX(3)/ANYY(4)/ANYZ(5)
             "cplane_sizeof"          "20"
 
-            // cnode_t (cstrike15_src/engine/cmodel_private.h):
-            //   cplane_t* plane;     // 0x00 (4 bytes)
-            //   int       children[2]; // 0x04 (8 bytes)
-            //   sizeof(cnode_t) = 12. Negative child encodes leaf: leafIdx = -1 - child.
             // cmodel_t (submodels): verified via Linux LoadSubmodels disasm
             // (lea +0Ch maxs, lea +18h origin, mov [edx+24h] headnode write).
             //   0x00  Vector mins
@@ -303,6 +299,10 @@
             "cmodel_headnode"        "36"
             "cmodel_sizeof"          "56"
 
+            // cnode_t (cstrike15_src/engine/cmodel_private.h):
+            //   cplane_t* plane;     // 0x00 (4 bytes)
+            //   int       children[2]; // 0x04 (8 bytes)
+            //   sizeof(cnode_t) = 12. Negative child encodes leaf: leafIdx = -1 - child.
             "cnode_plane"            "0"
             "cnode_children"         "4"
             "cnode_sizeof"           "12"
