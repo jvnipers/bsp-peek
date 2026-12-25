@@ -29,6 +29,25 @@ namespace BSPProps
 		HIT_PROP, // static prop
 	};
 
+	// A miss: fraction 1, endpos the move's end, no plane.
+	struct HullHit
+	{
+		float fraction;
+		float endpos[3];
+		float normal[3];
+		bool startSolid;
+	};
+
+	struct WorldHit : HullHit
+	{
+		bool allSolid;
+		int contents, dispFlags;
+		float planeDist;
+		int surfaceProps, surfaceFlags;
+		int hitType;             // HIT_*
+		const char *surfaceName; // the engine's: "**studio**" for props, "**displacement**" for disps, "" without one
+	};
+
 	// surfacedata_t's game fields (gamedata Keys). False (err filled) without them: SurfacePropData fails then.
 	bool Init(SourceMod::IGameConfig *gc, char *err, size_t errLen);
 	// modelinfo + physcollision resolved.
@@ -39,31 +58,22 @@ namespace BSPProps
 	void Clear();
 
 	// Sweep an AABB [mins,maxs] from start to end against static prop `propIdx` (sprp index), at the prop's origin/angles.
-	// Fills the trace outputs.
-	//   return: -1 = unavailable (no interfaces / prop has no collide), 0 = no hit, 1 = hit (fraction < 1 or startSolid).
-	// outStartSolid is set when the box began inside the prop's collision.
-	// NOTE: by-name vcollide path. Does NOT work on prop-combine (autocombine) maps; a scaled prop clips its RuntimePropOf.
-	int StaticPropTraceHull(int propIdx, const float start[3], const float end[3], const float mins[3], const float maxs[3], float &outFraction,
-							float outEndPos[3], float outNormal[3], bool &outStartSolid);
+	//   return: -1 = unavailable (no interfaces / prop has no collide), 0 = no hit (or not solid), 1 = hit (fraction < 1 or startSolid).
+	// NOTE: by-name vcollide path. Does NOT work on prop-combine (autocombine) maps; a scaled or SOLID_BBOX prop clips its RuntimePropOf.
+	int StaticPropTraceHull(int propIdx, const float start[3], const float end[3], const float mins[3], const float maxs[3], HullHit &out);
 
 	// Sweep an AABB [mins,maxs] from start to end against the runtime static props in the swept-hull AABB
 	// (engine collideables, works on autocombine maps).
 	// Each prop is clipped independently, so the box can contact several, the contact whose hull top (endpos.z + maxs.z) is nearest refZ wins.
 	//   return: -1 = unavailable (enginetrace/staticpropmgr missing), 0 = no prop hit, 1 = hit.
-	int RtTraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], float refZ, float &outFraction,
-					float outEndPos[3], float outNormal[3], bool &outStartSolid);
+	int RtTraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], float refZ, HullHit &out);
 
 	// Unified world hull trace: sweep an AABB [mins,maxs] from start to end against the WHOLE collision world via IEngineTrace::TraceRay
 	// world brushes, displacements, and static props always participate.
 	// Brush-model entities (func_*) participate only when hitEntities is true (dynamic point entities are always excluded).
 	// The result matches a real player-hull trace for the given contents `mask` (e.g. MASK_PLAYERSOLID).
-	//
-	//   outHitType: HIT_*.
-	//   outSurfName: impact surface material name ("**studio**" for props, "**displacement**" for disps). May be null to skip.
 	//   return: -1 = unavailable (enginetrace not resolved), 0 = no hit, 1 = hit (or startsolid).
-	int TraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], int mask, bool hitEntities, float &outFraction,
-				  float outEndPos[3], float outNormal[3], bool &outStartSolid, bool &outAllSolid, int &outContents, int &outDispFlags,
-				  float &outPlaneDist, int &outSurfaceProps, int &outSurfaceFlags, int &outHitType, char *outSurfName, int surfNameLen);
+	int TraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], int mask, bool hitEntities, WorldHit &out);
 
 	// Surface physics properties (friction / elasticity / movement modifiers).
 	// Resolved from the live IPhysicsSurfaceProps singleton in the already-loaded vphysics module.

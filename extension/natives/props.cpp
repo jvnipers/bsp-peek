@@ -1,5 +1,6 @@
 #include "natives.h"
 #include "bsp_props.h"
+#include "bsp_util.h"
 #include <vector>
 
 // Runtime (post-combine) static props (BSPProps via IStaticPropMgr).
@@ -88,10 +89,9 @@ cell_t N_RtStaticPropTraceHull(IPluginContext *pCtx, const cell_t *params)
 	{
 		return 0;
 	}
-	float frac = 1.0f, endpos[3] = {0, 0, 0}, normal[3] = {0, 0, 0};
-	bool startSolid = false;
-	int rc = BSPProps::RtTraceHull(start, end, mins, maxs, refZ, frac, endpos, normal, startSolid);
-	SweepOutputs(pCtx, params, 6, frac, endpos, normal, startSolid);
+	BSPProps::HullHit hit;
+	int rc = BSPProps::RtTraceHull(start, end, mins, maxs, refZ, hit);
+	SweepOutputs(pCtx, params, 6, hit.fraction, hit.endpos, hit.normal, hit.startSolid);
 	return rc;
 }
 
@@ -102,10 +102,9 @@ cell_t N_StaticPropTraceHull(IPluginContext *pCtx, const cell_t *params)
 	{
 		return 0;
 	}
-	float frac = 1.0f, endpos[3] = {0, 0, 0}, normal[3] = {0, 0, 0};
-	bool startSolid = false;
-	int rc = BSPProps::StaticPropTraceHull(params[1], start, end, mins, maxs, frac, endpos, normal, startSolid);
-	SweepOutputs(pCtx, params, 6, frac, endpos, normal, startSolid);
+	BSPProps::HullHit hit;
+	int rc = BSPProps::StaticPropTraceHull(params[1], start, end, mins, maxs, hit);
+	SweepOutputs(pCtx, params, 6, hit.fraction, hit.endpos, hit.normal, hit.startSolid);
 	return rc;
 }
 
@@ -116,33 +115,26 @@ cell_t N_TraceHull(IPluginContext *pCtx, const cell_t *params)
 	{
 		return 0;
 	}
-	int mask = params[5];
-	bool hitEntities = params[6] != 0;
-
-	float frac = 1.0f, endpos[3] = {0, 0, 0}, normal[3] = {0, 0, 0};
-	float planeDist = 0.0f;
-	bool startSolid = false, allSolid = false;
-	int contents = 0, dispFlags = 0, surfProps = 0, surfFlags = 0, hitType = 0;
-
+	BSPProps::WorldHit hit;
 	int rc = 0;
 	if (!StringOut(pCtx, params[18], params[19], "nameMaxlen",
 				   [&](char *name, int size)
 				   {
-					   rc = BSPProps::TraceHull(start, end, mins, maxs, mask, hitEntities, frac, endpos, normal, startSolid, allSolid, contents,
-												dispFlags, planeDist, surfProps, surfFlags, hitType, name, size);
+					   rc = BSPProps::TraceHull(start, end, mins, maxs, params[5], params[6] != 0, hit);
+					   BSPUtil::CopyString(name, size, hit.surfaceName);
 				   }))
 	{
 		return 0;
 	}
 
-	SweepOutputs(pCtx, params, 7, frac, endpos, normal, startSolid);
-	*Phys(pCtx, params[11]) = allSolid ? 1 : 0;
-	*Phys(pCtx, params[12]) = contents;
-	*Phys(pCtx, params[13]) = dispFlags;
-	*Phys(pCtx, params[14]) = sp_ftoc(planeDist);
-	*Phys(pCtx, params[15]) = surfProps;
-	*Phys(pCtx, params[16]) = surfFlags;
-	*Phys(pCtx, params[17]) = hitType;
+	SweepOutputs(pCtx, params, 7, hit.fraction, hit.endpos, hit.normal, hit.startSolid);
+	*Phys(pCtx, params[11]) = hit.allSolid ? 1 : 0;
+	*Phys(pCtx, params[12]) = hit.contents;
+	*Phys(pCtx, params[13]) = hit.dispFlags;
+	*Phys(pCtx, params[14]) = sp_ftoc(hit.planeDist);
+	*Phys(pCtx, params[15]) = hit.surfaceProps;
+	*Phys(pCtx, params[16]) = hit.surfaceFlags;
+	*Phys(pCtx, params[17]) = hit.hitType;
 	return rc;
 }
 

@@ -75,7 +75,7 @@ namespace BSPProps
 			bool ShouldHitEntity(IHandleEntity *ent, int) override
 			{
 				// Static props normally skip the filter. Guarded anyway: they are not IServerUnknown.
-				if (EngineIfaces::StaticPropMgr() && EngineIfaces::StaticPropMgr()->IsStaticProp(ent))
+				if (EngineIfaces::IsStaticProp(ent))
 				{
 					return true;
 				}
@@ -234,14 +234,14 @@ namespace BSPProps
 
 	namespace
 	{
-		// A sweep's outputs before (or without) a hit: the whole move, no plane.
-		void SetMiss(const float end[3], float &outFraction, float outEndPos[3], float outNormal[3])
+		void SetMiss(const float end[3], HullHit &out)
 		{
-			outFraction = 1.0f;
-			outEndPos[0] = end[0];
-			outEndPos[1] = end[1];
-			outEndPos[2] = end[2];
-			outNormal[0] = outNormal[1] = outNormal[2] = 0.0f;
+			out = {1.0f, {end[0], end[1], end[2]}, {0.0f, 0.0f, 0.0f}, false};
+		}
+
+		void SetHit(const CGameTrace &tr, HullHit &out)
+		{
+			out = {tr.fraction, {tr.endpos.x, tr.endpos.y, tr.endpos.z}, {tr.plane.normal.x, tr.plane.normal.y, tr.plane.normal.z}, tr.startsolid};
 		}
 
 		void InitBoxRay(Ray_t &ray, const float start[3], const float end[3], const float mins[3], const float maxs[3])
@@ -250,31 +250,26 @@ namespace BSPProps
 					 Vector(maxs[0], maxs[1], maxs[2]));
 		}
 
+		bool ClipToProp(const Ray_t &ray, unsigned int mask, ICollideable *c, CGameTrace &tr)
+		{
+			tr.fraction = 1.0f;
+			tr.startsolid = false;
+			tr.allsolid = false;
+			EngineIfaces::EngineTrace()->ClipRayToCollideable(ray, mask, c, &tr);
+			return tr.fraction < 1.0f || tr.startsolid;
+		}
+
 		// The trace hit an entity other than the world or a static prop.
 		bool HitsEntity(const CGameTrace &tr)
 		{
 			IHandleEntity *ent = reinterpret_cast<IHandleEntity *>(tr.m_pEnt);
-			return ent && ent->GetRefEHandle().GetEntryIndex() != 0
-				   && !(EngineIfaces::StaticPropMgr() && EngineIfaces::StaticPropMgr()->IsStaticProp(ent));
-		}
-
-		void SetHit(const CGameTrace &tr, float &outFraction, float outEndPos[3], float outNormal[3])
-		{
-			outFraction = tr.fraction;
-			outEndPos[0] = tr.endpos.x;
-			outEndPos[1] = tr.endpos.y;
-			outEndPos[2] = tr.endpos.z;
-			outNormal[0] = tr.plane.normal.x;
-			outNormal[1] = tr.plane.normal.y;
-			outNormal[2] = tr.plane.normal.z;
+			return ent && ent->GetRefEHandle().GetEntryIndex() != 0 && !EngineIfaces::IsStaticProp(ent);
 		}
 	} // namespace
 
-	int RtTraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], float refZ, float &outFraction,
-					float outEndPos[3], float outNormal[3], bool &outStartSolid)
+	int RtTraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], float refZ, HullHit &out)
 	{
-		SetMiss(end, outFraction, outEndPos, outNormal);
-		outStartSolid = false;
+		SetMiss(end, out);
 		if (!SweepReady())
 		{
 			return -1;
@@ -306,19 +301,10 @@ namespace BSPProps
 		bool haveHit = false;
 		for (int i = 0; i < props.Count(); ++i)
 		{
-			ICollideable *c = props[i];
-			if (!c)
+			CGameTrace tr;
+			if (!props[i] || !ClipToProp(ray, MASK_PLAYERSOLID, props[i], tr))
 			{
 				continue;
-			}
-			CGameTrace tr;
-			tr.fraction = 1.0f;
-			tr.startsolid = false;
-			tr.allsolid = false;
-			EngineIfaces::EngineTrace()->ClipRayToCollideable(ray, MASK_PLAYERSOLID, c, &tr);
-			if (tr.fraction >= 1.0f && !tr.startsolid)
-			{
-				continue; // this prop wasn't touched
 			}
 			float surfaceZ = tr.endpos.z + maxs[2];
 			float delta = surfaceZ - refZ;
@@ -330,31 +316,18 @@ namespace BSPProps
 			{
 				bestDelta = delta;
 				haveHit = true;
-				SetHit(tr, outFraction, outEndPos, outNormal);
-				outStartSolid = tr.startsolid;
+				SetHit(tr, out);
 			}
 		}
 		return haveHit ? 1 : 0;
 	}
 
-	int TraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], int mask, bool hitEntities, float &outFraction,
-				  float outEndPos[3], float outNormal[3], bool &outStartSolid, bool &outAllSolid, int &outContents, int &outDispFlags,
-				  float &outPlaneDist, int &outSurfaceProps, int &outSurfaceFlags, int &outHitType, char *outSurfName, int surfNameLen)
+	int TraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], int mask, bool hitEntities, WorldHit &out)
 	{
-		SetMiss(end, outFraction, outEndPos, outNormal);
-		outStartSolid = false;
-		outAllSolid = false;
-		outContents = 0;
-		outDispFlags = 0;
-		outPlaneDist = 0.0f;
-		outSurfaceProps = 0;
-		outSurfaceFlags = 0;
-		outHitType = HIT_NONE;
-		if (outSurfName && surfNameLen > 0)
-		{
-			outSurfName[0] = '\0';
-		}
-
+		out = WorldHit {};
+		SetMiss(end, out);
+		out.hitType = HIT_NONE;
+		out.surfaceName = "";
 		if (!EngineIfaces::EngineTrace())
 		{
 			return -1;
@@ -378,50 +351,50 @@ namespace BSPProps
 			EngineIfaces::EngineTrace()->TraceRay(ray, mask, &filter, &tr);
 		}
 
-		SetHit(tr, outFraction, outEndPos, outNormal);
-		outPlaneDist = tr.plane.dist;
-		outStartSolid = tr.startsolid;
-		outAllSolid = tr.allsolid;
-		outContents = tr.contents;
-		outDispFlags = tr.dispFlags;
-		outSurfaceProps = tr.surface.surfaceProps;
-		outSurfaceFlags = tr.surface.flags;
-
-		bool hit = (tr.fraction < 1.0f) || tr.startsolid || tr.allsolid;
-		if (hit)
+		SetHit(tr, out);
+		out.planeDist = tr.plane.dist;
+		out.allSolid = tr.allsolid;
+		out.contents = tr.contents;
+		out.dispFlags = tr.dispFlags;
+		out.surfaceProps = tr.surface.surfaceProps;
+		out.surfaceFlags = tr.surface.flags;
+		if (tr.surface.name)
 		{
-			if (tr.dispFlags != 0)
-			{
-				outHitType = HIT_DISP;
-			}
-			// Every vphysics hit names its surface "**studio**", a vphysics brush entity's too: by the entity hit,
-			// which for a static prop is the world (entity 0).
-			else if (tr.surface.name && std::strcmp(tr.surface.name, "**studio**") == 0 && !HitsEntity(tr))
-			{
-				outHitType = HIT_PROP;
-			}
-			else
-			{
-				outHitType = HIT_BRUSH;
-			}
+			out.surfaceName = tr.surface.name;
 		}
 
-		if (outSurfName && surfNameLen > 0)
+		if (!(tr.fraction < 1.0f || tr.startsolid || tr.allsolid))
 		{
-			BSPUtil::CopyString(outSurfName, surfNameLen, tr.surface.name ? tr.surface.name : "");
+			return 0;
 		}
-
-		return hit ? 1 : 0;
+		if (tr.dispFlags != 0)
+		{
+			out.hitType = HIT_DISP;
+		}
+		// Every vphysics hit names its surface "**studio**", a vphysics brush entity's too:
+		// by the entity hit, which for a static prop is the world (entity 0).
+		else if (std::strcmp(out.surfaceName, "**studio**") == 0 && !HitsEntity(tr))
+		{
+			out.hitType = HIT_PROP;
+		}
+		else
+		{
+			out.hitType = HIT_BRUSH;
+		}
+		return 1;
 	}
 
-	int StaticPropTraceHull(int propIdx, const float start[3], const float end[3], const float mins[3], const float maxs[3], float &outFraction,
-							float outEndPos[3], float outNormal[3], bool &outStartSolid)
+	int StaticPropTraceHull(int propIdx, const float start[3], const float end[3], const float mins[3], const float maxs[3], HullHit &out)
 	{
-		SetMiss(end, outFraction, outEndPos, outNormal);
-		outStartSolid = false;
+		SetMiss(end, out);
+		int solid = BSPLumps::StaticPropSolid(propIdx); // -1 for an invalid index
+		if (solid >= 0 && solid != SOLID_VPHYSICS && solid != SOLID_BBOX)
+		{
+			return 0; // the engine makes any other type SOLID_NONE
+		}
 
-		// The engine scales the vcollide (CM_VCollideForModel): clip the runtime prop.
-		if (BSPLumps::StaticPropScale(propIdx) != 1.0f)
+		// The engine scales the vcollide (CM_VCollideForModel) and has none for a box: clip the runtime prop.
+		if (solid == SOLID_BBOX || BSPLumps::StaticPropScale(propIdx) != 1.0f)
 		{
 			ICollideable *c = RuntimePropOf(propIdx);
 			if (!c)
@@ -431,16 +404,11 @@ namespace BSPProps
 			Ray_t ray;
 			InitBoxRay(ray, start, end, mins, maxs);
 			CGameTrace tr;
-			tr.fraction = 1.0f;
-			tr.startsolid = false;
-			tr.allsolid = false;
-			EngineIfaces::EngineTrace()->ClipRayToCollideable(ray, MASK_PLAYERSOLID, c, &tr);
-			outStartSolid = tr.startsolid;
-			if (tr.fraction >= 1.0f && !tr.startsolid)
+			if (!ClipToProp(ray, MASK_PLAYERSOLID, c, tr))
 			{
 				return 0;
 			}
-			SetHit(tr, outFraction, outEndPos, outNormal);
+			SetHit(tr, out);
 			return 1;
 		}
 
@@ -472,12 +440,11 @@ namespace BSPProps
 		tr.startsolid = false;
 		tr.allsolid = false;
 		EngineIfaces::PhysCollision()->TraceBox(vstart, vend, vmins, vmaxs, vc->solids[0], vorg, vang, &tr);
-		outStartSolid = tr.startsolid;
 		if (tr.fraction >= 1.0f && !tr.startsolid)
 		{
 			return 0;
 		}
-		SetHit(tr, outFraction, outEndPos, outNormal);
+		SetHit(tr, out);
 		return 1;
 	}
 
@@ -666,18 +633,11 @@ namespace BSPProps
 		float bestFrac = 2.0f;
 		for (int i = 0; i < cands.Count(); ++i)
 		{
-			ICollideable *c = cands[i];
-			if (!c)
-			{
-				continue;
-			}
 			CGameTrace ct;
-			ct.fraction = 1.0f;
-			EngineIfaces::EngineTrace()->ClipRayToCollideable(ray, MASK_SOLID, c, &ct);
-			if ((ct.fraction < 1.0f || ct.startsolid) && ct.fraction < bestFrac)
+			if (cands[i] && ClipToProp(ray, MASK_SOLID, cands[i], ct) && ct.fraction < bestFrac)
 			{
 				bestFrac = ct.fraction;
-				best = c;
+				best = cands[i];
 			}
 		}
 		if (!best)
@@ -813,7 +773,7 @@ namespace BSPProps
 		{
 			return false;
 		}
-		if (triIdx < 0 || (size_t)(triIdx + 1) * 9 > m->size())
+		if (triIdx < 0 || (size_t)triIdx >= m->size() / 9)
 		{
 			return false;
 		}
