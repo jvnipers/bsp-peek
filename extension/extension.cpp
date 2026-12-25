@@ -4,9 +4,10 @@
 #include "bsp_lumps.h"
 #include "bsp_overlay.h"
 #include "bsp_props.h"
-#include "engine_ifaces.h"
 #include "bsp_seam.h"
+#include "bsp_surfprops.h"
 #include "bsp_util.h"
+#include "engine_ifaces.h"
 #include "sm_host.h"
 #include "datacache/imdlcache.h"
 
@@ -93,31 +94,29 @@ bool BSPPeek::SDK_OnLoad(char *error, size_t maxlen, bool late)
 	char err[256] = {0};
 	if (!BSPData::Init(gameconf, err, sizeof(err)))
 	{
-		smutils->LogError(myself, "Engine BSP data (brushes/leaves/nodes) disabled: %s", err);
+		SMHost::LogError("Engine BSP data (brushes/leaves/nodes) disabled: %s", err);
 	}
 	err[0] = '\0';
 	if (!BSPDisp::Init(gameconf, err, sizeof(err)))
 	{
-		smutils->LogError(myself, "Engine displacement reader disabled: %s", err);
+		SMHost::LogError("Engine displacement reader disabled: %s", err);
 	}
 	if (g_factoryErr[0])
 	{
-		smutils->LogError(myself,
-						  "What needs these engine interfaces is disabled (traces, seam tests, wall edges, overlay passes, props; "
-						  "without MDLCache, passes while hibernating run without the model cache's frame lock): %s",
-						  g_factoryErr);
+		SMHost::LogError("What needs these engine interfaces is disabled (traces, seam tests, wall edges, overlay passes, props; "
+						 "without MDLCache, passes while hibernating run without the model cache's frame lock): %s",
+						 g_factoryErr);
 	}
 	err[0] = '\0';
 	if (!EngineIfaces::Init(gameconf, err, sizeof(err)))
 	{
-		smutils->LogError(
-			myself, "What needs these gamedata parts is disabled (model lookups by name, scaled prop meshes, overlay passes while hibernating): %s",
-			err);
+		SMHost::LogError(
+			"What needs these gamedata parts is disabled (model lookups by name, scaled prop meshes, overlay passes while hibernating): %s", err);
 	}
 	err[0] = '\0';
-	if (!BSPProps::Init(gameconf, err, sizeof(err)))
+	if (!BSPSurfProps::Init(gameconf, err, sizeof(err)))
 	{
-		smutils->LogError(myself, "Surfaceprop game fields (BSP_SurfacePropData) disabled: %s", err);
+		SMHost::LogError("Surfaceprop game fields (BSP_SurfacePropData) disabled: %s", err);
 	}
 	gameconfs->CloseGameConfigFile(gameconf);
 

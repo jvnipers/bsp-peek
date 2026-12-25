@@ -6,10 +6,10 @@
 #include "engine/IStaticPropMgr.h"
 #include "engine/ivmodelinfo.h"
 #include "datacache/imdlcache.h"
-#include "iserverunknown.h"
 #include "vphysics_interface.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
@@ -44,7 +44,7 @@ namespace EngineIfaces
 			CreateInterfaceFn fn = nullptr;
 			char file[64];
 #ifdef _WIN32
-			snprintf(file, sizeof(file), "%s.dll", module);
+			std::snprintf(file, sizeof(file), "%s.dll", module);
 			HMODULE mod = GetModuleHandleA(file);
 			if (mod)
 			{
@@ -52,7 +52,7 @@ namespace EngineIfaces
 			}
 #else
 			// RTLD_NOLOAD: only a module already mapped; dlclose balances the refcount bump.
-			snprintf(file, sizeof(file), "%s.so", module);
+			std::snprintf(file, sizeof(file), "%s.so", module);
 			void *mod = dlopen(file, RTLD_NOW | RTLD_NOLOAD);
 			if (mod)
 			{
@@ -205,17 +205,5 @@ namespace EngineIfaces
 	{
 		const char *name = m && g_modelinfo ? g_modelinfo->GetModelName(m) : nullptr;
 		return name && name[0] == '*' ? std::atoi(name + 1) : -1;
-	}
-
-	int32_t EntityRef(IHandleEntity *ent)
-	{
-		return gamehelpers->EntityToReference(static_cast<IServerUnknown *>(ent)->GetBaseEntity());
-	}
-
-	ICollideable *RefCollideable(int32_t ref)
-	{
-		// CBaseEntity's first base is IServerUnknown, as SourceMod casts it.
-		CBaseEntity *e = gamehelpers->ReferenceToEntity(ref);
-		return e ? reinterpret_cast<IServerUnknown *>(e)->GetCollideable() : nullptr;
 	}
 } // namespace EngineIfaces

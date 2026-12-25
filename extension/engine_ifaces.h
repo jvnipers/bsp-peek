@@ -2,7 +2,6 @@
 #define _INCLUDE_BSPPEEK_ENGINE_IFACES_H_
 
 #include <cstddef>
-#include <cstdint>
 
 namespace SourceMod
 {
@@ -50,10 +49,6 @@ namespace EngineIfaces
 	bool IsStaticProp(IHandleEntity *ent);
 	// N of a brush model ("*N", cmodel N), -1 for another model, none or without modelinfo.
 	int BrushModelIndex(const model_t *m);
-
-	// An entity's reference that goes stale when it's removed (SourceMod's), and its collideable while it lives.
-	int32_t EntityRef(IHandleEntity *ent);
-	ICollideable *RefCollideable(int32_t ref);
 } // namespace EngineIfaces
 
 #endif

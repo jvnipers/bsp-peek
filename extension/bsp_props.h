@@ -1,13 +1,7 @@
 #ifndef _INCLUDE_BSPPEEK_BSP_PROPS_H_
 #define _INCLUDE_BSPPEEK_BSP_PROPS_H_
 
-#include <cstddef>
 #include <vector>
-
-namespace SourceMod
-{
-	class IGameConfig;
-}
 
 class ICollideable;
 
@@ -48,8 +42,6 @@ namespace BSPProps
 		const char *surfaceName; // the engine's: "**studio**" for props, "**displacement**" for disps, "" without one
 	};
 
-	// surfacedata_t's game fields (gamedata Keys). False (err filled) without them: SurfacePropData fails then.
-	bool Init(SourceMod::IGameConfig *gc, char *err, size_t errLen);
 	// modelinfo + physcollision resolved.
 	bool Ready();
 	// enginetrace + staticpropmgr resolved.
@@ -74,28 +66,6 @@ namespace BSPProps
 	// The result matches a real player-hull trace for the given contents `mask` (e.g. MASK_PLAYERSOLID).
 	//   return: -1 = unavailable (enginetrace not resolved), 0 = no hit, 1 = hit (or startsolid).
 	int TraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], int mask, bool hitEntities, WorldHit &out);
-
-	// Surface physics properties (friction / elasticity / movement modifiers).
-	// Resolved from the live IPhysicsSurfaceProps singleton in the already-loaded vphysics module.
-	// The index is a PHYSICS surfaceprop-database index, the kind returned by TraceHull's surfaceProps and BSP_DispSurfaceProps.
-	// NOT a texdata index (BSP_BoxBrushTexData / BSP_BrushSideTexData are).
-
-	// True once the IPhysicsSurfaceProps interface resolved.
-	bool SurfacePropsReady();
-	// Number of entries in the surfaceprop database (0 if unavailable).
-	int SurfacePropCount();
-	// Name of surfaceprop[idx] (e.g. "concrete", "ice", "metal"). Returns length.
-	int SurfacePropName(int idx, char *buf, int maxlen);
-	// Database index for a surfaceprop name. -1 if unavailable / not found.
-	int SurfacePropIndex(const char *name);
-	// Full physics + movement params for surfaceprop[idx]. false if unavailable / OOB.
-	//   friction/elasticity/density/thickness/dampening: surfacephysicsparams_t.
-	//   maxSpeedFactor/jumpFactor: movement modifiers (surf ramps, jump pads).
-	//   material: char material code, climbable: ladder-surface flag.
-	bool SurfacePropData(int idx, float &friction, float &elasticity, float &density, float &thickness, float &dampening, float &maxSpeedFactor,
-						 float &jumpFactor, int &material, bool &climbable);
-	// The live surfacedata_t of surfaceprop[idx], as the player's m_pSurfaceData points to it. nullptr if unavailable / OOB.
-	const void *SurfacePropAddress(int idx);
 
 	// Runtime (post-combine) static props, via IStaticPropMgr + ICollideable (the BSP_RtStaticProp* natives).
 	// These are the actual props the engine collides, indexed by the static-prop-manager index (same index RtAtRay returns).

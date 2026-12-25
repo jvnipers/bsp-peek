@@ -20,6 +20,7 @@ sourceFiles = [
     "bsp_seam_edges.cpp",
     "bsp_seam_move.cpp",
     "collide.cpp",
+    "bsp_surfprops.cpp",
     "engine_ifaces.cpp",
     "sm_host.cpp",
 ]

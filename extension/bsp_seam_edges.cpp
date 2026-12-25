@@ -6,6 +6,7 @@
 #include "bsp_util.h"
 #include "engine_ifaces.h"
 #include "collide.h"
+#include "sm_host.h"
 
 #include "bspflags.h"
 #include "const.h"
@@ -611,7 +612,7 @@ namespace BSPSeam
 								 });
 			for (ICollideable *c : ents)
 			{
-				refs.push_back(EngineIfaces::EntityRef(c->GetEntityHandle()));
+				refs.push_back(SMHost::EntityRef(c->GetEntityHandle()));
 			}
 			return refs;
 		}
@@ -646,7 +647,7 @@ namespace BSPSeam
 			{
 				return false;
 			}
-			ICollideable *c = EngineIfaces::RefCollideable(m_ents[m_next - 1]);
+			ICollideable *c = SMHost::RefCollideable(m_ents[m_next - 1]);
 			if (!c)
 			{
 				m_brushes.clear();
@@ -1038,7 +1039,7 @@ namespace BSPSeam
 			{
 				return false;
 			}
-			if (ICollideable *c = EngineIfaces::RefCollideable(m_ents[m_next++]))
+			if (ICollideable *c = SMHost::RefCollideable(m_ents[m_next++]))
 			{
 				edges(c);
 			}

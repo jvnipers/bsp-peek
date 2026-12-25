@@ -1,5 +1,6 @@
 #include "natives.h"
 #include "bsp_props.h"
+#include "bsp_surfprops.h"
 #include "bsp_util.h"
 #include <vector>
 
@@ -140,44 +141,42 @@ cell_t N_TraceHull(IPluginContext *pCtx, const cell_t *params)
 
 cell_t N_SurfacePropsReady(IPluginContext *, const cell_t *)
 {
-	return BSPProps::SurfacePropsReady() ? 1 : 0;
+	return BSPSurfProps::Ready() ? 1 : 0;
 }
 
 cell_t N_SurfacePropCount(IPluginContext *, const cell_t *)
 {
-	return BSPProps::SurfacePropCount();
+	return BSPSurfProps::Count();
 }
 
 cell_t N_SurfacePropName(IPluginContext *pCtx, const cell_t *params)
 {
-	return StringNative(pCtx, params, 2, 3, [&](char *buf, int maxlen) { return BSPProps::SurfacePropName(params[1], buf, maxlen); });
+	return StringNative(pCtx, params, 2, 3, [&](char *buf, int maxlen) { return BSPSurfProps::Name(params[1], buf, maxlen); });
 }
 
 cell_t N_SurfacePropIndex(IPluginContext *pCtx, const cell_t *params)
 {
 	char *name = nullptr;
 	pCtx->LocalToString(params[1], &name);
-	return BSPProps::SurfacePropIndex(name);
+	return BSPSurfProps::Index(name);
 }
 
 cell_t N_SurfacePropAddress(IPluginContext *, const cell_t *params)
 {
-	return static_cast<cell_t>(reinterpret_cast<uintptr_t>(BSPProps::SurfacePropAddress(params[1])));
+	return static_cast<cell_t>(reinterpret_cast<uintptr_t>(BSPSurfProps::Address(params[1])));
 }
 
 cell_t N_SurfacePropData(IPluginContext *pCtx, const cell_t *params)
 {
-	float friction, elasticity, density, thickness, dampening, maxSpeed, jump;
-	int material;
-	bool climbable;
-	bool ok = BSPProps::SurfacePropData(params[1], friction, elasticity, density, thickness, dampening, maxSpeed, jump, material, climbable);
-	const float f[7] = {friction, elasticity, density, thickness, dampening, maxSpeed, jump};
+	BSPSurfProps::Data d;
+	bool ok = BSPSurfProps::Get(params[1], d);
+	const float f[7] = {d.friction, d.elasticity, d.density, d.thickness, d.dampening, d.maxSpeedFactor, d.jumpFactor};
 	for (int k = 0; k < 7; ++k)
 	{
 		*Phys(pCtx, params[2 + k]) = sp_ftoc(f[k]);
 	}
-	*Phys(pCtx, params[9]) = material;
-	*Phys(pCtx, params[10]) = climbable ? 1 : 0;
+	*Phys(pCtx, params[9]) = d.material;
+	*Phys(pCtx, params[10]) = d.climbable ? 1 : 0;
 	return ok ? 1 : 0;
 }
 

@@ -2,7 +2,6 @@
 #include "bsp_lumps.h"
 #include "engine_ifaces.h"
 #include "bsp_util.h"
-#include "gamedata_keys.h"
 
 #include "bspflags.h"        // MASK_SOLID, MASK_PLAYERSOLID
 #include "const.h"           // SolidType_t
@@ -19,7 +18,6 @@
 #include "vphysics_interface.h"
 
 #include <cmath>
-#include <cstdint>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -29,14 +27,7 @@ namespace BSPProps
 {
 	namespace
 	{
-		// Byte offsets of surfacedata_t::game.* in the live struct (gamedata):
-		// hl2sdk-csgo's header mislocates `game`. The physics block at +0x00 is right.
-		int OFF_SD_MAXSPEED = -1;
-		int OFF_SD_JUMP = -1;
-		int OFF_SD_MATERIAL = -1;
-		int OFF_SD_CLIMBABLE = -1;
-
-		// model path -> vcollide_t* (engine-owned, not freed here).
+		// model path -> its FirstSolid (engine-owned, not freed here).
 		// Props commonly share a model, so cache per name.
 		// A cached nullptr means "resolved, no collide".
 		std::unordered_map<std::string, vcollide_t *> g_vcollideCache;
@@ -121,16 +112,6 @@ namespace BSPProps
 
 	} // namespace
 
-	bool Init(IGameConfig *gc, char *err, size_t errLen)
-	{
-		return GameDataKeys::Read(gc,
-								  {{"surfacedata_maxspeedfactor", &OFF_SD_MAXSPEED},
-								   {"surfacedata_jumpfactor", &OFF_SD_JUMP},
-								   {"surfacedata_material", &OFF_SD_MATERIAL},
-								   {"surfacedata_climbable", &OFF_SD_CLIMBABLE}},
-								  true, err, errLen);
-	}
-
 	bool Ready()
 	{
 		return EngineIfaces::ModelInfo() && EngineIfaces::PhysCollision();
@@ -148,88 +129,6 @@ namespace BSPProps
 		g_collToIndex.clear();
 		g_collMapBuilt = false;
 		g_meshCache.clear();
-	}
-
-	bool SurfacePropsReady()
-	{
-		return EngineIfaces::SurfaceProps() != nullptr;
-	}
-
-	int SurfacePropCount()
-	{
-		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
-		return sp ? sp->SurfacePropCount() : 0;
-	}
-
-	int SurfacePropName(int idx, char *buf, int maxlen)
-	{
-		if (!buf || maxlen <= 0)
-		{
-			return 0;
-		}
-		buf[0] = '\0';
-		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
-		if (!sp || idx < 0 || idx >= sp->SurfacePropCount())
-		{
-			return 0;
-		}
-		const char *name = sp->GetPropName(idx);
-		if (!name)
-		{
-			return 0;
-		}
-		return BSPUtil::CopyString(buf, maxlen, name);
-	}
-
-	int SurfacePropIndex(const char *name)
-	{
-		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
-		if (!sp || !name)
-		{
-			return -1;
-		}
-		return sp->GetSurfaceIndex(name);
-	}
-
-	bool SurfacePropData(int idx, float &friction, float &elasticity, float &density, float &thickness, float &dampening, float &maxSpeedFactor,
-						 float &jumpFactor, int &material, bool &climbable)
-	{
-		friction = elasticity = density = thickness = dampening = 0.0f;
-		maxSpeedFactor = jumpFactor = 0.0f;
-		material = -1;
-		climbable = false;
-		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
-		if (!sp || idx < 0 || idx >= sp->SurfacePropCount() || OFF_SD_MAXSPEED < 0 || OFF_SD_JUMP < 0 || OFF_SD_MATERIAL < 0 || OFF_SD_CLIMBABLE < 0)
-		{
-			return false;
-		}
-		surfacedata_t *d = sp->GetSurfaceData(idx);
-		if (!d)
-		{
-			return false;
-		}
-		friction = d->physics.friction;
-		elasticity = d->physics.elasticity;
-		density = d->physics.density;
-		thickness = d->physics.thickness;
-		dampening = d->physics.dampening;
-		// game.* via RE'd offsets, not the SDK struct (which mislocates `game`).
-		const uint8_t *p = reinterpret_cast<const uint8_t *>(d);
-		maxSpeedFactor = BSPUtil::ReadF32(p, OFF_SD_MAXSPEED);
-		jumpFactor = BSPUtil::ReadF32(p, OFF_SD_JUMP);
-		material = (int)BSPUtil::ReadU16(p, OFF_SD_MATERIAL);
-		climbable = BSPUtil::ReadU8(p, OFF_SD_CLIMBABLE) != 0;
-		return true;
-	}
-
-	const void *SurfacePropAddress(int idx)
-	{
-		IPhysicsSurfaceProps *sp = EngineIfaces::SurfaceProps();
-		if (!sp || idx < 0 || idx >= sp->SurfacePropCount())
-		{
-			return nullptr;
-		}
-		return sp->GetSurfaceData(idx);
 	}
 
 	namespace
