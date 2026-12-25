@@ -6,7 +6,7 @@
 // BSP file lumps read from disk: entities, texinfo, faces, lights, static prop placements, water, brush entities.
 
 // BSP file lump readers
-// Disk-parsed (not live engine memory). Read on the first call on a map, kept for the map.
+// Disk-parsed (not live engine memory). Read at map start, kept for the map.
 
 // BSP file header, 0 when the file didn't load.
 native int   BSP_FileVersion();    // BSP format version
@@ -144,7 +144,7 @@ native int   BSP_WorldlightTexInfo(int lightIdx);          // associated texinfo
 native int   BSP_WorldlightOwner(int lightIdx);            // entity index owning this light (0 otherwise)
 
 // Static props (sprp game lump in LUMP_GAME_LUMP)
-// Parsed at map load from the BSP file's version-stable StaticPropLump_t prefix.
+// Parsed from the BSP file's version-stable StaticPropLump_t prefix.
 // NOTE: this is the prop PLACEMENT (origin/angles/model), NOT its collision mesh.
 // Static props collide via VPhysics (the model's .phy), which is not in the BSP.
 // propIdx here is the sprp-lump index (the BSP_RtStaticProp* natives take the runtime one).

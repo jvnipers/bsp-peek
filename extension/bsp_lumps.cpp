@@ -164,7 +164,6 @@ namespace BSPLumps
 			// The lumps read raw, by lump id (see kRawLumps).
 			std::vector<uint8_t> lump[kNumLumps];
 			std::vector<uint8_t> worldlights; // LDR or HDR (LDR preferred), widened to the v1 record
-			std::vector<uint16_t> leafFaces;  // LUMP_LEAFFACES decoded
 
 			// Static props (sprp game lump), parsed into structs at load.
 			int staticPropVersion = 0;
@@ -292,6 +291,18 @@ namespace BSPLumps
 			return nullptr;
 		}
 
+		// BSPFile::Read, logging a failure.
+		bool ReadLump(FILE *f, const char *what, int64_t offset, int len, std::vector<uint8_t> &out)
+		{
+			if (BSPFile::Read(f, offset, len, out))
+			{
+				return true;
+			}
+			SMHost::LogError("The current map's %s (%d bytes at %lld) can't be read, its natives have no data: is the .bsp cut short?", what, len,
+							 (long long)offset);
+			return false;
+		}
+
 		// Parse the sprp game lump (static props) from the open BSP file.
 		// Blob layout: int dictCount, char[128] names[dictCount], int leafCount, uint16 leafs[leafCount], int propCount, StaticPropLump_t[propCount].
 		// Prop struct size varies by version, so derive the stride from the blob size and read only the version-stable prefix.
@@ -303,15 +314,15 @@ namespace BSPLumps
 			{
 				return;
 			}
+			// The directory alone: filelen covers the game lumps' data too.
 			std::vector<uint8_t> dir;
-			if (!BSPFile::Read(f, gl.fileofs, gl.filelen, dir) || dir.size() < 4)
+			if (!ReadLump(f, "game lump directory", gl.fileofs, 4, dir))
 			{
 				return;
 			}
-
 			int count = ReadI32(dir.data(), 0);
-			// Divided, not multiplied: size_t is 32 bits on x86.
-			if (count <= 0 || (size_t)count > (dir.size() - 4) / kSizeofGameLumpEntry)
+			if (count <= 0 || count > (gl.filelen - 4) / kSizeofGameLumpEntry
+				|| !ReadLump(f, "game lump directory", gl.fileofs + (int64_t)4, count * kSizeofGameLumpEntry, dir))
 			{
 				return;
 			}
@@ -319,7 +330,7 @@ namespace BSPLumps
 			int sprpOfs = -1, sprpLen = 0, sprpVer = 0;
 			for (int i = 0; i < count; ++i)
 			{
-				int base = 4 + i * kSizeofGameLumpEntry;
+				int base = i * kSizeofGameLumpEntry;
 				// GameLumpId_t is a multichar int.
 				// Compare it the way the engine does (id == GAMELUMP_STATIC_PROPS), not the on-disk bytes in name order.
 				int id = ReadI32(dir.data(), base + kGameLump_Id);
@@ -341,7 +352,7 @@ namespace BSPLumps
 			}
 
 			std::vector<uint8_t> b;
-			if (!BSPFile::Read(f, sprpOfs, sprpLen, b) || b.size() < 12)
+			if (!ReadLump(f, "static props", sprpOfs, sprpLen, b))
 			{
 				return;
 			}
@@ -581,15 +592,14 @@ namespace BSPLumps
 		for (int id : kRawLumps)
 		{
 			BSPFile::Lump l = hdr.LumpAt(id);
-			BSPFile::Read(f, l.fileofs, l.filelen, s_state.lump[id]);
+			char what[16];
+			std::snprintf(what, sizeof(what), "lump %d", id);
+			ReadLump(f, what, l.fileofs, l.filelen, s_state.lump[id]);
 		}
-		const std::vector<uint8_t> &leafFaces = s_state.lump[LUMP_LEAFFACES];
-		s_state.leafFaces.resize(leafFaces.size() / 2);
-		std::memcpy(s_state.leafFaces.data(), leafFaces.data(), s_state.leafFaces.size() * 2);
 
 		std::vector<uint8_t> raw;
 		BSPFile::Lump ents = hdr.LumpAt(LUMP_ENTITIES);
-		if (BSPFile::Read(f, ents.fileofs, ents.filelen, raw))
+		if (ReadLump(f, "entity lump", ents.fileofs, ents.filelen, raw))
 		{
 			s_state.entityRaw.assign((const char *)raw.data(), raw.size());
 			// Strip trailing null byte if present.
@@ -606,7 +616,7 @@ namespace BSPLumps
 		{
 			wl = hdr.LumpAt(LUMP_WORLDLIGHTS_HDR);
 		}
-		BSPFile::Read(f, wl.fileofs, wl.filelen, s_state.worldlights);
+		ReadLump(f, "worldlight lump", wl.fileofs, wl.filelen, s_state.worldlights);
 		if (wl.version == 0)
 		{
 			// v0 lacks shadow_cast_offset (88B). Widen with that field zeroed, as the engine does.
@@ -1252,10 +1262,10 @@ namespace BSPLumps
 			return false;
 		}
 		char buf[64];
-		float pitch = 0, yaw = 0, roll = 0;
+		QAngle pushdir(0.0f, 0.0f, 0.0f);
 		if (EntityKeyValue(idx, "pushdir", buf, sizeof(buf)) > 0)
 		{
-			std::sscanf(buf, "%f %f %f", &pitch, &yaw, &roll);
+			std::sscanf(buf, "%f %f %f", &pushdir.x, &pushdir.y, &pushdir.z);
 		}
 		float speed = 0.0f;
 		if (EntityKeyValue(idx, "speed", buf, sizeof(buf)) > 0)
@@ -1266,12 +1276,12 @@ namespace BSPLumps
 		{
 			speed = 100.0f;
 		}
-		const float d2r = 3.14159265358979323846f / 180.0f;
-		float sp = std::sin(pitch * d2r), cp = std::cos(pitch * d2r);
-		float sy = std::sin(yaw * d2r), cy = std::cos(yaw * d2r);
-		vel[0] = cp * cy * speed;
-		vel[1] = cp * sy * speed;
-		vel[2] = -sp * speed;
+		Vector dir;
+		AngleVectors(pushdir, &dir);
+		for (int k = 0; k < 3; ++k)
+		{
+			vel[k] = dir[k] * speed;
+		}
 		return true;
 	}
 
@@ -1289,7 +1299,7 @@ namespace BSPLumps
 	// LeafFaces
 	int LeafFaceTableCount()
 	{
-		return (int)G().leafFaces.size();
+		return (int)(G().lump[LUMP_LEAFFACES].size() / 2);
 	}
 
 	static const uint8_t *LeafPtr(int leafIdx)
@@ -1312,7 +1322,7 @@ namespace BSPLumps
 		}
 		int first = ReadU16(leaf, kLeaf_FirstLeafFace);
 		int n = (std::min)((int)ReadU16(leaf, kLeaf_NumLeafFaces), LeafFaceTableCount() - first);
-		list = n > 0 ? G().leafFaces.data() + first : nullptr;
+		list = n > 0 ? reinterpret_cast<const uint16_t *>(G().lump[LUMP_LEAFFACES].data()) + first : nullptr;
 		return (std::max)(n, 0);
 	}
 

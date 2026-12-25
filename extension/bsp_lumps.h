@@ -6,13 +6,13 @@
 #include <string>
 #include <vector>
 
-// BSP file lump readers: the current map's .bsp, parsed on first use.
+// BSP file lump readers: the current map's .bsp, read at map start.
 // Source: BSP file format (LUMP_*).
 namespace BSPLumps
 {
 
 	// Lifecycle
-	// Every accessor reads the current map's file, loaded on first use (one attempt per map). Clear drops it.
+	// Every accessor reads the current map's file, loading it if needed (one attempt per map). Clear drops it.
 	void Clear();
 	bool Loaded();
 	// True if the lumps held are mapname's.
