@@ -23,11 +23,11 @@ namespace BSPDisp
 
 	// Engine-first, disk fallback. Heights are BSPUtil::kNoHit without one, distances -1.
 	// The highest height at (x, y); outIdx: its displacement (-1 none), normal: that triangle's ((0, 0, 0) without one).
-	float HeightAt(float x, float y, int *outIdx = nullptr, float normal[3] = nullptr);
-	// Every height at (x, y).
+	float HeightAt(float x, float y, int &outIdx, float normal[3]);
+	// Every distinct height at (x, y).
 	void HeightAtMulti(float x, float y, std::vector<float> &out);
 	// Nearest displacement triangle within maxDist: its distance, displacement, normal and 3 world-space verts (zeros without one).
-	float NearestTri(const float pos[3], float maxDist, int *outIdx, float normal[3], float v0[3], float v1[3], float v2[3]);
+	float NearestTri(const float pos[3], float maxDist, int &outIdx, float normal[3], float v0[3], float v1[3], float v2[3]);
 	// The z of every triangle corner, of triangles reaching over the box in x and y, inside the box.
 	void VertexZsInBox(const float mins[3], const float maxs[3], std::vector<float> &out);
 

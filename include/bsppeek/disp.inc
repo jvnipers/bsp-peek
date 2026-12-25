@@ -24,7 +24,7 @@ stock bool   BSP_IsOnDisp(float x, float y)
     return BSP_DispHeightAt(x, y) != BSPP_NO_HEIGHT;
 }
 
-// Every Z at (x,y) (not just the highest). Useful for stacked disps (e.g., underground shell + ground surface).
+// Every distinct Z at (x,y) (not just the highest). Useful for stacked disps (e.g., underground shell + ground surface).
 native int   BSP_DispHeightAtMulti(float x, float y, float[] heights, int maxHeights);
 
 // Nearest displacement triangle to pos within maxDist (<= 0: no limit), as BSP_RtStaticPropNearestTri for props.

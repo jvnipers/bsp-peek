@@ -90,11 +90,8 @@ namespace BSPDisp
 
 		void ReadTreeAABB(const uint8_t *tree, float mn[3], float mx[3])
 		{
-			for (int k = 0; k < 3; ++k)
-			{
-				mn[k] = ReadF32(tree, OFF_TREE_MINS + 4 * k);
-				mx[k] = ReadF32(tree, OFF_TREE_MAXS + 4 * k);
-			}
+			BSPUtil::ReadFloat3(tree, OFF_TREE_MINS, mn);
+			BSPUtil::ReadFloat3(tree, OFF_TREE_MAXS, mx);
 		}
 
 		// fn(triRec, v0, v1, v2) for every triangle whose indices are in range.
@@ -385,14 +382,11 @@ namespace BSPDisp
 					   });
 		}
 
-		void Put(float *out, const Vec3 &v)
+		void Put(float out[3], const Vec3 &v)
 		{
-			if (out)
-			{
-				out[0] = v.x;
-				out[1] = v.y;
-				out[2] = v.z;
-			}
+			out[0] = v.x;
+			out[1] = v.y;
+			out[2] = v.z;
 		}
 	} // namespace
 
@@ -599,10 +593,10 @@ namespace BSPDisp
 	}
 
 	// API - Unified (engine-first, disk fallback)
-	float HeightAt(float x, float y, int *outIdx, float normal[3])
+	float HeightAt(float x, float y, int &outIdx, float normal[3])
 	{
 		float best = kNoHit;
-		int idx = -1;
+		outIdx = -1;
 		Vec3 n = {0.0f, 0.0f, 0.0f};
 		ForEachHeightAt(x, y,
 						[&](const Tri &t, float z)
@@ -610,14 +604,10 @@ namespace BSPDisp
 							if (z > best)
 							{
 								best = z;
-								idx = t.disp;
+								outIdx = t.disp;
 								n = NormalOf(t);
 							}
 						});
-		if (outIdx)
-		{
-			*outIdx = idx;
-		}
 		Put(normal, n);
 		return best;
 	}
@@ -625,10 +615,19 @@ namespace BSPDisp
 	void HeightAtMulti(float x, float y, std::vector<float> &out)
 	{
 		out.clear();
-		ForEachHeightAt(x, y, [&](const Tri &, float z) { out.push_back(z); });
+		// Triangles sharing an edge or corner at (x, y) repeat its height.
+		auto known = [&](float z) { return std::any_of(out.begin(), out.end(), [z](float o) { return std::fabs(o - z) < 0.01f; }); };
+		ForEachHeightAt(x, y,
+						[&](const Tri &, float z)
+						{
+							if (!known(z))
+							{
+								out.push_back(z);
+							}
+						});
 	}
 
-	float NearestTri(const float pos[3], float maxDist, int *outIdx, float normal[3], float v0[3], float v1[3], float v2[3])
+	float NearestTri(const float pos[3], float maxDist, int &outIdx, float normal[3], float v0[3], float v1[3], float v2[3])
 	{
 		const Vec3 p = {pos[0], pos[1], pos[2]};
 		const float mn[3] = {pos[0] - maxDist, pos[1] - maxDist, pos[2] - maxDist};
@@ -636,7 +635,7 @@ namespace BSPDisp
 		float bestSq = maxDist * maxDist;
 		bool found = false;
 		Vec3 bv[3] = {}, bn = {};
-		int idx = -1;
+		outIdx = -1;
 		ForEachTri(mn, mx,
 				   [&](const Tri &t)
 				   {
@@ -645,15 +644,11 @@ namespace BSPDisp
 					   {
 						   bestSq = dsq;
 						   found = true;
-						   idx = t.disp;
+						   outIdx = t.disp;
 						   std::copy(t.v, t.v + 3, bv);
 						   bn = NormalOf(t);
 					   }
 				   });
-		if (outIdx)
-		{
-			*outIdx = idx;
-		}
 		Put(normal, bn);
 		Put(v0, bv[0]);
 		Put(v1, bv[1]);

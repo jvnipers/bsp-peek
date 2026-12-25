@@ -11,7 +11,7 @@ cell_t N_DispHeightAt(IPluginContext *pCtx, const cell_t *params)
 	}
 	int idx = -1;
 	float normal[3];
-	float z = BSPDisp::HeightAt(x, y, &idx, normal);
+	float z = BSPDisp::HeightAt(x, y, idx, normal);
 	*Phys(pCtx, params[3]) = idx;
 	Float3ToCell(pCtx, params[4], normal);
 	return sp_ftoc(z);
@@ -25,7 +25,7 @@ cell_t N_DispNearestTri(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	int idx = -1;
-	float d = BSPDisp::NearestTri(pos, MaxDist(params[2]), &idx, normal, v0, v1, v2);
+	float d = BSPDisp::NearestTri(pos, MaxDist(params[2]), idx, normal, v0, v1, v2);
 	*Phys(pCtx, params[3]) = idx;
 	Float3ToCell(pCtx, params[4], normal);
 	Float3ToCell(pCtx, params[5], v0);
