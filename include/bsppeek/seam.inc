@@ -79,8 +79,8 @@ native int BSP_PixelwalkEnd(const float endPos[3], const float wallNorm[3], cons
 #define BSPP_EDGE_FLOATS    11
 
 // Points about every `spacing` units along the horizontal edges of wall faces where a seam can be, for map-wide seam tests,
-// from world brushes, the brushes of func_brush, func_wall, func_wall_toggle, func_button, func_breakable, func_door and
-// func_movelinear entities that are solid, displacements and props.
+// from world brushes, the brushes of func_brush, func_wall, func_wall_toggle, func_conveyor, func_button, func_rot_button, func_breakable,
+// func_door, func_door_rotating and func_movelinear entities that are solid, displacements and props.
 // "Flush" is measured with a small box, which meets a vphysics model where movement does:
 // - brushes: bottom edges unless a floor meets them; top edges unless a world brush's bottom edge is flush above at that height,
 //   which has the seam;

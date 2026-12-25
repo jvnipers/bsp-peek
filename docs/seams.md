@@ -80,7 +80,8 @@ Doors and breakables count as they stood when tested.
 Edges come from:
 
 - world brushes and displacements
-- `func_brush`, `func_wall`, `func_wall_toggle`, `func_button`, `func_breakable`, `func_door`, `func_movelinear`, if solid, where they stand at map start
+- `func_brush`, `func_wall`, `func_wall_toggle`, `func_conveyor`, `func_button`, `func_rot_button`, `func_breakable`, `func_door`, `func_door_rotating`,
+  `func_movelinear`, if solid, where they stand at map start
 - static props, `prop_dynamic` and `prop_dynamic_override`, at their scale
 
 Each point has bits that say what kind of edge it is, and so which tests it gets:

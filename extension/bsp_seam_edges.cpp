@@ -633,7 +633,8 @@ namespace BSPSeam
 		// Brush entities that stay put, or stay put until used, broken or touched.
 		std::vector<int32_t> BrushEntities()
 		{
-			return SolidEntities({"func_brush", "func_wall", "func_wall_toggle", "func_button", "func_breakable", "func_door", "func_movelinear"});
+			return SolidEntities({"func_brush", "func_wall", "func_wall_toggle", "func_conveyor", "func_button", "func_rot_button", "func_breakable",
+								  "func_door", "func_door_rotating", "func_movelinear"});
 		}
 
 		void EdgeBuilder::StartEntity(ICollideable *c)

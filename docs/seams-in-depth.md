@@ -116,9 +116,10 @@ a floor 1u into the wall or 1u out. A prop's face gives none.
 
 `BSP_WallEdgePoints` lists points about every `spacing` units along the horizontal edges of wall faces, where a seam can be.
 They come from world brushes (a box brush's from its bounds, which CS:GO keeps for it in place of sides), from the brushes
-of solid `func_brush`, `func_wall`, `func_wall_toggle`, `func_button`, `func_breakable`, `func_door` and `func_movelinear`
-entities where each is at map start (the points aren't rebuilt when one moves, toggles or breaks), from displacements, and
-from the collision meshes of static props, `prop_dynamic` and `prop_dynamic_override` at the prop's scale.
+of solid `func_brush`, `func_wall`, `func_wall_toggle`, `func_conveyor`, `func_button`, `func_rot_button`, `func_breakable`,
+`func_door`, `func_door_rotating` and `func_movelinear` entities where each is at map start (the points aren't rebuilt when
+one moves, toggles or breaks), from displacements, and from the collision meshes of static props, `prop_dynamic` and
+`prop_dynamic_override` at the prop's scale.
 
 | Edge                                                    | Listed                                                                                                                                                                                                                                                                                                                                       |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
