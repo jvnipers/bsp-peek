@@ -8,9 +8,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <unordered_map>
 #include <vector>
 
 using BSPUtil::ReadF32;
+using BSPUtil::ReadFloat3;
 using BSPUtil::ReadI16;
 using BSPUtil::ReadI32;
 using BSPUtil::ReadPtr;
@@ -111,13 +113,13 @@ namespace BSPData
 	static int OFF_CMODEL_HEADNODE = -1;
 	static int SZ_CMODEL = -1;
 
-	// Cache state (brush AABB + leaf AABB)
 	// A table count outside 0..this means g_BSPData is garbage (CS:GO's largest map limit is 65536): read as 0, so nothing sizes
 	// an allocation from it.
 	constexpr int kMaxCount = 1 << 20;
 	// MAX_MAP_CLUSTERS: past it the vis blob is garbage.
 	constexpr int kMaxClusters = 65536;
 
+	// Cache state (brush AABB + leaf AABB)
 	struct BrushCacheEntry
 	{
 		float mins[3];
@@ -141,6 +143,8 @@ namespace BSPData
 	static std::vector<LeafCacheEntry> g_nodeCache;
 
 	static bool g_leafCacheBuilt = false; // gates both leaf + node caches
+
+	static std::unordered_map<int, std::vector<int>> g_modelBrushes;
 
 	// brush index -> its cboxbrush_t index (-1 if not a box brush).
 	// Lets the plane-accurate accessors fall back to the box AABB for box-optimized brushes,
@@ -171,7 +175,7 @@ namespace BSPData
 		void *addr = nullptr;
 		if (!gameconf->GetAddress("g_BSPData", &addr) || addr == nullptr)
 		{
-			snprintf(error, maxlen, "gamedata Address 'g_BSPData' did not resolve.");
+			std::snprintf(error, maxlen, "gamedata Address 'g_BSPData' did not resolve.");
 			return false;
 		}
 		g_pBSPData = reinterpret_cast<uint8_t *>(addr);
@@ -265,6 +269,7 @@ namespace BSPData
 		g_leafCache.clear();
 		g_nodeCache.clear();
 		g_leafCacheBuilt = false;
+		g_modelBrushes.clear();
 		g_brushToBoxIdx.clear();
 		g_boxToBrushIdx.clear();
 		g_boxBrushAuthBuiltFor = -1;
@@ -291,9 +296,7 @@ namespace BSPData
 	// Read a cplane_t's normal + dist from its resolved pointer.
 	static void ReadPlane(const uint8_t *plane, float normal[3], float &dist)
 	{
-		normal[0] = ReadF32(plane, OFF_CPLANE_NORMAL + 0);
-		normal[1] = ReadF32(plane, OFF_CPLANE_NORMAL + 4);
-		normal[2] = ReadF32(plane, OFF_CPLANE_NORMAL + 8);
+		ReadFloat3(plane, OFF_CPLANE_NORMAL, normal);
 		dist = ReadF32(plane, OFF_CPLANE_DIST);
 	}
 
@@ -746,10 +749,6 @@ namespace BSPData
 		return (int)UsableSides(b);
 	}
 
-	// Raw cbrush_t header, UNCLAMPED. Diagnostic for brushes that read as sideless.
-	// rawNumSides == 0xFFFF (65535) marks a CSGO box-optimized brush (real solid in the cboxbrush_t table).
-	// A small count whose firstSide+count overruns BrushSideTableCount() means the cbrush offsets are wrong for this map.
-	// Returns false if brushIdx invalid.
 	bool BrushRaw(int brushIdx, int &rawNumSides, int &firstSide, int &contents)
 	{
 		const uint8_t *b = BrushPtr(brushIdx);
@@ -868,13 +867,19 @@ namespace BSPData
 		return LeafRun(leafIdx, OFF_CLEAF_DISPLISTSTART, OFF_CLEAF_DISPCOUNT, OFF_MAP_DISPLIST, OFF_NUMDISPLIST, list);
 	}
 
-	void ModelBrushes(int model, std::vector<int> &out)
+	const std::vector<int> &ModelBrushes(int model)
 	{
-		out.clear();
+		static const std::vector<int> none;
 		const uint8_t *m = CModelPtr(model);
 		if (!m)
 		{
-			return;
+			return none;
+		}
+		auto [entry, added] = g_modelBrushes.try_emplace(model);
+		std::vector<int> &out = entry->second;
+		if (!added)
+		{
+			return out;
 		}
 		std::vector<char> seen((size_t)BrushCount()), nodeSeen((size_t)NodeCount());
 		std::vector<int> stack = {ReadI32(m, OFF_CMODEL_HEADNODE)};
@@ -908,6 +913,7 @@ namespace BSPData
 				stack.push_back(r);
 			}
 		}
+		return out;
 	}
 
 	int LeafContents(int leafIdx)
@@ -963,8 +969,8 @@ namespace BSPData
 		{
 			return false;
 		}
-		memcpy(mins, cache[idx].mins, 12);
-		memcpy(maxs, cache[idx].maxs, 12);
+		std::memcpy(mins, cache[idx].mins, 12);
+		std::memcpy(maxs, cache[idx].maxs, 12);
 		return true;
 	}
 
@@ -1033,12 +1039,8 @@ namespace BSPData
 		{
 			return false;
 		}
-		mins[0] = ReadF32(m, OFF_CMODEL_MINS + 0);
-		mins[1] = ReadF32(m, OFF_CMODEL_MINS + 4);
-		mins[2] = ReadF32(m, OFF_CMODEL_MINS + 8);
-		maxs[0] = ReadF32(m, OFF_CMODEL_MAXS + 0);
-		maxs[1] = ReadF32(m, OFF_CMODEL_MAXS + 4);
-		maxs[2] = ReadF32(m, OFF_CMODEL_MAXS + 8);
+		ReadFloat3(m, OFF_CMODEL_MINS, mins);
+		ReadFloat3(m, OFF_CMODEL_MAXS, maxs);
 		return true;
 	}
 
@@ -1049,9 +1051,7 @@ namespace BSPData
 		{
 			return false;
 		}
-		origin[0] = ReadF32(m, OFF_CMODEL_ORIGIN + 0);
-		origin[1] = ReadF32(m, OFF_CMODEL_ORIGIN + 4);
-		origin[2] = ReadF32(m, OFF_CMODEL_ORIGIN + 8);
+		ReadFloat3(m, OFF_CMODEL_ORIGIN, origin);
 		return true;
 	}
 
@@ -1078,12 +1078,8 @@ namespace BSPData
 		{
 			return false;
 		}
-		mins[0] = ReadF32(b, OFF_CBOXBRUSH_MINS + 0);
-		mins[1] = ReadF32(b, OFF_CBOXBRUSH_MINS + 4);
-		mins[2] = ReadF32(b, OFF_CBOXBRUSH_MINS + 8);
-		maxs[0] = ReadF32(b, OFF_CBOXBRUSH_MAXS + 0);
-		maxs[1] = ReadF32(b, OFF_CBOXBRUSH_MAXS + 4);
-		maxs[2] = ReadF32(b, OFF_CBOXBRUSH_MAXS + 8);
+		ReadFloat3(b, OFF_CBOXBRUSH_MINS, mins);
+		ReadFloat3(b, OFF_CBOXBRUSH_MAXS, maxs);
 		return true;
 	}
 
@@ -1166,61 +1162,58 @@ namespace BSPData
 	}
 
 	// Exact brush geometry / collision (plane-accurate)
-	namespace
+	static float DotV(const float a[3], const float b[3])
 	{
-		inline float DotV(const float a[3], const float b[3])
-		{
-			return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-		}
+		return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+	}
 
-		inline double DotD(const double a[3], const double b[3])
-		{
-			return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-		}
+	static double DotD(const double a[3], const double b[3])
+	{
+		return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+	}
 
-		inline void CrossD(const double a[3], const double b[3], double o[3])
-		{
-			o[0] = a[1] * b[2] - a[2] * b[1];
-			o[1] = a[2] * b[0] - a[0] * b[2];
-			o[2] = a[0] * b[1] - a[1] * b[0];
-		}
+	static void CrossD(const double a[3], const double b[3], double o[3])
+	{
+		o[0] = a[1] * b[2] - a[2] * b[1];
+		o[1] = a[2] * b[0] - a[0] * b[2];
+		o[2] = a[0] * b[1] - a[1] * b[0];
+	}
 
-		inline void NormD(double a[3])
+	static void NormD(double a[3])
+	{
+		double l = std::sqrt(DotD(a, a));
+		if (l > 1e-12)
 		{
-			double l = std::sqrt(DotD(a, a));
-			if (l > 1e-12)
-			{
-				a[0] /= l;
-				a[1] /= l;
-				a[2] /= l;
-			}
+			a[0] /= l;
+			a[1] /= l;
+			a[2] /= l;
 		}
+	}
 
-		// Resolve a brush's side count / first side + header pointer. nullptr if invalid.
-		const uint8_t *BrushSides(int brushIdx, uint16_t &numsides, uint16_t &first)
+	// Resolve a brush's side count / first side + header pointer. nullptr if invalid.
+	static const uint8_t *BrushSides(int brushIdx, uint16_t &numsides, uint16_t &first)
+	{
+		const uint8_t *b = BrushPtr(brushIdx);
+		if (!b)
 		{
-			const uint8_t *b = BrushPtr(brushIdx);
-			if (!b)
-			{
-				return nullptr;
-			}
-			numsides = UsableSides(b);
-			first = ReadU16(b, OFF_CBRUSH_FIRSTBRUSHSIDE);
-			return b;
+			return nullptr;
 		}
+		numsides = UsableSides(b);
+		first = ReadU16(b, OFF_CBRUSH_FIRSTBRUSHSIDE);
+		return b;
+	}
 
-		// Read side k's plane normal+dist (k is brush-relative). false if unresolved.
-		bool SidePlane(uint16_t first, int k, float n[3], float &d)
+	// Read side k's plane normal+dist (k is brush-relative). false if unresolved.
+	static bool SidePlane(uint16_t first, int k, float n[3], float &d)
+	{
+		const uint8_t *plane = PlaneOf(BrushSidePtr((int)first + k));
+		if (!plane)
 		{
-			const uint8_t *plane = PlaneOf(BrushSidePtr((int)first + k));
-			if (!plane)
-			{
-				return false;
-			}
-			ReadPlane(plane, n, d);
-			return true;
+			return false;
 		}
-	} // namespace
+		ReadPlane(plane, n, d);
+		return true;
+	}
 
 	bool PointInBrush(int brushIdx, const float pos[3])
 	{
@@ -1621,6 +1614,8 @@ namespace BSPData
 	{
 		std::vector<BrushCacheEntry> &out = g_brushCache;
 		int n = BrushCount();
+		// Lists built for another brush count could index past n.
+		g_modelBrushes.clear();
 		out.assign(n, BrushCacheEntry {});
 		for (int i = 0; i < n; ++i)
 		{
@@ -1629,9 +1624,7 @@ namespace BSPData
 			e.contents = e.valid ? BrushContents(i) : 0;
 			e.world = false;
 		}
-		std::vector<int> world;
-		ModelBrushes(0, world);
-		for (int b : world)
+		for (int b : ModelBrushes(0))
 		{
 			out[b].world = true;
 		}
@@ -1685,8 +1678,8 @@ namespace BSPData
 		stack.reserve(64);
 		Frame root;
 		root.node = rootNode;
-		memcpy(root.mins, world_mins, 12);
-		memcpy(root.maxs, world_maxs, 12);
+		std::memcpy(root.mins, world_mins, 12);
+		std::memcpy(root.maxs, world_maxs, 12);
 		stack.push_back(root);
 
 		while (!stack.empty())
@@ -1700,8 +1693,8 @@ namespace BSPData
 				if (leafIdx >= 0 && leafIdx < nleaf)
 				{
 					LeafCacheEntry &le = g_leafCache[leafIdx];
-					memcpy(le.mins, f.mins, 12);
-					memcpy(le.maxs, f.maxs, 12);
+					std::memcpy(le.mins, f.mins, 12);
+					std::memcpy(le.maxs, f.maxs, 12);
 					le.valid = true;
 				}
 				continue;
@@ -1714,8 +1707,8 @@ namespace BSPData
 
 			// Record this node's AABB (the parent-propagated box at this split).
 			LeafCacheEntry &ne = g_nodeCache[f.node];
-			memcpy(ne.mins, f.mins, 12);
-			memcpy(ne.maxs, f.maxs, 12);
+			std::memcpy(ne.mins, f.mins, 12);
+			std::memcpy(ne.maxs, f.maxs, 12);
 			ne.valid = true;
 
 			float normal[3], dist;

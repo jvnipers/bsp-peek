@@ -11,6 +11,8 @@ namespace collide
 	constexpr float DIST_EPSILON = 0.03125f;
 	// sv_stepsize's default: the seam tests and BSP_SeamOrder assume it.
 	constexpr float STEP_SIZE = 18.0f;
+	// The player's hull.
+	constexpr float HULL_HALF = 16.0f, HULL_STANDING = 72.0f, HULL_DUCKED = 54.0f;
 	// sqrt(3) * sv_maxvelocity's 3500: sv_maxvelocity clamps per axis, so the fastest a player moves.
 	constexpr float SPEED_MAX = 6062.0f;
 

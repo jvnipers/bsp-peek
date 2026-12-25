@@ -12,7 +12,7 @@ namespace BSPSeam
 		// CategorizePosition leaves friction 0.25 after a rise of 140 u/s or less, and the last tick moved at vz + halfG.
 		float AirScale(const MoveTrace &mt, float vz, float halfG)
 		{
-			return (mt.maxs.z < 72.0f ? 0.34f : 1.0f) * ((vz + halfG > 0.0f && vz + halfG <= 140.0f) ? 0.25f : 1.0f);
+			return (mt.maxs.z < collide::HULL_STANDING ? 0.34f : 1.0f) * ((vz + halfG > 0.0f && vz + halfG <= 140.0f) ? 0.25f : 1.0f);
 		}
 
 		// ClipVelocity (server.so 0x7081C0), overbounce 1.
@@ -138,7 +138,7 @@ namespace BSPSeam
 		// gokz-momsurffix's IsValidMovementTrace: plane.type as the plugin reads it, though it doesn't follow the normal on box brushes.
 		bool SurfFixValid(MoveTrace &mt, const CGameTrace &pm, const Vector &n)
 		{
-			if (pm.allsolid || pm.startsolid || (std::fabs(pm.fraction) <= FLT_EPSILON && pm.plane.type >= PLANE_Z && n.z < 0.7f) || !InUnit(n))
+			if (pm.allsolid || pm.startsolid || (std::fabs(pm.fraction) <= FLT_EPSILON && pm.plane.type >= PLANE_Z && n.z < kFloorZ) || !InUnit(n))
 			{
 				return false;
 			}

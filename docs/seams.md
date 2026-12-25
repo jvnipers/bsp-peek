@@ -101,4 +101,5 @@ Each point has bits that say what kind of edge it is, and so which tests it gets
 [In depth](seams-in-depth.md) has every test step by step, and the rules for which edges are listed.
 
 The natives are in [`natives/seam.cpp`](../extension/natives/seam.cpp), the tests in [`bsp_seam.cpp`](../extension/bsp_seam.cpp),
+the heights and brush pairs in [`bsp_seam_brushes.cpp`](../extension/bsp_seam_brushes.cpp),
 the edges in [`bsp_seam_edges.cpp`](../extension/bsp_seam_edges.cpp) and the passes in [`bsp_overlay.cpp`](../extension/bsp_overlay.cpp).

@@ -7,16 +7,37 @@
 
 #include "gametrace.h"
 
+#include <cmath>
+
 // Player movement as the seam tests run it: its traces and its air move.
 namespace BSPSeam
 {
+	// Standable ground's least normal z.
+	constexpr float kFloorZ = 0.7f;
+
+	inline Vector HullMins()
+	{
+		return Vector(-collide::HULL_HALF, -collide::HULL_HALF, 0.0f);
+	}
+
+	inline Vector HullMaxs(float height = collide::HULL_STANDING)
+	{
+		return Vector(collide::HULL_HALF, collide::HULL_HALF, height);
+	}
+
+	// n: flat and unit.
+	inline float HullReach(const float n[2])
+	{
+		return collide::HULL_HALF * (std::fabs(n[0]) + std::fabs(n[1]));
+	}
+
 	// Owns its trace list (null if the engine gave none). The standing hull until Hull(true).
 	struct MoveTrace
 	{
 		IEngineTrace *et;
 		ITraceListData *list;
 		MovementFilter filter;
-		Vector mins {-16.0f, -16.0f, 0.0f}, maxs {16.0f, 16.0f, 72.0f};
+		Vector mins = HullMins(), maxs = HullMaxs();
 		// gokz-momsurffix replaces TryPlayerMove (AirMove).
 		bool surfFix;
 
@@ -38,7 +59,7 @@ namespace BSPSeam
 
 		void Hull(bool ducked)
 		{
-			maxs.z = ducked ? 54.0f : 72.0f;
+			maxs.z = ducked ? collide::HULL_DUCKED : collide::HULL_STANDING;
 		}
 
 		// boxMins, boxMaxs: another box than the hull's.
@@ -57,6 +78,13 @@ namespace BSPSeam
 			{
 				et->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
 			}
+		}
+
+		void RunUnlisted(const Vector &from, const Vector &to, CGameTrace &tr)
+		{
+			Ray_t ray;
+			ray.Init(from, to, mins, maxs);
+			et->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
 		}
 
 		// The list movement sets up for a tick from origin at vel (MovementListBox).
@@ -85,7 +113,7 @@ namespace BSPSeam
 	// CategorizePosition's ground.
 	inline bool IsFloor(const CGameTrace &tr)
 	{
-		return !tr.startsolid && tr.fraction < 1.0f && tr.plane.normal.z >= 0.7f;
+		return !tr.startsolid && tr.fraction < 1.0f && tr.plane.normal.z >= kFloorZ;
 	}
 
 	// The push into the wall AirAccelerate adds this tick: 30 u/s at most, the hull's step at a time.

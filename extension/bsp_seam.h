@@ -1,6 +1,8 @@
 #ifndef _INCLUDE_BSPPEEK_BSP_SEAM_H_
 #define _INCLUDE_BSPPEEK_BSP_SEAM_H_
 
+#include "bsp_crc.h"
+
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -131,13 +133,17 @@ namespace BSPSeam
 		}
 
 		void Add(const EdgePoint &point);
-		uint32_t Crc() const;
+
+		uint32_t Crc() const
+		{
+			return m_crc.Value();
+		}
 
 	private:
 		static constexpr int kChunk = 4096;
 		std::vector<std::unique_ptr<EdgePoint[]>> m_chunks;
 		int m_count = 0;
-		uint32_t m_crc = 0xFFFFFFFF; // CRC32_Init's
+		BSPUtil::Crc m_crc;
 	};
 
 	// Edges of world brushes, static brush entities, displacements and props (bsppeek/seam.inc has which).

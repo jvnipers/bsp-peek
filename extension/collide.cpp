@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
+#include <utility>
 
 // MinSS/MaxSS and the compares keep the instructions' operand order and branch sense: they decide -0.0 and NaN.
 namespace collide
@@ -388,8 +389,8 @@ namespace collide
 	void MovementListBox(const float origin[3], const float velocity[3], float maxspeed, float frametime, float stepsize, float boxMins[3],
 						 float boxMaxs[3])
 	{
-		static const float hullMins[3] = {-16.0f, -16.0f, 0.0f};
-		static const float hullMaxs[3] = {16.0f, 16.0f, 72.0f};
+		static const float hullMins[3] = {-HULL_HALF, -HULL_HALF, 0.0f};
+		static const float hullMaxs[3] = {HULL_HALF, HULL_HALF, HULL_STANDING};
 		float speed = std::sqrt(velocity[2] * velocity[2] + (velocity[1] * velocity[1] + velocity[0] * velocity[0]));
 		float radius = (speed + maxspeed) * frametime + 1.0f;
 		float radiusZ = radius + stepsize;

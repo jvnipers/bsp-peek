@@ -123,8 +123,8 @@ namespace BSPData
 	int LeafBrushes(int leafIdx, const uint16_t *&list);
 	// The displacements (engine tree indices) touching a leaf, the engine's map_dispList run. -1 for an invalid leaf.
 	int LeafDisps(int leafIdx, const uint16_t *&list);
-	// Brushes of brush model `model` (0 the world), each once.
-	void ModelBrushes(int model, std::vector<int> &out);
+	// Brushes of brush model `model` (0 the world), each once. Cached.
+	const std::vector<int> &ModelBrushes(int model);
 	// Contents flags (CONTENTS_SOLID etc) at cleaf_t+0. 0 if invalid.
 	int LeafContents(int leafIdx);
 	// PVS cluster index at cleaf_t+4 (short). -1 if invalid.

@@ -1,5 +1,5 @@
 #include "bsp_seam.h"
-#include "bsp_seam_filter.h"
+#include "bsp_seam_move.h"
 #include "bsp_data.h"
 #include "bsp_disp.h"
 #include "bsp_props.h"
@@ -17,7 +17,6 @@
 #include "gametrace.h"
 #include "iservernetworkable.h"
 #include "iserverunknown.h"
-#include "tier1/checksum_crc.h"
 
 #include <algorithm>
 #include <array>
@@ -37,6 +36,20 @@ namespace BSPSeam
 {
 	namespace
 	{
+		// A wall face's normal z and a row's or prop side's slope, at most.
+		constexpr float kWallZ = 0.3f;
+		constexpr float kMaxSlope = 0.3f;
+
+		bool IsWall(float normalZ)
+		{
+			return std::fabs(normalZ) <= kWallZ;
+		}
+
+		bool IsRamp(float normalZ)
+		{
+			return normalZ > kWallZ && normalZ < kFloorZ;
+		}
+
 		// Finished builds by spacing, for the map.
 		std::map<float, EdgePoints> s_edgePoints;
 		// Spacings asked for while another's build runs, built next in turn.
@@ -266,12 +279,12 @@ namespace BSPSeam
 		// can still meet something that holds it (the plane starting again higher up, an overhang), as a pixelsurf's wall.
 		bool Resumes(IEngineTrace *et, const WallEdge &e, const float p[3], float ez)
 		{
-			float reach = 16.0f * (std::fabs(e.fn[0]) + std::fabs(e.fn[1]));
+			float reach = HullReach(e.fn);
 			Vector from(p[0] + e.fn[0] * (reach + 1.0f), p[1] + e.fn[1] * (reach + 1.0f), ez + 0.1f);
 			// On to 0.5u past the plane: a face on it stops the hull 1/32u short.
 			Vector to(p[0] + e.fn[0] * (reach - 0.5f), p[1] + e.fn[1] * (reach - 0.5f), ez + 0.1f);
 			Ray_t hull;
-			hull.Init(from, to, Vector(-16.0f, -16.0f, 0.0f), Vector(16.0f, 16.0f, 72.0f));
+			hull.Init(from, to, HullMins(), HullMaxs());
 			MovementFilter movement;
 			CGameTrace th;
 			et->TraceRay(hull, MASK_PLAYERSOLID, &movement, &th);
@@ -513,8 +526,8 @@ namespace BSPSeam
 				}
 				float len = std::sqrt(n.x * n.x + n.y * n.y);
 				// A ramp: only its top edge, where a wall rising from it gives a pixelwalk.
-				bool ramp = n.z > 0.3f && n.z < 0.7f;
-				if ((std::fabs(n.z) > 0.3f && !ramp) || len < 0.5f)
+				bool ramp = IsRamp(n.z);
+				if ((!IsWall(n.z) && !ramp) || len < 0.5f)
 				{
 					continue;
 				}
@@ -634,7 +647,7 @@ namespace BSPSeam
 			{
 				return;
 			}
-			BSPData::ModelBrushes(model, m_brushes);
+			m_brushes = BSPData::ModelBrushes(model);
 			// Taken from the back.
 			std::reverse(m_brushes.begin(), m_brushes.end());
 			m_edge = m_edges.size();
@@ -720,8 +733,8 @@ namespace BSPSeam
 			{
 				const float *n = &tris[12 * t + 9];
 				float len = std::sqrt(n[0] * n[0] + n[1] * n[1]);
-				bool ramp = n[2] > 0.3f && n[2] < 0.7f, floor = n[2] >= 0.7f;
-				if (!floor && ((std::fabs(n[2]) > 0.3f && !ramp) || len < 0.5f))
+				bool ramp = IsRamp(n[2]), floor = n[2] >= kFloorZ;
+				if (!floor && ((!IsWall(n[2]) && !ramp) || len < 0.5f))
 				{
 					continue;
 				}
@@ -741,39 +754,38 @@ namespace BSPSeam
 							continue;
 						}
 					}
+					// levelZ: the edge's height when it's level.
+					auto addRow = [&](float levelZ, unsigned kind)
+					{
+						float hl = std::hypot(c[0] - a[0], c[1] - a[1]);
+						if (hl < 0.001f || std::fabs(c[2] - a[2]) > kMaxSlope * hl)
+						{
+							return;
+						}
+						const float fn[2] = {n[0] / len, n[1] / len};
+						bool level = std::fabs(a[2] - c[2]) <= 0.01f;
+						AddEdge(a, c, level ? levelZ : a[2], fn, n[2] / len, kind, level ? 0.0f : (c[2] - a[2]) / hl);
+						if (!diagonal)
+						{
+							rows[{a[0], a[1], a[2]}].push_back({c[0], c[1], c[2]});
+							rows[{c[0], c[1], c[2]}].push_back({a[0], a[1], a[2]});
+							rowFace[{a[0], a[1], a[2]}] = rowFace[{c[0], c[1], c[2]}] = {fn[0], fn[1], n[2] / len};
+						}
+					};
 					if (!floor && u == 2)
 					{
 						// A row inside the wall, its third corner under it: leaning back, a ramp's top; else a bottom edge.
-						float hl = std::hypot(c[0] - a[0], c[1] - a[1]);
-						if (hl >= 0.001f && std::fabs(c[2] - a[2]) <= 0.3f * hl && o[2] < (std::min)(a[2], c[2]) - 0.01f)
+						if (o[2] < (std::min)(a[2], c[2]) - 0.01f)
 						{
-							const float fn[2] = {n[0] / len, n[1] / len};
 							bool back = n[2] > 0.001f * len;
-							bool level = std::fabs(a[2] - c[2]) <= 0.01f;
-							AddEdge(a, c, level ? (std::max)(a[2], c[2]) : a[2], fn, n[2] / len, (back ? EK_TOP | EK_RAMP : 0u) | EK_ROW,
-									level ? 0.0f : (c[2] - a[2]) / hl);
-							if (!diagonal)
-							{
-								rows[{a[0], a[1], a[2]}].push_back({c[0], c[1], c[2]});
-								rows[{c[0], c[1], c[2]}].push_back({a[0], a[1], a[2]});
-								rowFace[{a[0], a[1], a[2]}] = rowFace[{c[0], c[1], c[2]}] = {fn[0], fn[1], n[2] / len};
-							}
+							addRow((std::max)(a[2], c[2]), (back ? EK_TOP | EK_RAMP : 0u) | EK_ROW);
 						}
 						continue;
 					}
 					if (!floor && !ramp && u == 1 && o[2] > (std::max)(a[2], c[2]) + 0.01f)
 					{
 						// The sheet's bottom border: a head meets a thin sheet's underside.
-						float hl = std::hypot(c[0] - a[0], c[1] - a[1]);
-						if (hl >= 0.001f && std::fabs(c[2] - a[2]) <= 0.3f * hl)
-						{
-							const float fn[2] = {n[0] / len, n[1] / len};
-							bool level = std::fabs(a[2] - c[2]) <= 0.01f;
-							AddEdge(a, c, level ? (std::min)(a[2], c[2]) : a[2], fn, n[2] / len, 0u, level ? 0.0f : (c[2] - a[2]) / hl);
-							rows[{a[0], a[1], a[2]}].push_back({c[0], c[1], c[2]});
-							rows[{c[0], c[1], c[2]}].push_back({a[0], a[1], a[2]});
-							rowFace[{a[0], a[1], a[2]}] = rowFace[{c[0], c[1], c[2]}] = {fn[0], fn[1], n[2] / len};
-						}
+						addRow((std::min)(a[2], c[2]), 0u);
 						continue;
 					}
 					if (std::fabs(a[2] - c[2]) > 0.01f || (!floor && o[2] > a[2] - 0.01f) || u != 1)
@@ -846,31 +858,21 @@ namespace BSPSeam
 				return;
 			}
 			// Across, over or under the edge, out by the sheet's lean over a hull's height (an overhang from behind).
-			float reach = 16.0f * (std::fabs(e.fn[0]) + std::fabs(e.fn[1])) + 1.0f + std::fabs(e.lean) * 72.0f;
-			bool fits = false;
-			for (float z : {e.z - 36.0f, e.z + 0.1f, e.z - 72.1f})
+			float reach = HullReach(e.fn) + 1.0f + std::fabs(e.lean) * collide::HULL_STANDING;
+			auto clearAt = [&](float back, float z, const Vector &mins, const Vector &maxs)
 			{
-				Vector behind((e.a[0] + e.c[0]) * 0.5f - e.fn[0] * reach, (e.a[1] + e.c[1]) * 0.5f - e.fn[1] * reach, z);
-				Ray_t hull;
-				hull.Init(behind, behind, Vector(-16.0f, -16.0f, 0.0f), Vector(16.0f, 16.0f, 72.0f));
+				Vector at((e.a[0] + e.c[0]) * 0.5f - e.fn[0] * back, (e.a[1] + e.c[1]) * 0.5f - e.fn[1] * back, z);
+				Ray_t ray;
+				ray.Init(at, at, mins, maxs);
 				MovementFilter movement;
 				CGameTrace tr;
-				m_et->TraceRay(hull, MASK_PLAYERSOLID, &movement, &tr);
-				fits = fits || !tr.startsolid;
-			}
+				m_et->TraceRay(ray, MASK_PLAYERSOLID, &movement, &tr);
+				return !tr.startsolid;
+			};
+			auto fits = [&](float z) { return clearAt(reach, z, HullMins(), HullMaxs()); };
 			// Open just behind the edge too: a sheet laid on a wall that ends there has the wall's edge.
-			bool open = false;
-			for (float z : {e.z + 0.5f, e.z - 0.5f})
-			{
-				Vector at((e.a[0] + e.c[0]) * 0.5f - e.fn[0], (e.a[1] + e.c[1]) * 0.5f - e.fn[1], z);
-				Ray_t point;
-				point.Init(at, at);
-				MovementFilter movement;
-				CGameTrace tr;
-				m_et->TraceRay(point, MASK_PLAYERSOLID, &movement, &tr);
-				open = open || !tr.startsolid;
-			}
-			if (!fits || !open)
+			auto open = [&](float z) { return clearAt(1.0f, z, vec3_origin, vec3_origin); };
+			if (!(fits(e.z - 36.0f) || fits(e.z + 0.1f) || fits(e.z - 72.1f)) || !(open(e.z + 0.5f) || open(e.z - 0.5f)))
 			{
 				return;
 			}
@@ -901,7 +903,7 @@ namespace BSPSeam
 				CGameTrace tr;
 				m_et->TraceRay(ray, MASK_PLAYERSOLID, &movement, &tr);
 				float wl = std::hypot(tr.plane.normal.x, tr.plane.normal.y);
-				if (tr.startsolid || tr.fraction >= 1.0f || std::fabs(tr.plane.normal.z) > 0.3f || wl < 0.5f)
+				if (tr.startsolid || tr.fraction >= 1.0f || !IsWall(tr.plane.normal.z) || wl < 0.5f)
 				{
 					continue;
 				}
@@ -914,7 +916,7 @@ namespace BSPSeam
 				}
 				t[0] /= tl;
 				t[1] /= tl;
-				float reach = 16.0f * (std::fabs(t[0]) + std::fabs(t[1]));
+				float reach = HullReach(t);
 				float at = s0 + sgn * tr.fraction * (span + 2.0f);
 				const float p[2] = {tr.endpos.x + t[0] * reach, tr.endpos.y + t[1] * reach};
 				const float a[2] = {p[0] - t[0], p[1] - t[1]}, c[2] = {p[0] + t[0], p[1] + t[1]};
@@ -961,7 +963,7 @@ namespace BSPSeam
 			{
 				const Vector &n = normal[t];
 				float len = std::sqrt(n.x * n.x + n.y * n.y);
-				if (std::fabs(n.z) >= 0.7f || len < 0.5f)
+				if (std::fabs(n.z) >= kFloorZ || len < 0.5f)
 				{
 					continue;
 				}
@@ -972,7 +974,7 @@ namespace BSPSeam
 					float hl = std::hypot(b[0] - a[0], b[1] - a[1]);
 					bool level = std::fabs(a[2] - b[2]) <= 0.01f;
 					bool bottom = o[2] > (std::max)(a[2], b[2]) + 0.01f;
-					if ((!level && (hl < 0.001f || std::fabs(b[2] - a[2]) > 0.3f * hl)) || (!bottom && o[2] > (std::min)(a[2], b[2]) - 0.01f))
+					if ((!level && (hl < 0.001f || std::fabs(b[2] - a[2]) > kMaxSlope * hl)) || (!bottom && o[2] > (std::min)(a[2], b[2]) - 0.01f))
 					{
 						continue;
 					}
@@ -1006,11 +1008,11 @@ namespace BSPSeam
 							break;
 						}
 					}
-					bool ramp = n.z * side > 0.3f;
+					bool ramp = IsRamp(n.z * side);
 					const float fn[2] = {n.x / len * side, n.y / len * side};
 					if (bottom)
 					{
-						if (side != 0.0f && std::fabs(n.z) <= 0.3f)
+						if (side != 0.0f && IsWall(n.z))
 						{
 							AddEdge(a, b, z, fn, n.z / len * side, EK_PROP, slope);
 						}
@@ -1018,12 +1020,12 @@ namespace BSPSeam
 					else if (split)
 					{
 						// A row inside the face, between coplanar triangles: a seam with the face going on above and below.
-						if (side != 0.0f && std::fabs(n.z) <= 0.3f)
+						if (side != 0.0f && IsWall(n.z))
 						{
 							AddEdge(a, b, z, fn, n.z / len * side, EK_PROP | EK_ROW, slope);
 						}
 					}
-					else if (side != 0.0f && (ramp || std::fabs(n.z) <= 0.3f))
+					else if (side != 0.0f && (ramp || IsWall(n.z)))
 					{
 						AddEdge(a, b, z, fn, n.z / len * side, EK_TOP | EK_PROP | (ramp ? EK_RAMP : 0u), slope);
 					}
@@ -1243,7 +1245,7 @@ namespace BSPSeam
 			switch (m_phase)
 			{
 				case LIST_WORLD:
-					BSPData::ModelBrushes(0, m_world);
+					m_world = BSPData::ModelBrushes(0);
 					break;
 				case WORLD:
 					if (m_next < (int)m_world.size())
@@ -1405,16 +1407,7 @@ namespace BSPSeam
 		}
 		m_chunks.back()[m_count % kChunk] = point;
 		++m_count;
-		CRC32_t crc = m_crc;
-		CRC32_ProcessBuffer(&crc, &point, (int)sizeof(point));
-		m_crc = crc;
-	}
-
-	uint32_t EdgePoints::Crc() const
-	{
-		CRC32_t crc = m_crc;
-		CRC32_Final(&crc);
-		return crc;
+		m_crc.Add(&point, sizeof(point));
 	}
 
 	const EdgePoints *WallEdgePoints(float spacing)
