@@ -17,6 +17,7 @@ BreakBeforeBraces: Allman
 BreakBeforeTernaryOperators: true
 AlwaysBreakTemplateDeclarations: true
 ColumnLimit: 150
+CommentPragmas: 'docs\.femboykz\.com'
 CompactNamespaces: false
 EmptyLineBeforeAccessModifier: Always
 IncludeBlocks: Preserve

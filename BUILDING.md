@@ -23,9 +23,9 @@ make
 | `make update`  | SourceMod and Metamod:Source to the head of their branch (submodules stay on their pins)                           |
 | `make build`   | Linux in Docker if it runs, else natively on Linux (`output/` / `build/`); Windows with MSVC on Windows (`build/`) |
 | `make release` | `dist/bsp-peek-{linux,windows}--sm-<SourceMod version>.zip` from the builds that exist                             |
-| `make format`  | clang-format over `extension/` (`CLANG_FORMAT`, else PATH, else Visual Studio's)                                   |
-| `make plugin`  | `scripting/bsppeek_test.sp` against `include/` (`SPCOMP`, else `spcomp64`): the include check CI runs              |
-| `make docs`    | broken links, anchors and § references in the Markdown files: the docs check CI runs                               |
+| `make format`  | clang-format over `extension/` (`CLANG_FORMAT`, else PATH, else Visual Studio's); CI has 22.1.3                    |
+| `make plugin`  | `include/` against the extension and `scripting/bsppeek_test.sp` (`SPCOMP`, else `spcomp64`), as CI                |
+| `make docs`    | broken links and anchors in the Markdown files: the docs check CI runs                                             |
 
 `make setup` fetches only what the build reads, shallow and sparse, and never pulls what is already there.
 `git -C <dir> sparse-checkout disable` gives a sparse checkout its whole tree.

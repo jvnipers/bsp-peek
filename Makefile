@@ -3,14 +3,15 @@
 # make build      Linux in docker if it runs, else natively on a Linux host; Windows natively (MSVC) on a Windows host
 # make release    dist/bsp-peek-<platform>--sm-<SourceMod major.minor>.zip from the builds that exist, as CI's release job packs them
 # make update     SourceMod and Metamod:Source pulled to the head of their branch (the submodules stay on their pins)
-# make format     clang-format -i on extension/ (CLANG_FORMAT, else PATH, else Visual Studio's C++ Clang tools)
-# make plugin     scripting/bsppeek_test.sp against include/ into build/ (SPCOMP, else spcomp64): CI's check that the includes compile
-# make docs       broken links, anchors and § references in the Markdown files (CI's docs check)
+# make format     clang-format -i on extension/ (CLANG_FORMAT, else PATH, else Visual Studio's C++ Clang tools), in CI with FORMAT_ARGS="--dry-run -Werror"
+# make plugin     tools/inccheck.py, then scripting/bsppeek_test.sp against include/ into build/ (SPCOMP, else spcomp64), as CI
+# make docs       broken links and anchors in the Markdown files (CI's docs check)
 # Recipes are POSIX sh and GNU make 3.81 (GnuWin32's make on Windows runs them in Git Bash's sh).
 
 SM_BRANCH ?= 1.12-dev
 MMS_BRANCH ?= 1.12-dev
 SPCOMP ?= spcomp64
+FORMAT_ARGS ?= -i
 # What the build reads of SourceMod, Metamod:Source and each submodule (submodule:path,path), as CI checks them out: only that is fetched.
 SM_PATHS := '/*' '!/*/' /public/ /sourcepawn /hl2sdk-manifests
 MMS_PATHS := '/*' '!/*/' /core/
@@ -85,7 +86,7 @@ else
 	@echo "build-windows: skipped, not a Windows host"
 endif
 
-# As CI: addons/sourcemod/{extensions,gamedata,scripting/include} zipped as bsp-peek-<platform>--sm-<label>.zip.
+# As CI: tools/stage.sh's layout zipped as bsp-peek-<platform>--sm-<label>.zip.
 release: clean-dist
 	@found=0; smver=$$(cut -d. -f1,2 sourcemod/product.version); \
 	for plat in linux windows; do \
@@ -99,11 +100,7 @@ release: clean-dist
 		if [ -n "$$(find extension -newer $$bin -type f | head -n 1)" ]; then \
 			echo "release: warning, $$bin is older than the sources: run make build"; \
 		fi; \
-		stage=dist/stage-$$plat/addons/sourcemod; \
-		mkdir -p $$stage/extensions $$stage/gamedata $$stage/scripting/include; \
-		cp $$bin $$stage/extensions/; \
-		cp gamedata/*.txt $$stage/gamedata/; \
-		cp -r include/* $$stage/scripting/include/; \
+		sh tools/stage.sh $$bin dist/stage-$$plat || exit 1; \
 		$(PYTHON) -c "import shutil, sys; print(shutil.make_archive(*sys.argv[1:]))" \
 			dist/bsp-peek-$$plat--sm-$$smver zip dist/stage-$$plat addons; \
 		rm -rf dist/stage-$$plat; \
@@ -111,6 +108,7 @@ release: clean-dist
 	if [ $$found = 0 ]; then echo "release: no build found, run make build"; exit 1; fi
 
 plugin:
+	$(PYTHON) -I tools/inccheck.py .
 	mkdir -p build
 	$(SPCOMP) scripting/bsppeek_test.sp -iinclude -obuild/bsppeek_test.smx
 
@@ -128,7 +126,7 @@ format:
 	fi; \
 	if [ -z "$$cf" ]; then echo "format: no clang-format (CLANG_FORMAT, PATH, or Visual Studio's C++ Clang tools)"; exit 1; fi; \
 	"$$cf" --version; \
-	find extension \( -name '*.cpp' -o -name '*.h' \) -exec "$$cf" -i {} +
+	find extension \( -name '*.cpp' -o -name '*.h' \) -exec "$$cf" $(FORMAT_ARGS) {} +
 
 docs:
 	$(PYTHON) -I tools/doccheck.py . $(wildcard *.md docs/*.md)

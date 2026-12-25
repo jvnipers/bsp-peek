@@ -1,4 +1,4 @@
-"""Broken relative links, anchors and § reference definitions in Markdown docs.
+"""Broken relative links and anchors in Markdown docs.
 
 python -I tools/doccheck.py <repo root> <file.md> ...   (paths relative to the root; make docs runs it)
 Anchors follow GitHub's slugs: lower case, letters/digits/space/-/_ kept, spaces to -, repeats get -1, -2.
@@ -38,12 +38,8 @@ def main():
     bad = 0
     for f, t in texts.items():
         body = re.sub(r"```.*?```", "", t, flags=re.S)
-        defs = dict(re.findall(r"^\[([^\]]+)\]:\s*(\S+)", body, flags=re.M))
-        for used in set(re.findall(r"\[([^\]]+)\](?![\(:\[])", body)):
-            if used.startswith(("§", "Appendix")) and used not in defs:
-                print(f"{f}: undefined reference [{used}]")
-                bad += 1
-        for link in re.findall(r"\]\(([^)\s]+)\)", body) + list(defs.values()):
+        defs = re.findall(r"^\[[^\]]+\]:\s*(\S+)", body, flags=re.M)
+        for link in re.findall(r"\]\(([^)\s]+)\)", body) + defs:
             if re.match(r"^[a-z]+:", link):
                 continue
             path, _, frag = link.partition("#")

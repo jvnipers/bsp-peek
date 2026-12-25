@@ -92,11 +92,7 @@ jobs:
 
       - name: Stage release files
         shell: bash
-        run: |
-          mkdir -p staging/addons/sourcemod/extensions staging/addons/sourcemod/gamedata staging/addons/sourcemod/scripting/include
-          find project/build -name '*.dll' -exec cp {} staging/addons/sourcemod/extensions/ \;
-          cp project/gamedata/*.txt staging/addons/sourcemod/gamedata/
-          cp -r project/include/* staging/addons/sourcemod/scripting/include/
+        run: sh project/tools/stage.sh project/build/extension/bsppeek.ext/windows-x86/bsppeek.ext.dll staging
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -179,11 +175,7 @@ jobs:
 
       - name: Stage release files
         if: matrix.runtime.name == 'steamrt3'
-        run: |
-          mkdir -p staging/addons/sourcemod/extensions staging/addons/sourcemod/gamedata staging/addons/sourcemod/scripting/include
-          find project/build -name '*.so' -exec cp {} staging/addons/sourcemod/extensions/ \;
-          cp project/gamedata/*.txt staging/addons/sourcemod/gamedata/
-          cp -r project/include/* staging/addons/sourcemod/scripting/include/
+        run: sh project/tools/stage.sh project/build/extension/bsppeek.ext/linux-x86/bsppeek.ext.so staging
 
       - name: Upload artifact
         if: matrix.runtime.name == 'steamrt3'
@@ -209,6 +201,16 @@ jobs:
 
       - name: Compile the test plugin against the includes
         run: make plugin SPCOMP="spcomp -O2 -v2"
+
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the formatting
+        run: |
+          pipx install clang-format==22.1.3
+          make format FORMAT_ARGS="--dry-run -Werror"
 
   release:
     needs: [build, build-docker, plugin]
