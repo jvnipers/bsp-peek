@@ -5,7 +5,7 @@
 
 // BSP-Peek: the engine's collision BSP (bsppeek/data), seam, texturebug and pixelwalk tests (bsppeek/seam), displacements (bsppeek/disp),
 // the BSP file's lumps (bsppeek/lumps), and runtime static props, world traces and surface properties (bsppeek/props).
-// Natives are optional. Calling one while the ext isn't loaded throws, so check BSPPeek_Available() first.
+// Without REQUIRE_EXTENSIONS natives are optional. Calling one while the ext isn't loaded throws, so check BSPPeek_Available() first.
 
 // Source-engine CONTENTS_* constants commonly checked:
 #define BSPP_CONTENTS_SOLID       0x1
@@ -81,6 +81,7 @@ public Extension __ext_bsppeek = {
 #endif
 };
 
+#if !defined REQUIRE_EXTENSIONS
 public void __ext_bsppeek_SetNTVOptional()
 {
     MarkNativeAsOptional("BSP_SelfTest");
@@ -271,3 +272,4 @@ public void __ext_bsppeek_SetNTVOptional()
     MarkNativeAsOptional("BSP_SurfacePropData");
     MarkNativeAsOptional("BSP_SurfacePropAddress");
 }
+#endif
