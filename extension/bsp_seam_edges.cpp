@@ -27,6 +27,7 @@
 #include <deque>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -63,49 +64,81 @@ namespace BSPSeam
 			Vector from(p[0] + fn[0], p[1] + fn[1], p[2]), to(p[0] - fn[0], p[1] - fn[1], p[2]);
 			Ray_t ray;
 			ray.Init(from, to, Vector(-h, -h, -h), Vector(h, h, h));
-			auto flush = [&](const CGameTrace &tr)
+
+			// A face met from outside, turned as this one, and how far in front of p it is.
+			struct Met
 			{
-				float depth = (tr.endpos.x - p[0]) * fn[0] + (tr.endpos.y - p[1]) * fn[1] - h * (std::fabs(fn[0]) + std::fabs(fn[1]));
-				return tr.fraction < 1.0f && !tr.startsolid && tr.plane.normal.x * fn[0] + tr.plane.normal.y * fn[1] > 0.9f
-					   && std::fabs(depth - expect) < 0.25f;
+				bool facing;
+				float depth;
 			};
+
+			auto measure = [&](const CGameTrace &tr)
+			{
+				return Met {tr.fraction < 1.0f && !tr.startsolid && tr.plane.normal.x * fn[0] + tr.plane.normal.y * fn[1] > 0.9f,
+							(tr.endpos.x - p[0]) * fn[0] + (tr.endpos.y - p[1]) * fn[1] - h * (std::fabs(fn[0]) + std::fabs(fn[1]))};
+			};
+			auto flush = [&](const Met &m) { return m.facing && std::fabs(m.depth - expect) < 0.25f; };
 			NothingFilter world;
-			CGameTrace tr;
-			et->TraceRay(ray, MASK_PLAYERSOLID, &world, &tr);
-			bool facing = tr.fraction < 1.0f && !tr.startsolid && tr.plane.normal.x * fn[0] + tr.plane.normal.y * fn[1] > 0.9f;
-			if (back && facing)
+			CGameTrace tw;
+			et->TraceRay(ray, MASK_PLAYERSOLID, &world, &tw);
+			Met inWorld = measure(tw);
+			if (back && inWorld.facing)
 			{
-				*back = expect - ((tr.endpos.x - p[0]) * fn[0] + (tr.endpos.y - p[1]) * fn[1] - h * (std::fabs(fn[0]) + std::fabs(fn[1])));
+				*back = expect - inWorld.depth;
 			}
-			if (flush(tr))
+			if (flush(inWorld))
 			{
-				return EDGE_CONTINUES | (tr.dispFlags ? EDGE_NONWORLD : 0);
+				return EDGE_CONTINUES | (tw.dispFlags ? EDGE_NONWORLD : 0);
 			}
 			MovementFilter movement;
-			CGameTrace te;
-			et->TraceRay(ray, MASK_PLAYERSOLID, &movement, &te);
+			CGameTrace tm;
+			et->TraceRay(ray, MASK_PLAYERSOLID, &movement, &tm);
+			Met inMovement = measure(tm);
 			// A prop or entity face in front of the world's (or with none behind) gives back too.
-			if (back && te.fraction < 1.0f && !te.startsolid && te.plane.normal.x * fn[0] + te.plane.normal.y * fn[1] > 0.9f
-				&& (!facing || te.fraction < tr.fraction))
+			if (back && inMovement.facing && (!inWorld.facing || tm.fraction < tw.fraction))
 			{
-				*back = expect - ((te.endpos.x - p[0]) * fn[0] + (te.endpos.y - p[1]) * fn[1] - h * (std::fabs(fn[0]) + std::fabs(fn[1])));
+				*back = expect - inMovement.depth;
 			}
-			return flush(te) ? (EDGE_CONTINUES | EDGE_NONWORLD) : 0;
+			return flush(inMovement) ? (EDGE_CONTINUES | EDGE_NONWORLD) : 0;
 		}
 
-		// lean: the face normal's z over its flat length, how far the face moves in per unit up.
-		// shrunk: moved down or up with a vphysics brush entity's collision model (SettleEdge).
-		// prop: a prop's top edge; a wall top kept only under a displacement, prop or entity (a prop under the world never hovers).
-		// floor: a displacement floor side or wall top end, a ledge for pixelwalks only.
-		// outBelow: the face under the top edge reaches out past it by more than float noise, leaning back too little for lean
-		// (a displacement sheet whose top vbsp welded onto the wall above).
-		// row: a level row inside a displacement; slope: how much a row's height changes per unit from a (z is its height at a).
+		enum EdgeKind : unsigned
+		{
+			EK_TOP = 1,
+			EK_PROP = 2, // a prop's top edge; a wall top kept only under a displacement, prop or entity (a prop under the world never hovers)
+			EK_RAMP = 4,
+			EK_FLOOR = 8, // a displacement floor side or wall top end, a ledge for pixelwalks only
+			// The face under the top edge reaches out past it by more than float noise, leaning back too little for lean
+			// (a displacement sheet whose top vbsp welded onto the wall above).
+			EK_OUT_BELOW = 16,
+			EK_ROW = 32,       // a level row inside a displacement
+			EK_SHEET_END = 64, // a displacement row's end at the sheet's border, facing along the row: a hull meets the sheet edge-on
+		};
+
 		struct WallEdge
 		{
-			float a[2], c[2], z, fn[2], lean;
-			bool top, shrunk, prop, ramp, floor, outBelow, row;
-			float slope;
-			bool sheetEnd; // a displacement row's end at the sheet's border, facing along the row: a hull meets the sheet edge-on
+			float a[2], c[2], z, fn[2];
+			float lean;    // the face normal's z over its flat length, how far the face moves in per unit up
+			unsigned kind; // EK_*
+			float slope;   // how much a row's height changes per unit from a (z is its height at a)
+			bool shrunk;   // moved down or up with a vphysics brush entity's collision model (SettleEdge)
+
+			bool Is(unsigned kinds) const
+			{
+				return (kind & kinds) != 0;
+			}
+		};
+
+		struct EdgeLine
+		{
+			float span;
+			float dir[2]; // from a
+
+			explicit EdgeLine(const WallEdge &e)
+				: span(std::sqrt((e.c[0] - e.a[0]) * (e.c[0] - e.a[0]) + (e.c[1] - e.a[1]) * (e.c[1] - e.a[1]))),
+				  dir {(e.c[0] - e.a[0]) / span, (e.c[1] - e.a[1]) / span}
+			{
+			}
 		};
 
 		// Not a vector, which copies a big map's 300k on growing.
@@ -150,35 +183,83 @@ namespace BSPSeam
 			return fn[0] * x + fn[1] * y + lean * z;
 		}
 
-		// The build as steps: brushes, brush entities, displacements, static props, dynamic props, indexes, then each edge's points.
-		struct EdgeBuild
+		// Edges or brushes a unit works through at once.
+		constexpr int kPart = 16;
+
+		class EdgeBuilder
 		{
-			bool active = false;
-			float spacing = 0.0f;
-			int phase = 0;
-			int next = 0;
-			std::vector<int> world;
+		public:
+			EdgeBuilder(IEngineTrace *et, float spacing) : m_et(et), m_spacing(spacing) {}
+
+			float Spacing() const
+			{
+				return m_spacing;
+			}
+
+			// A brush, a displacement, a prop, an edge, or a phase done at once; false when the build is done.
+			bool Unit();
+
+			EdgePoints TakePoints()
+			{
+				return std::move(m_points);
+			}
+
+		private:
+			enum Phase
+			{
+				LIST_WORLD,
+				WORLD,
+				LIST_BRUSH_ENTITIES,
+				BRUSH_ENTITIES,
+				DISPLACEMENTS,
+				STATIC_PROPS,
+				LIST_DYNAMIC_PROPS,
+				DYNAMIC_PROPS,
+				INDEX,
+				SAMPLE,
+				FREE,
+				END_POINTS,
+				DONE,
+			};
+
+			void AddEdge(const float a[2], const float c[2], float z, const float fn[2], float lean, unsigned kind, float slope = 0.0f);
+			void AddBrush(int b, const matrix3x4_t *xf);
+			void StartEntity(ICollideable *c);
+			bool EntityPart();
+			template<typename F>
+			bool NextEntity(F &&edges);
+			void AddDisplacement(int d);
+			void AddDispBack(const WallEdge &e);
+			void AddDispWallEnds(const WallEdge &e);
+			void AddMesh(ICollideable *c);
+			int EndsAt(int i) const;
+			void SampleEdge(int i);
+			void SampleSpan(int i, float s0, float s1, bool ownAbove, bool hair, int ends);
+
+			IEngineTrace *m_et;
+			float m_spacing;
+			int m_phase = LIST_WORLD;
+			int m_next = 0; // the phase's next item
+			std::vector<int> m_world;
 			// The entities of the running entity phase, by reference: one removed between frames is skipped.
-			std::vector<int32_t> ents;
+			std::vector<int32_t> m_ents;
 			// What's left of the last entity's brushes, then of the edges the last entity or displacement added.
-			std::vector<int> brushes;
-			size_t first = 0, edge = 0, last = 0;
-			bool backs = false;
-			Edges edges;
-			std::map<std::tuple<int, int, int>, std::vector<WallFace>> wallFaces;
-			std::map<std::tuple<int, int, int>, std::vector<int>> onPlane;
+			std::vector<int> m_brushes;
+			size_t m_first = 0, m_edge = 0, m_last = 0;
+			bool m_backs = false;
+			Edges m_edges;
+			std::map<std::tuple<int, int, int>, std::vector<WallFace>> m_wallFaces;
+			std::map<std::tuple<int, int, int>, std::vector<int>> m_onPlane;
 			// Faces meeting at an edge with normals a little apart can be far apart in distance: an unshrunk edge's by height and normal.
-			std::map<std::array<int, 3>, std::vector<int>> nearBy;
+			std::map<std::array<int, 3>, std::vector<int>> m_nearBy;
 			// Top edge ends by corner, 1/16u: where another top edge on the same line goes on, the top doesn't end.
-			std::map<std::array<int, 3>, std::vector<int>> topEnds;
-			EdgePoints points;
+			std::map<std::array<int, 3>, std::vector<int>> m_topEnds;
+			EdgePoints m_points;
 			// End points, after every edge's cells: in among them they'd split neighbouring cells of one edge.
-			std::vector<float> ends;
+			std::vector<EdgePoint> m_ends;
 		};
 
-		EdgeBuild s_build;
-
-		constexpr int kPart = 16;
+		std::unique_ptr<EdgeBuilder> s_build;
 
 		// Nothing flush above the top edge: a hull over it, closing the last 1u to the face's plane,
 		// can still meet something that holds it (the plane starting again higher up, an overhang), as a pixelsurf's wall.
@@ -196,16 +277,19 @@ namespace BSPSeam
 			return th.startsolid || th.fraction < 1.0f;
 		}
 
-		// Samples e between s0 and s1 units along it from a. ownAbove: a bottom edge at this height covers the stretch (set for a prop's).
+		// Samples edge i between s0 and s1 units along it from a. ownAbove: a bottom edge at this height covers the stretch (set for a prop's).
 		// hair: e stands out past that bottom edge by more than float noise and under 1/64u (a ledge).
 		// ends: END points may go at a (bit 0) and c (bit 1).
-		void SampleSpan(IEngineTrace *et, const WallEdge &e, float s0, float s1, float spacing, int edge, bool ownAbove, bool hair, int ends)
+		void EdgeBuilder::SampleSpan(int i, float s0, float s1, bool ownAbove, bool hair, int ends)
 		{
-			float span = std::sqrt((e.c[0] - e.a[0]) * (e.c[0] - e.a[0]) + (e.c[1] - e.a[1]) * (e.c[1] - e.a[1]));
-			float dir[2] = {(e.c[0] - e.a[0]) / span, (e.c[1] - e.a[1]) / span};
+			IEngineTrace *et = m_et;
+			const WallEdge &e = m_edges[i];
+			const EdgeLine line(e);
+			float span = line.span;
+			const float (&dir)[2] = line.dir;
 			// Above a shrunk top edge a shrunk brush starts up to 1u higher.
-			float past = e.top ? (e.shrunk ? 1.5f : 1.0f) : -1.0f;
-			int samples = (std::max)(1, (int)std::lround((s1 - s0) / spacing));
+			float past = e.Is(EK_TOP) ? (e.shrunk ? 1.5f : 1.0f) : -1.0f;
+			int samples = (std::max)(1, (int)std::lround((s1 - s0) / m_spacing));
 			for (int k = 0; k < samples; ++k)
 			{
 				float c0 = s0 + (s1 - s0) * k / samples, c1 = s0 + (s1 - s0) * (k + 1) / samples, at = (c0 + c1) * 0.5f;
@@ -219,9 +303,9 @@ namespace BSPSeam
 				int nz = 0;
 				auto addZ = [&](float z)
 				{
-					for (int i = 0; i < nz; ++i)
+					for (int n = 0; n < nz; ++n)
 					{
-						if (std::fabs(zs[i] - z) < 1.0f / 64.0f)
+						if (std::fabs(zs[n] - z) < 1.0f / 64.0f)
 						{
 							return;
 						}
@@ -250,17 +334,17 @@ namespace BSPSeam
 					{
 						continue;
 					}
-					int bits = (e.top ? EDGE_TOP : 0) | (e.row ? EDGE_ROW : 0);
-					if (e.sheetEnd)
+					int bits = (e.Is(EK_TOP) ? EDGE_TOP : 0) | (e.Is(EK_ROW) ? EDGE_ROW : 0);
+					if (e.Is(EK_SHEET_END))
 					{
 						// The sheet goes on above and below, edge-on: no face for a probe to meet.
 						bits |= EDGE_CONTINUES | EDGE_NONWORLD;
 					}
-					else if (e.ramp)
+					else if (e.Is(EK_RAMP))
 					{
 						bits |= EDGE_RAMP;
 					}
-					else if (e.floor)
+					else if (e.Is(EK_FLOOR))
 					{
 						// A wall flush above it or set back under 1u.
 						float back = 0.0f;
@@ -275,7 +359,7 @@ namespace BSPSeam
 						float back = 0.0f;
 						bits |= Continuation(et, p, e.fn, -e.lean * past, &back);
 						// A face below under 1u tall: a covered top's seam is this edge's.
-						if (!e.top && !(bits & EDGE_CONTINUES))
+						if (!e.Is(EK_TOP) && !(bits & EDGE_CONTINUES))
 						{
 							const float q[3] = {p[0], p[1], ez - 0.25f};
 							bits |= Continuation(et, q, e.fn, e.lean * 0.25f);
@@ -285,16 +369,16 @@ namespace BSPSeam
 							bits = (bits & ~(EDGE_CONTINUES | EDGE_NONWORLD)) | EDGE_LEDGE;
 						}
 						// A ledge: the face above set back 0.25 to 1u.
-						if (e.top && !(bits & EDGE_CONTINUES) && back > 0.25f && back < 1.0f)
+						if (e.Is(EK_TOP) && !(bits & EDGE_CONTINUES) && back > 0.25f && back < 1.0f)
 						{
 							bits |= EDGE_LEDGE;
 						}
-						if (e.top && !e.prop && !(bits & EDGE_CONTINUES) && Resumes(et, e, p, ez))
+						if (e.Is(EK_TOP) && !e.Is(EK_PROP) && !(bits & EDGE_CONTINUES) && Resumes(et, e, p, ez))
 						{
 							bits |= EDGE_RESUMES;
 						}
 						// A covered top edge's ends (exact pixelwalks), before the skip: the cover's bottom edge carrying the seam has other ends.
-						if (zi == 0 && e.top && !e.prop && (bits & EDGE_CONTINUES))
+						if (zi == 0 && e.Is(EK_TOP) && !e.Is(EK_PROP) && (bits & EDGE_CONTINUES))
 						{
 							for (int end = 0; end < 2; ++end)
 							{
@@ -304,23 +388,17 @@ namespace BSPSeam
 								}
 								const float *q = end ? e.c : e.a;
 								float in = end ? -1.0f : 1.0f;
-								const float ept[EDGE_POINT_FLOATS] = {q[0],
-																	  q[1],
-																	  e.z,
-																	  e.fn[0],
-																	  e.fn[1],
-																	  (float)edge,
-																	  (float)(bits | EDGE_END),
-																	  q[0],
-																	  q[1],
-																	  q[0] + dir[0] * in,
-																	  q[1] + dir[1] * in};
-								s_build.ends.insert(s_build.ends.end(), ept, ept + EDGE_POINT_FLOATS);
+								m_ends.push_back({{q[0], q[1], e.z},
+												  {e.fn[0], e.fn[1]},
+												  (float)i,
+												  (float)(bits | EDGE_END),
+												  {q[0], q[1]},
+												  {q[0] + dir[0] * in, q[1] + dir[1] * in}});
 							}
 						}
 						// A wall leaning back holds like a ramp, whatever is above (a brush on its own bevel).
 						// Under its own bottom edge, which has the pixelsurf, only as a ramp.
-						if (e.top && (e.lean > 0.001f || e.outBelow) && !(bits & EDGE_LEDGE))
+						if (e.Is(EK_TOP) && (e.lean > 0.001f || e.Is(EK_OUT_BELOW)) && !(bits & EDGE_LEDGE))
 						{
 							bits |= EDGE_RAMP;
 							if (ownAbove && !(bits & EDGE_NONWORLD))
@@ -329,12 +407,13 @@ namespace BSPSeam
 							}
 						}
 						// Under a world face only inside it, the brush above reaching lower: else that brush's bottom edge has the seam.
-						if (e.top && !(bits & (EDGE_NONWORLD | EDGE_LEDGE | EDGE_RAMP | EDGE_RESUMES)) && (ownAbove || !(bits & EDGE_CONTINUES)))
+						if (e.Is(EK_TOP) && !(bits & (EDGE_NONWORLD | EDGE_LEDGE | EDGE_RAMP | EDGE_RESUMES))
+							&& (ownAbove || !(bits & EDGE_CONTINUES)))
 						{
 							continue;
 						}
 					}
-					else if (e.top)
+					else if (e.Is(EK_TOP))
 					{
 						// Its own floor carries the seam, with any face flush above: a world brush's bottom edge is higher.
 						bits |= Continuation(et, p, e.fn, -e.lean * past);
@@ -348,57 +427,27 @@ namespace BSPSeam
 						}
 					}
 					// A shrunk bottom edge gets no pixelsurf test: the floor under it is lower, and has a top edge of its own.
-					const float pt[EDGE_POINT_FLOATS] = {p[0],
-														 p[1],
-														 ez,
-														 e.fn[0],
-														 e.fn[1],
-														 (float)edge,
-														 (float)bits,
-														 e.a[0] + dir[0] * c0,
-														 e.a[1] + dir[1] * c0,
-														 e.a[0] + dir[0] * c1,
-														 e.a[1] + dir[1] * c1};
-					s_build.points.Add(pt);
+					m_points.Add({{p[0], p[1], ez},
+								  {e.fn[0], e.fn[1]},
+								  (float)i,
+								  (float)bits,
+								  {e.a[0] + dir[0] * c0, e.a[1] + dir[1] * c0},
+								  {e.a[0] + dir[0] * c1, e.a[1] + dir[1] * c1}});
 				}
 			}
 		}
 
-		enum EdgeKind : unsigned
-		{
-			EK_TOP = 1,
-			EK_PROP = 2,
-			EK_RAMP = 4,
-			EK_FLOOR = 8,
-			EK_OUT_BELOW = 16,
-			EK_ROW = 32,
-			EK_SHEET_END = 64,
-		};
-
-		void AddEdge(Edges &edges, const float a[2], const float c[2], float z, const float fn[2], float lean, unsigned kind, float slope = 0.0f)
+		void EdgeBuilder::AddEdge(const float a[2], const float c[2], float z, const float fn[2], float lean, unsigned kind, float slope)
 		{
 			if ((c[0] - a[0]) * (c[0] - a[0]) + (c[1] - a[1]) * (c[1] - a[1]) < 1.0f)
 			{
 				return;
 			}
-			edges.push_back({{a[0], a[1]},
-							 {c[0], c[1]},
-							 z,
-							 {fn[0], fn[1]},
-							 lean,
-							 (kind & EK_TOP) != 0,
-							 false,
-							 (kind & EK_PROP) != 0,
-							 (kind & EK_RAMP) != 0,
-							 (kind & EK_FLOOR) != 0,
-							 (kind & EK_OUT_BELOW) != 0,
-							 (kind & EK_ROW) != 0,
-							 slope,
-							 (kind & EK_SHEET_END) != 0});
+			m_edges.push_back({{a[0], a[1]}, {c[0], c[1]}, z, {fn[0], fn[1]}, lean, kind, slope, false});
 		}
 
 		// Horizontal edges of brush b's wall faces, moved by xf (a brush entity's collision transform) when given.
-		void BrushFaceEdges(Edges &edges, int b, const matrix3x4_t *xf)
+		void EdgeBuilder::AddBrush(int b, const matrix3x4_t *xf)
 		{
 			std::vector<std::pair<Vector, std::vector<Vector>>> faces; // outward normal, winding
 			int sides = BSPData::BrushSideCount(b);
@@ -482,7 +531,7 @@ namespace BSPSeam
 				if (!ramp)
 				{
 					float d = FaceDist(fn, n.z / len, w[0].x, w[0].y, w[0].z);
-					s_build.wallFaces[FaceKey(fn, d)].push_back({zMin, zMax, {fn[0], fn[1]}, d, w});
+					m_wallFaces[FaceKey(fn, d)].push_back({zMin, zMax, {fn[0], fn[1]}, d, w});
 				}
 				for (size_t i = 0; i < w.size(); ++i)
 				{
@@ -494,7 +543,7 @@ namespace BSPSeam
 						continue;
 					}
 					const float ea[2] = {a.x, a.y}, ec[2] = {c.x, c.y};
-					AddEdge(edges, ea, ec, top ? zMax : zMin, fn, n.z / len, (top ? EK_TOP : 0u) | (ramp ? EK_RAMP : 0u));
+					AddEdge(ea, ec, top ? zMax : zMin, fn, n.z / len, (top ? EK_TOP : 0u) | (ramp ? EK_RAMP : 0u));
 				}
 			}
 		}
@@ -508,7 +557,7 @@ namespace BSPSeam
 			const Vector half(h, h, h), fn(e.fn[0], e.fn[1], 0.0f);
 			// 0.5u in, or anything else (the brush's own face, other brushes of the entity): left as the brush has it.
 			auto in = [](float depth) { return std::fabs(depth - 0.5f) < 0.05f ? 0.5f : 0.0f; };
-			Vector mid((e.a[0] + e.c[0]) * 0.5f, (e.a[1] + e.c[1]) * 0.5f, e.top ? e.z - 0.75f : e.z + 0.75f);
+			Vector mid((e.a[0] + e.c[0]) * 0.5f, (e.a[1] + e.c[1]) * 0.5f, e.Is(EK_TOP) ? e.z - 0.75f : e.z + 0.75f);
 			Ray_t ray;
 			CGameTrace tr;
 			ray.Init(mid + fn * 2.0f, mid - fn * 2.0f, -half, half);
@@ -526,7 +575,7 @@ namespace BSPSeam
 				}
 			}
 			Vector q = mid - fn * 0.75f;
-			float sign = e.top ? 1.0f : -1.0f;
+			float sign = e.Is(EK_TOP) ? 1.0f : -1.0f;
 			ray.Init(Vector(q.x, q.y, e.z + sign), Vector(q.x, q.y, e.z - sign), -half, half);
 			et->ClipRayToEntity(ray, MASK_PLAYERSOLID, ent, &tr);
 			if (tr.fraction < 1.0f && !tr.startsolid)
@@ -573,7 +622,7 @@ namespace BSPSeam
 			return SolidEntities({"func_brush", "func_wall", "func_wall_toggle", "func_button", "func_breakable", "func_door", "func_movelinear"});
 		}
 
-		void StartEntity(ICollideable *c)
+		void EdgeBuilder::StartEntity(ICollideable *c)
 		{
 			if (c->GetSolid() != SOLID_BSP && c->GetSolid() != SOLID_VPHYSICS)
 			{
@@ -584,44 +633,43 @@ namespace BSPSeam
 			{
 				return;
 			}
-			BSPData::ModelBrushes(model, s_build.brushes);
+			BSPData::ModelBrushes(model, m_brushes);
 			// Taken from the back.
-			std::reverse(s_build.brushes.begin(), s_build.brushes.end());
-			s_build.edge = s_build.edges.size();
+			std::reverse(m_brushes.begin(), m_brushes.end());
+			m_edge = m_edges.size();
 		}
 
 		// Some of the last entity's brushes, or of its edges to settle; false when it's done.
-		bool EntityEdges(IEngineTrace *et)
+		bool EdgeBuilder::EntityPart()
 		{
-			EdgeBuild &b = s_build;
-			if (b.brushes.empty() && b.edge >= b.last)
+			if (m_brushes.empty() && m_edge >= m_last)
 			{
 				return false;
 			}
-			ICollideable *c = EngineIfaces::RefCollideable(b.ents[b.next - 1]);
+			ICollideable *c = EngineIfaces::RefCollideable(m_ents[m_next - 1]);
 			if (!c)
 			{
-				b.brushes.clear();
-				b.last = 0;
+				m_brushes.clear();
+				m_last = 0;
 				return false;
 			}
-			if (!b.brushes.empty())
+			if (!m_brushes.empty())
 			{
 				matrix3x4_t xf;
 				AngleMatrix(c->GetCollisionAngles(), c->GetCollisionOrigin(), xf);
-				for (int n = 0; n < kPart && !b.brushes.empty(); ++n, b.brushes.pop_back())
+				for (int n = 0; n < kPart && !m_brushes.empty(); ++n, m_brushes.pop_back())
 				{
-					if (BSPData::BrushContents(b.brushes.back()) & MASK_PLAYERSOLID)
+					if (BSPData::BrushContents(m_brushes.back()) & MASK_PLAYERSOLID)
 					{
-						BrushFaceEdges(b.edges, b.brushes.back(), &xf);
+						AddBrush(m_brushes.back(), &xf);
 					}
 				}
-				b.last = c->GetSolid() == SOLID_VPHYSICS ? b.edges.size() : 0;
+				m_last = c->GetSolid() == SOLID_VPHYSICS ? m_edges.size() : 0;
 				return true;
 			}
-			for (int n = 0; n < kPart && b.edge < b.last; ++n, ++b.edge)
+			for (int n = 0; n < kPart && m_edge < m_last; ++n, ++m_edge)
 			{
-				SettleEdge(et, c->GetEntityHandle(), b.edges[b.edge]);
+				SettleEdge(m_et, c->GetEntityHandle(), m_edges[m_edge]);
 			}
 			return true;
 		}
@@ -634,8 +682,8 @@ namespace BSPSeam
 		// under a wall within 1u, and rows inside a face leaning back.
 		// Rows inside any other wall, and the sheet's bottom border, as bottom edges: the triangles above and below meet there.
 		// Rows and borders may slope up to 0.3; their ends at the sheet's border face along them, and again the sheet just past them.
-		// The back's and the wall ends' are DispBackEdge's and DispWallEnds'.
-		void DispEdges(Edges &edges, int d)
+		// The back's and the wall ends' are AddDispBack's and AddDispWallEnds'.
+		void EdgeBuilder::AddDisplacement(int d)
 		{
 			std::vector<float> tris;
 			std::vector<int> vidx;
@@ -701,7 +749,7 @@ namespace BSPSeam
 							const float fn[2] = {n[0] / len, n[1] / len};
 							bool back = n[2] > 0.001f * len;
 							bool level = std::fabs(a[2] - c[2]) <= 0.01f;
-							AddEdge(edges, a, c, level ? (std::max)(a[2], c[2]) : a[2], fn, n[2] / len, (back ? EK_TOP | EK_RAMP : 0u) | EK_ROW,
+							AddEdge(a, c, level ? (std::max)(a[2], c[2]) : a[2], fn, n[2] / len, (back ? EK_TOP | EK_RAMP : 0u) | EK_ROW,
 									level ? 0.0f : (c[2] - a[2]) / hl);
 							if (!diagonal)
 							{
@@ -720,7 +768,7 @@ namespace BSPSeam
 						{
 							const float fn[2] = {n[0] / len, n[1] / len};
 							bool level = std::fabs(a[2] - c[2]) <= 0.01f;
-							AddEdge(edges, a, c, level ? (std::min)(a[2], c[2]) : a[2], fn, n[2] / len, 0u, level ? 0.0f : (c[2] - a[2]) / hl);
+							AddEdge(a, c, level ? (std::min)(a[2], c[2]) : a[2], fn, n[2] / len, 0u, level ? 0.0f : (c[2] - a[2]) / hl);
 							rows[{a[0], a[1], a[2]}].push_back({c[0], c[1], c[2]});
 							rows[{c[0], c[1], c[2]}].push_back({a[0], a[1], a[2]});
 							rowFace[{a[0], a[1], a[2]}] = rowFace[{c[0], c[1], c[2]}] = {fn[0], fn[1], n[2] / len};
@@ -744,13 +792,13 @@ namespace BSPSeam
 							fn[0] = -fn[0];
 							fn[1] = -fn[1];
 						}
-						AddEdge(edges, a, c, (std::max)(a[2], c[2]), fn, 0.0f, EK_TOP | EK_FLOOR);
+						AddEdge(a, c, (std::max)(a[2], c[2]), fn, 0.0f, EK_TOP | EK_FLOOR);
 						continue;
 					}
 					const float fn[2] = {n[0] / len, n[1] / len};
 					float extent = (std::max)({std::fabs(a[0]), std::fabs(a[1]), std::fabs(c[0]), std::fabs(c[1]), std::fabs(o[0]), std::fabs(o[1])});
 					bool out = !ramp && (o[0] - a[0]) * fn[0] + (o[1] - a[1]) * fn[1] > FloatNoise(extent);
-					AddEdge(edges, a, c, (std::max)(a[2], c[2]), fn, n[2] / len, EK_TOP | (ramp ? EK_RAMP : 0u) | (out ? EK_OUT_BELOW : 0u));
+					AddEdge(a, c, (std::max)(a[2], c[2]), fn, n[2] / len, EK_TOP | (ramp ? EK_RAMP : 0u) | (out ? EK_OUT_BELOW : 0u));
 					if (!ramp)
 					{
 						tops[{a[0], a[1], a[2]}].push_back({c[0], c[1], c[2]});
@@ -775,24 +823,24 @@ namespace BSPSeam
 					const float a[3] = {q[0] + fn[1], q[1] - fn[0], q[2]}, c[3] = {q[0] - fn[1], q[1] + fn[0], q[2]};
 					if (pass)
 					{
-						AddEdge(edges, a, c, q[2], fn, 0.0f, EK_ROW | EK_SHEET_END);
+						AddEdge(a, c, q[2], fn, 0.0f, EK_ROW | EK_SHEET_END);
 						// Facing the sheet, a hull past the end meets the row's corner.
 						const auto &f = rowFace[q];
 						const float past[2] = {q[0] + fn[0] * 16.0f, q[1] + fn[1] * 16.0f}, ffn[2] = {f[0], f[1]};
-						AddEdge(edges, q.data(), past, q[2], ffn, f[2], EK_ROW);
+						AddEdge(q.data(), past, q[2], ffn, f[2], EK_ROW);
 					}
 					else
 					{
-						AddEdge(edges, a, c, q[2], fn, 0.0f, EK_TOP | EK_FLOOR);
+						AddEdge(a, c, q[2], fn, 0.0f, EK_TOP | EK_FLOOR);
 					}
 				}
 			}
 		}
 
 		// Edge e of a displacement on the sheet's back.
-		void DispBackEdge(IEngineTrace *et, Edges &edges, const WallEdge &e)
+		void EdgeBuilder::AddDispBack(const WallEdge &e)
 		{
-			if (e.floor || e.sheetEnd)
+			if (e.Is(EK_FLOOR | EK_SHEET_END))
 			{
 				return;
 			}
@@ -806,7 +854,7 @@ namespace BSPSeam
 				hull.Init(behind, behind, Vector(-16.0f, -16.0f, 0.0f), Vector(16.0f, 16.0f, 72.0f));
 				MovementFilter movement;
 				CGameTrace tr;
-				et->TraceRay(hull, MASK_PLAYERSOLID, &movement, &tr);
+				m_et->TraceRay(hull, MASK_PLAYERSOLID, &movement, &tr);
 				fits = fits || !tr.startsolid;
 			}
 			// Open just behind the edge too: a sheet laid on a wall that ends there has the wall's edge.
@@ -818,7 +866,7 @@ namespace BSPSeam
 				point.Init(at, at);
 				MovementFilter movement;
 				CGameTrace tr;
-				et->TraceRay(point, MASK_PLAYERSOLID, &movement, &tr);
+				m_et->TraceRay(point, MASK_PLAYERSOLID, &movement, &tr);
 				open = open || !tr.startsolid;
 			}
 			if (!fits || !open)
@@ -827,20 +875,21 @@ namespace BSPSeam
 			}
 			const float fn[2] = {-e.fn[0], -e.fn[1]};
 			// Its rows lean out from the back: bottom edges.
-			bool top = e.top && !e.row;
-			AddEdge(edges, e.a, e.c, e.z, fn, -e.lean, (top ? EK_TOP : 0u) | (e.row ? EK_ROW : 0u), e.slope);
+			bool top = e.Is(EK_TOP) && !e.Is(EK_ROW);
+			AddEdge(e.a, e.c, e.z, fn, -e.lean, (top ? EK_TOP : 0u) | (e.Is(EK_ROW) ? EK_ROW : 0u), e.slope);
 		}
 
 		// A wall the sheet meets (it ends at one, or one cuts across it): a hull against that wall, its side on the sheet's front,
 		// meets the sheet's rows and bottom border where they reach the wall.
-		void DispWallEnds(IEngineTrace *et, Edges &edges, const WallEdge &e)
+		void EdgeBuilder::AddDispWallEnds(const WallEdge &e)
 		{
-			if (e.top || e.floor || e.sheetEnd)
+			if (e.Is(EK_TOP | EK_FLOOR | EK_SHEET_END))
 			{
 				return;
 			}
-			float span = std::hypot(e.c[0] - e.a[0], e.c[1] - e.a[1]);
-			float dir[2] = {(e.c[0] - e.a[0]) / span, (e.c[1] - e.a[1]) / span};
+			const EdgeLine line(e);
+			float span = line.span;
+			const float (&dir)[2] = line.dir;
 			for (float sgn : {1.0f, -1.0f})
 			{
 				float s0 = sgn > 0.0f ? 0.0f : span;
@@ -849,7 +898,7 @@ namespace BSPSeam
 				ray.Init(start, start + Vector(dir[0], dir[1], e.slope) * (sgn * (span + 2.0f)));
 				MovementFilter movement;
 				CGameTrace tr;
-				et->TraceRay(ray, MASK_PLAYERSOLID, &movement, &tr);
+				m_et->TraceRay(ray, MASK_PLAYERSOLID, &movement, &tr);
 				float wl = std::hypot(tr.plane.normal.x, tr.plane.normal.y);
 				if (tr.startsolid || tr.fraction >= 1.0f || std::fabs(tr.plane.normal.z) > 0.3f || wl < 0.5f)
 				{
@@ -868,7 +917,7 @@ namespace BSPSeam
 				float at = s0 + sgn * tr.fraction * (span + 2.0f);
 				const float p[2] = {tr.endpos.x + t[0] * reach, tr.endpos.y + t[1] * reach};
 				const float a[2] = {p[0] - t[0], p[1] - t[1]}, c[2] = {p[0] + t[0], p[1] + t[1]};
-				AddEdge(edges, a, c, e.z + e.slope * std::clamp(at, 0.0f, span), wn, tr.plane.normal.z / wl, EK_ROW);
+				AddEdge(a, c, e.z + e.slope * std::clamp(at, 0.0f, span), wn, tr.plane.normal.z / wl, EK_ROW);
 			}
 		}
 
@@ -878,8 +927,10 @@ namespace BSPSeam
 		// A level side two coplanar wall triangles share, the other above, is a row inside the face (ROW); a sloped one is the face's diagonal.
 		// The winding isn't reliable and combined props hide faces inside: the front is the side a ray meets the face from;
 		// neither side, inside.
-		void MeshTopEdges(IEngineTrace *et, ICollideable *c, const std::vector<float> &m, Edges &edges)
+		void EdgeBuilder::AddMesh(ICollideable *c)
 		{
+			std::vector<float> m;
+			BSPProps::CollisionMesh(c, m);
 			size_t count = m.size() / 9;
 			std::vector<Vector> normal(count);
 			std::vector<std::pair<std::array<int, 6>, size_t>> sides; // triangle sides by their corners, sorted
@@ -945,7 +996,7 @@ namespace BSPSeam
 						Ray_t ray;
 						CGameTrace tr;
 						ray.Init(q + n * (2.0f * s), q - n * (2.0f * s));
-						et->ClipRayToCollideable(ray, MASK_PLAYERSOLID, c, &tr);
+						m_et->ClipRayToCollideable(ray, MASK_PLAYERSOLID, c, &tr);
 						// This face: not another one of the prop in front of it.
 						bool onFace = std::fabs(n.Dot(tr.endpos - Vector(a[0], a[1], a[2]))) < 0.1f;
 						if (tr.fraction < 1.0f && !tr.startsolid && onFace && tr.plane.normal.Dot(n) * s > 0.7f)
@@ -960,7 +1011,7 @@ namespace BSPSeam
 					{
 						if (side != 0.0f && std::fabs(n.z) <= 0.3f)
 						{
-							AddEdge(edges, a, b, z, fn, n.z / len * side, EK_PROP, slope);
+							AddEdge(a, b, z, fn, n.z / len * side, EK_PROP, slope);
 						}
 					}
 					else if (split)
@@ -968,48 +1019,26 @@ namespace BSPSeam
 						// A row inside the face, between coplanar triangles: a seam with the face going on above and below.
 						if (side != 0.0f && std::fabs(n.z) <= 0.3f)
 						{
-							AddEdge(edges, a, b, z, fn, n.z / len * side, EK_PROP | EK_ROW, slope);
+							AddEdge(a, b, z, fn, n.z / len * side, EK_PROP | EK_ROW, slope);
 						}
 					}
 					else if (side != 0.0f && (ramp || std::fabs(n.z) <= 0.3f))
 					{
-						AddEdge(edges, a, b, z, fn, n.z / len * side, EK_TOP | EK_PROP | (ramp ? EK_RAMP : 0u), slope);
+						AddEdge(a, b, z, fn, n.z / len * side, EK_TOP | EK_PROP | (ramp ? EK_RAMP : 0u), slope);
 					}
 				}
 			}
 		}
 
-		void PropEdges(IEngineTrace *et, Edges &edges, int from, int to)
-		{
-			std::vector<float> m;
-			for (int i = from; i < to; ++i)
-			{
-				ICollideable *c = BSPProps::RtProp(i);
-				if (c && c->GetSolid() != SOLID_NONE && !(c->GetSolidFlags() & FSOLID_NOT_SOLID))
-				{
-					BSPProps::CollisionMesh(c, m);
-					MeshTopEdges(et, c, m, edges);
-				}
-			}
-		}
-
-		void DynamicPropEdges(IEngineTrace *et, ICollideable *c, Edges &edges)
-		{
-			std::vector<float> m;
-			BSPProps::CollisionMesh(c, m);
-			MeshTopEdges(et, c, m, edges);
-		}
-
 		// One entity of the running entity phase, false when none is left.
 		template<typename F>
-		bool NextEntity(F &&edges)
+		bool EdgeBuilder::NextEntity(F &&edges)
 		{
-			EdgeBuild &b = s_build;
-			if (b.next >= (int)b.ents.size())
+			if (m_next >= (int)m_ents.size())
 			{
 				return false;
 			}
-			if (ICollideable *c = EngineIfaces::RefCollideable(b.ents[b.next++]))
+			if (ICollideable *c = EngineIfaces::RefCollideable(m_ents[m_next++]))
 			{
 				edges(c);
 			}
@@ -1021,24 +1050,21 @@ namespace BSPSeam
 			return {(int)std::lround(q[0] * 16.0f), (int)std::lround(q[1] * 16.0f), (int)std::lround(z * 16.0f)};
 		}
 
-		int EndsAt(int i)
+		int EdgeBuilder::EndsAt(int i) const
 		{
-			const Edges &edges = s_build.edges;
-			const auto &topEnds = s_build.topEnds;
-			const WallEdge &e = edges[i];
-			float span = std::hypot(e.c[0] - e.a[0], e.c[1] - e.a[1]);
-			float dir[2] = {(e.c[0] - e.a[0]) / span, (e.c[1] - e.a[1]) / span};
+			const WallEdge &e = m_edges[i];
+			const EdgeLine line(e);
 			int ends = 3;
-			for (int end = 0; end < 2 && e.top; ++end)
+			for (int end = 0; end < 2 && e.Is(EK_TOP); ++end)
 			{
-				auto at = topEnds.find(EndKey(end ? e.c : e.a, e.z));
-				if (at == topEnds.end())
+				auto at = m_topEnds.find(EndKey(end ? e.c : e.a, e.z));
+				if (at == m_topEnds.end())
 				{
 					continue;
 				}
 				for (int j : at->second)
 				{
-					const WallEdge &t = edges[j];
+					const WallEdge &t = m_edges[j];
 					if (j == i || t.fn[0] * e.fn[0] + t.fn[1] * e.fn[1] <= 0.999f)
 					{
 						continue;
@@ -1046,8 +1072,8 @@ namespace BSPSeam
 					// Only one that goes on past the end: an overlapping or duplicate brush ending there too doesn't.
 					for (const float *q : {t.a, t.c})
 					{
-						float along = (q[0] - e.a[0]) * dir[0] + (q[1] - e.a[1]) * dir[1];
-						if (end ? along > span + 0.5f : along < -0.5f)
+						float along = (q[0] - e.a[0]) * line.dir[0] + (q[1] - e.a[1]) * line.dir[1];
+						if (end ? along > line.span + 0.5f : along < -0.5f)
 						{
 							ends &= ~(1 << end);
 						}
@@ -1061,20 +1087,17 @@ namespace BSPSeam
 		// cut the edge where those faces start and end, so even a short flush stretch gets a point of its own.
 		// A bottom edge's are top edges at its height, a top edge's bottom edges, a shrunk top edge's bottom edges up to 1u above it.
 		// Not floor or ramp edges: no wall face of the plane.
-		void EdgeSamples(IEngineTrace *et, int i)
+		void EdgeBuilder::SampleEdge(int i)
 		{
-			const Edges &edges = s_build.edges;
-			const auto &onPlane = s_build.onPlane;
-			const auto &nearBy = s_build.nearBy;
-			float spacing = s_build.spacing;
-			const WallEdge &e = edges[i];
-			float span = std::sqrt((e.c[0] - e.a[0]) * (e.c[0] - e.a[0]) + (e.c[1] - e.a[1]) * (e.c[1] - e.a[1]));
+			const WallEdge &e = m_edges[i];
+			const EdgeLine line(e);
+			float span = line.span;
+			const float (&dir)[2] = line.dir;
 			std::vector<float> cuts = {0.0f, span};
 			std::vector<std::array<float, 4>> above; // t's ends along e; how far e stands in front at each
 			int ends = EndsAt(i);
-			if (e.top || !e.shrunk)
+			if (e.Is(EK_TOP) || !e.shrunk)
 			{
-				float dir[2] = {(e.c[0] - e.a[0]) / span, (e.c[1] - e.a[1]) / span};
 				// A shrunk top edge's are 0.49 to 1.01u above it: on a leaning plane, under the keys of that whole stretch.
 				auto lo = PlaneKey(e, e.shrunk ? 0.49f : 0.0f);
 				int d0 = std::get<2>(lo), d1 = std::get<2>(PlaneKey(e, e.shrunk ? 1.01f : 0.0f));
@@ -1084,8 +1107,8 @@ namespace BSPSeam
 					// One bucket either side: a distance on a bucket boundary splits on vertex noise.
 					for (int d = (std::min)(d0, d1) - 1; d <= (std::max)(d0, d1) + 1; ++d)
 					{
-						auto it = onPlane.find({std::get<0>(lo), std::get<1>(lo), d});
-						if (it != onPlane.end())
+						auto it = m_onPlane.find({std::get<0>(lo), std::get<1>(lo), d});
+						if (it != m_onPlane.end())
 						{
 							coplanar.insert(coplanar.end(), it->second.begin(), it->second.end());
 						}
@@ -1101,8 +1124,8 @@ namespace BSPSeam
 						{
 							for (int y = k0[2]; y <= k1[2]; ++y)
 							{
-								auto it = nearBy.find({z, x, y});
-								if (it != nearBy.end())
+								auto it = m_nearBy.find({z, x, y});
+								if (it != m_nearBy.end())
 								{
 									coplanar.insert(coplanar.end(), it->second.begin(), it->second.end());
 								}
@@ -1112,10 +1135,10 @@ namespace BSPSeam
 				}
 				for (int j : coplanar)
 				{
-					const WallEdge &t = edges[j];
+					const WallEdge &t = m_edges[j];
 					float up = t.z - e.z;
-					if (std::fabs(t.fn[0] - e.fn[0]) > 0.002f || std::fabs(t.fn[1] - e.fn[1]) > 0.002f || t.top == e.top || t.floor || t.ramp
-						|| (e.shrunk ? up < 0.49f || up > 1.01f : std::fabs(up) > 0.01f))
+					if (std::fabs(t.fn[0] - e.fn[0]) > 0.002f || std::fabs(t.fn[1] - e.fn[1]) > 0.002f || t.Is(EK_TOP) == e.Is(EK_TOP)
+						|| t.Is(EK_FLOOR | EK_RAMP) || (e.shrunk ? up < 0.49f || up > 1.01f : std::fabs(up) > 0.01f))
 					{
 						continue;
 					}
@@ -1140,7 +1163,7 @@ namespace BSPSeam
 							cuts.push_back(at[k]);
 						}
 					}
-					if (e.top)
+					if (e.Is(EK_TOP))
 					{
 						above.push_back({at[0], at[1], front[0], front[1]});
 					}
@@ -1152,8 +1175,8 @@ namespace BSPSeam
 				for (int nb = 0; nb < 27; ++nb)
 				{
 					auto crossing =
-						s_build.wallFaces.find({std::get<0>(key) + nb % 3 - 1, std::get<1>(key) + nb / 3 % 3 - 1, std::get<2>(key) + nb / 9 - 1});
-					if (crossing == s_build.wallFaces.end())
+						m_wallFaces.find({std::get<0>(key) + nb % 3 - 1, std::get<1>(key) + nb / 3 % 3 - 1, std::get<2>(key) + nb / 9 - 1});
+					if (crossing == m_wallFaces.end())
 					{
 						continue;
 					}
@@ -1182,13 +1205,13 @@ namespace BSPSeam
 				}
 				std::sort(cuts.begin(), cuts.end());
 			}
+			// Out past it by more than the vertices' float noise: a ledge thinner than the plane key's 1/64u.
+			float noise = FloatNoise((std::max)({std::fabs(e.a[0]), std::fabs(e.a[1]), std::fabs(e.c[0]), std::fabs(e.c[1])}));
 			for (size_t k = 0; k + 1 < cuts.size(); ++k)
 			{
 				if (cuts[k + 1] - cuts[k] >= 0.5f)
 				{
 					float mid = (cuts[k] + cuts[k + 1]) * 0.5f;
-					// Out past it by more than the vertices' float noise: a ledge thinner than the plane key's 1/64u.
-					float noise = FloatNoise((std::max)({std::fabs(e.a[0]), std::fabs(e.a[1]), std::fabs(e.c[0]), std::fabs(e.c[1])}));
 					bool ownAbove = false, hair = false;
 					for (const auto &r : above)
 					{
@@ -1197,7 +1220,7 @@ namespace BSPSeam
 							(r[2] + (r[3] - r[2]) * (mid - r[0]) / (r[1] - r[0]) > noise ? hair : ownAbove) = true;
 						}
 					}
-					SampleSpan(et, e, cuts[k], cuts[k + 1], spacing, i, ownAbove || e.prop, hair && !ownAbove, ends);
+					SampleSpan(i, cuts[k], cuts[k + 1], ownAbove || e.Is(EK_PROP), hair && !ownAbove, ends);
 				}
 			}
 		}
@@ -1214,138 +1237,146 @@ namespace BSPSeam
 			return any;
 		}
 
-		// One unit of the build (a brush, a displacement, a prop, an edge, or a phase done at once); false when the build is done.
-		bool BuildUnit(IEngineTrace *et)
+		bool EdgeBuilder::Unit()
 		{
-			EdgeBuild &b = s_build;
-			switch (b.phase)
+			switch (m_phase)
 			{
-				case 0:
-					BSPData::ModelBrushes(0, b.world);
+				case LIST_WORLD:
+					BSPData::ModelBrushes(0, m_world);
 					break;
-				case 1:
-					if (b.next < (int)b.world.size())
+				case WORLD:
+					if (m_next < (int)m_world.size())
 					{
-						int brush = b.world[b.next++];
+						int brush = m_world[m_next++];
 						if (BSPData::BrushContents(brush) & MASK_PLAYERSOLID)
 						{
-							BrushFaceEdges(b.edges, brush, nullptr);
+							AddBrush(brush, nullptr);
 						}
 						return true;
 					}
 					break;
-				case 2:
-					b.ents = BrushEntities();
+				case LIST_BRUSH_ENTITIES:
+					m_ents = BrushEntities();
 					break;
-				case 3:
-					if (EntityEdges(et) || NextEntity(StartEntity))
+				case BRUSH_ENTITIES:
+					if (EntityPart() || NextEntity([this](ICollideable *c) { StartEntity(c); }))
 					{
 						return true;
 					}
 					break;
-				case 4:
+				case DISPLACEMENTS:
 					// All its back edges before its wall ends'.
-					if (b.edge < b.last)
+					if (m_edge < m_last)
 					{
-						for (int n = 0; n < kPart && b.edge < b.last; ++n)
+						for (int n = 0; n < kPart && m_edge < m_last; ++n)
 						{
-							WallEdge e = b.edges[b.edge++];
-							b.backs ? DispBackEdge(et, b.edges, e) : DispWallEnds(et, b.edges, e);
-						}
-						if (b.edge == b.last && b.backs)
-						{
-							b.backs = false;
-							b.edge = b.first;
-						}
-						return true;
-					}
-					if (BSPDisp::EngineReady() && b.next < BSPDisp::EngineCount())
-					{
-						b.first = b.edge = b.edges.size();
-						DispEdges(b.edges, b.next++);
-						b.last = b.edges.size();
-						b.backs = true;
-						return true;
-					}
-					break;
-				case 5:
-					if (b.next < BSPProps::RtCount())
-					{
-						PropEdges(et, b.edges, b.next, b.next + 1);
-						++b.next;
-						return true;
-					}
-					break;
-				case 6:
-					b.ents = SolidEntities({"prop_dynamic", "prop_dynamic_override"});
-					break;
-				case 7:
-					if (NextEntity([&](ICollideable *c) { DynamicPropEdges(et, c, b.edges); }))
-					{
-						return true;
-					}
-					break;
-				case 8:
-					// A batch a unit: a big map has a hundred thousand edges.
-					if (b.next < (int)b.edges.size())
-					{
-						for (int end = (std::min)((int)b.edges.size(), b.next + 256); b.next < end; ++b.next)
-						{
-							int i = b.next;
-							const WallEdge &e = b.edges[i];
-							b.onPlane[PlaneKey(e)].push_back(i);
-							b.nearBy[NearKey(e.z, e.fn[0], e.fn[1])].push_back(i);
-							if (e.top && !e.floor)
+							WallEdge e = m_edges[m_edge++];
+							if (m_backs)
 							{
-								b.topEnds[EndKey(e.a, e.z)].push_back(i);
-								b.topEnds[EndKey(e.c, e.z)].push_back(i);
+								AddDispBack(e);
+							}
+							else
+							{
+								AddDispWallEnds(e);
+							}
+						}
+						if (m_edge == m_last && m_backs)
+						{
+							m_backs = false;
+							m_edge = m_first;
+						}
+						return true;
+					}
+					if (BSPDisp::EngineReady() && m_next < BSPDisp::EngineCount())
+					{
+						m_first = m_edge = m_edges.size();
+						AddDisplacement(m_next++);
+						m_last = m_edges.size();
+						m_backs = true;
+						return true;
+					}
+					break;
+				case STATIC_PROPS:
+					if (m_next < BSPProps::RtCount())
+					{
+						ICollideable *c = BSPProps::RtProp(m_next++);
+						if (c && c->GetSolid() != SOLID_NONE && !(c->GetSolidFlags() & FSOLID_NOT_SOLID))
+						{
+							AddMesh(c);
+						}
+						return true;
+					}
+					break;
+				case LIST_DYNAMIC_PROPS:
+					m_ents = SolidEntities({"prop_dynamic", "prop_dynamic_override"});
+					break;
+				case DYNAMIC_PROPS:
+					if (NextEntity([this](ICollideable *c) { AddMesh(c); }))
+					{
+						return true;
+					}
+					break;
+				case INDEX:
+					// A batch a unit: a big map has a hundred thousand edges.
+					if (m_next < (int)m_edges.size())
+					{
+						for (int end = (std::min)((int)m_edges.size(), m_next + 256); m_next < end; ++m_next)
+						{
+							int i = m_next;
+							const WallEdge &e = m_edges[i];
+							m_onPlane[PlaneKey(e)].push_back(i);
+							m_nearBy[NearKey(e.z, e.fn[0], e.fn[1])].push_back(i);
+							if (e.Is(EK_TOP) && !e.Is(EK_FLOOR))
+							{
+								m_topEnds[EndKey(e.a, e.z)].push_back(i);
+								m_topEnds[EndKey(e.c, e.z)].push_back(i);
 							}
 						}
 						return true;
 					}
 					break;
-				case 9:
-					if (b.next < (int)b.edges.size())
+				case SAMPLE:
+					if (m_next < (int)m_edges.size())
 					{
-						EdgeSamples(et, b.next++);
+						SampleEdge(m_next++);
 						return true;
 					}
 					break;
-				case 10:
+				case FREE:
 					// Freeing a big map's at once takes 50 ms.
-					if (FreeSome(b.wallFaces) || FreeSome(b.onPlane) || FreeSome(b.nearBy) || FreeSome(b.topEnds))
+					if (FreeSome(m_wallFaces) || FreeSome(m_onPlane) || FreeSome(m_nearBy) || FreeSome(m_topEnds))
 					{
 						return true;
 					}
-					if (!b.edges.empty())
+					if (!m_edges.empty())
 					{
-						b.edges.resize(b.edges.size() - (std::min)(b.edges.size(), (size_t)4096));
+						m_edges.resize(m_edges.size() - (std::min)(m_edges.size(), (size_t)4096));
 						return true;
 					}
 					break;
-				default:
-				{
-					for (size_t i = 0; i < b.ends.size(); i += EDGE_POINT_FLOATS)
+				case END_POINTS:
+					for (const EdgePoint &end : m_ends)
 					{
-						b.points.Add(&b.ends[i]);
+						m_points.Add(end);
 					}
-					s_edgePoints[b.spacing] = std::move(b.points);
-					s_build = EdgeBuild();
+					break;
+				case DONE:
 					return false;
-				}
 			}
-			++b.phase;
-			b.next = 0;
-			return true;
+			++m_phase;
+			m_next = 0;
+			return m_phase != DONE;
 		}
 
 		// Without the engine's trace or tables a spacing gets no points.
 		void StartBuild(float spacing)
 		{
-			s_build = EdgeBuild();
-			s_build.spacing = spacing;
-			s_build.active = EngineIfaces::EngineTrace() && BSPData::Ready();
-			if (!s_build.active)
+			IEngineTrace *et = EngineIfaces::EngineTrace();
+			if (et && BSPData::Ready())
+			{
+				s_build = std::make_unique<EdgeBuilder>(et, spacing);
+			}
+			else
 			{
 				s_edgePoints[spacing];
 			}
@@ -1353,7 +1384,7 @@ namespace BSPSeam
 
 		void StartWaiting()
 		{
-			while (!s_build.active && !s_waiting.empty())
+			while (!s_build && !s_waiting.empty())
 			{
 				float spacing = s_waiting.front();
 				s_waiting.erase(s_waiting.begin());
@@ -1365,16 +1396,16 @@ namespace BSPSeam
 		}
 	} // namespace
 
-	void EdgePoints::Add(const float *row)
+	void EdgePoints::Add(const EdgePoint &point)
 	{
 		if (m_count % kChunk == 0)
 		{
-			m_chunks.emplace_back(new float[kChunk * EDGE_POINT_FLOATS]);
+			m_chunks.emplace_back(new EdgePoint[kChunk]);
 		}
-		std::copy(row, row + EDGE_POINT_FLOATS, &m_chunks.back()[m_count % kChunk * EDGE_POINT_FLOATS]);
+		m_chunks.back()[m_count % kChunk] = point;
 		++m_count;
 		CRC32_t crc = m_crc;
-		CRC32_ProcessBuffer(&crc, row, EDGE_POINT_FLOATS * (int)sizeof(float));
+		CRC32_ProcessBuffer(&crc, &point, (int)sizeof(point));
 		m_crc = crc;
 	}
 
@@ -1392,11 +1423,11 @@ namespace BSPSeam
 		{
 			return &it->second;
 		}
-		if (!s_build.active)
+		if (!s_build)
 		{
 			StartBuild(spacing);
 		}
-		else if (s_build.spacing != spacing && std::find(s_waiting.begin(), s_waiting.end(), spacing) == s_waiting.end())
+		else if (s_build->Spacing() != spacing && std::find(s_waiting.begin(), s_waiting.end(), spacing) == s_waiting.end())
 		{
 			s_waiting.push_back(spacing);
 		}
@@ -1406,15 +1437,12 @@ namespace BSPSeam
 
 	bool EdgeBuildStep(std::chrono::steady_clock::time_point until)
 	{
-		IEngineTrace *et = EngineIfaces::EngineTrace();
-		if (!s_build.active || !et)
+		while (s_build)
 		{
-			return false;
-		}
-		while (s_build.active)
-		{
-			if (!BuildUnit(et))
+			if (!s_build->Unit())
 			{
+				s_edgePoints[s_build->Spacing()] = s_build->TakePoints();
+				s_build.reset();
 				StartWaiting();
 			}
 			if (std::chrono::steady_clock::now() >= until)
@@ -1422,18 +1450,18 @@ namespace BSPSeam
 				break;
 			}
 		}
-		return s_build.active;
+		return EdgeBuilding();
 	}
 
 	bool EdgeBuilding()
 	{
-		return s_build.active;
+		return s_build != nullptr;
 	}
 
 	void Clear()
 	{
 		s_edgePoints.clear();
 		s_waiting.clear();
-		s_build = EdgeBuild();
+		s_build.reset();
 	}
 } // namespace BSPSeam

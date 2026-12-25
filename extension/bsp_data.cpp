@@ -870,6 +870,7 @@ namespace BSPData
 
 	void ModelBrushes(int model, std::vector<int> &out)
 	{
+		out.clear();
 		const uint8_t *m = CModelPtr(model);
 		if (!m)
 		{

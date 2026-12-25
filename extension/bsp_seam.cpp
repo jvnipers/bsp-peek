@@ -1,5 +1,6 @@
 #include "bsp_seam.h"
 #include "bsp_seam_filter.h"
+#include "bsp_seam_move.h"
 #include "bsp_data.h"
 #include "bsp_disp.h"
 #include "bsp_props.h"
@@ -39,78 +40,6 @@ namespace BSPSeam
 		// top passes the edge): the upper, v (eps - g) / (H_b + H_h - o + eps), is under twice that for a tall brush.
 		const float kTbPushes[] = {1e-6f, 3e-6f, 1e-5f, 3e-5f, 1e-4f, 2e-4f, 4e-4f};
 		const float kTbOverLow[] = {1.05f, 1.3f, 2.0f, 4.0f};
-		// Movement pads its list box (MovementListBox): a brush only touching the hull's box is in it.
-		const Vector kListPad(18.0f, 18.0f, 18.0f);
-
-		// Owns its trace list (null if the engine gave none). The standing hull until Hull(true).
-		struct MoveTrace
-		{
-			IEngineTrace *et;
-			ITraceListData *list;
-			MovementFilter filter;
-			Vector mins {-16.0f, -16.0f, 0.0f}, maxs {16.0f, 16.0f, 72.0f};
-			// gokz-momsurffix replaces TryPlayerMove (AirMove).
-			bool surfFix;
-
-			explicit MoveTrace(IEngineTrace *engineTrace, bool surfFix = false)
-				: et(engineTrace), list(engineTrace->AllocTraceListData()), surfFix(surfFix)
-			{
-			}
-
-			MoveTrace(const MoveTrace &) = delete;
-			MoveTrace &operator=(const MoveTrace &) = delete;
-
-			~MoveTrace()
-			{
-				if (list)
-				{
-					et->FreeTraceListData(list);
-				}
-			}
-
-			void Hull(bool ducked)
-			{
-				maxs.z = ducked ? 54.0f : 72.0f;
-			}
-
-			// boxMins, boxMaxs: another box than the hull's.
-			void Run(const Vector &from, const Vector &to, CGameTrace &tr, const Vector *boxMins = nullptr, const Vector *boxMaxs = nullptr)
-			{
-				Ray_t ray;
-				ray.Init(from, to, boxMins ? *boxMins : mins, boxMaxs ? *boxMaxs : maxs);
-				tr.fraction = 1.0f;
-				tr.startsolid = false;
-				tr.allsolid = false;
-				if (list->CanTraceRay(ray))
-				{
-					et->TraceRayAgainstLeafAndEntityList(ray, list, MASK_PLAYERSOLID, &filter, &tr);
-				}
-				else
-				{
-					et->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
-				}
-			}
-
-			// The list movement sets up for a tick from origin at vel (MovementListBox).
-			void ListForMove(const Vector &origin, const float vel[3], float maxspeed, float frametime)
-			{
-				const float o[3] = {origin.x, origin.y, origin.z};
-				float mn[3], mx[3];
-				collide::MovementListBox(o, vel, maxspeed, frametime, collide::STEP_SIZE, mn, mx);
-				et->SetupLeafAndEntityListBox(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), list);
-			}
-
-			// Run with the list box around the sweep, padded as movement pads it, reaching extraDown lower too.
-			void RunListed(const Vector &from, const Vector &to, CGameTrace &tr, float extraDown = 0.0f)
-			{
-				Vector lo, hi;
-				VectorMin(from, to, lo);
-				VectorMax(from, to, hi);
-				lo.z -= extraDown;
-				et->SetupLeafAndEntityListBox(lo + mins - kListPad, hi + maxs + kListPad, list);
-				Run(from, to, tr);
-			}
-		};
 
 		// The axis of an axial wall normal (box brushes are axial), -1 for another. A plugin's normal is taken within 0.001;
 		// an engine plane's normal of an axial face is exact (the tests on hits compare with 1.0).
@@ -151,14 +80,14 @@ namespace BSPSeam
 			{
 				CGameTrace tr;
 				Down(p, tr);
-				if (Stuck(p) || tr.startsolid || tr.fraction >= 1.0f || tr.plane.normal.z < 0.7f)
+				if (Stuck(p) || !IsFloor(tr))
 				{
 					return false;
 				}
 				Vector rest = tr.endpos;
 				mt.Run(rest, rest - Vector(0.0f, 0.0f, 20.0f), tr);
 				groundZ = tr.endpos.z;
-				return !tr.startsolid && tr.fraction < 1.0f && tr.plane.normal.z >= 0.7f && tr.endpos.z > rest.z - 0.1f;
+				return IsFloor(tr) && tr.endpos.z > rest.z - 0.1f;
 			}
 
 			// Exactly on a face the point test and the sweeps round its distance differently: every move can stop at once.
@@ -168,7 +97,7 @@ namespace BSPSeam
 				Vector up(p.x, p.y, p.z + 2.0f), down(p.x, p.y, p.z - 2.0f);
 				CGameTrace tr;
 				mt.RunListed(up, down, tr);
-				if (drop && (tr.startsolid || tr.fraction <= 0.0f || tr.fraction >= 1.0f || tr.plane.normal.z < 0.7f))
+				if (drop && (!IsFloor(tr) || tr.fraction <= 0.0f))
 				{
 					return false;
 				}
@@ -182,13 +111,10 @@ namespace BSPSeam
 				Vector up(p.x, p.y, p.z + 1.0f), down(p.x, p.y, p.z - 2.0f);
 				CGameTrace tr;
 				mt.RunListed(up, down, tr);
-				return !tr.startsolid && tr.fraction < 1.0f && tr.plane.normal.z >= 0.7f;
+				return IsFloor(tr);
 			}
 		};
 
-		// A displacement hit on an axis-aligned normal reports that face's coordinate as dist: the sign is off on a negative axis.
-		// A vphysics hit (a prop) reports the plane through the hull's origin,
-		// far from the contact: then the face is taken 1/32 behind the contact, and own is false.
 		// tr.plane.dist in world space: a brush entity's is in its model space.
 		float WorldPlaneDist(const CGameTrace &tr)
 		{
@@ -198,6 +124,10 @@ namespace BSPSeam
 			return tr.plane.dist + (ent && ent->GetSolid() == SOLID_BSP ? DotProduct(tr.plane.normal, ent->GetCollisionOrigin()) : 0.0f);
 		}
 
+		// The distance of the face tr hit.
+		// A displacement hit on an axis-aligned normal reports that face's coordinate as dist: the sign is off on a negative axis.
+		// A vphysics hit (a prop) reports the plane through the hull's origin, far from the contact:
+		// then the face is taken 1/32 behind the contact, and own is false.
 		float HitDist(const CGameTrace &tr, const Vector &mins, const Vector &maxs, bool *own = nullptr)
 		{
 			const Vector &n = tr.plane.normal;
@@ -217,7 +147,7 @@ namespace BSPSeam
 			{
 				*own = plane;
 			}
-			return plane ? d : c - 0.03125f;
+			return plane ? d : c - collide::DIST_EPSILON;
 		}
 
 		// The wall ok accepts, swept at z from 48u out, then from just past a hull's reach (a side wall can fill the far start).
@@ -264,348 +194,17 @@ namespace BSPSeam
 			return false;
 		}
 
-		// AirAccelerate's step for this hull: ducked, the input is 0.34 of it;
-		// CategorizePosition leaves friction 0.25 after a rise of 140 u/s or less, and the last tick moved at vz + halfG.
-		float AirScale(const MoveTrace &mt, float vz, float halfG)
-		{
-			return (mt.maxs.z < 72.0f ? 0.34f : 1.0f) * ((vz + halfG > 0.0f && vz + halfG <= 140.0f) ? 0.25f : 1.0f);
-		}
-
-		// ClipVelocity (server.so 0x7081C0), overbounce 1.
-		Vector ClipVelocity(const Vector &in, const Vector &n)
-		{
-			Vector out = in - n * DotProduct(in, n);
-			float adjust = DotProduct(out, n);
-			if (adjust < 0.0f)
-			{
-				out -= n * (std::min)(adjust, -collide::DIST_EPSILON);
-			}
-			return out;
-		}
-
-		// TryPlayerMove (server.so 0x70C600) in the air, sv_bounce 0: planes collect while the hull doesn't move; one clips,
-		// several clip until one fits them all, else two slide along their crease and more stop it. False if it starts solid.
-		bool VanillaAirMove(MoveTrace &mt, Vector &origin, Vector &vel, float frametime)
-		{
-			const int kMaxPlanes = 5;
-			Vector planes[kMaxPlanes], original = vel, primal = vel;
-			int numPlanes = 0;
-			float timeLeft = frametime, allFraction = 0.0f;
-			CGameTrace tr;
-			for (int bump = 0; bump < 4 && vel.Length() != 0.0f; ++bump)
-			{
-				mt.Run(origin, origin + vel * timeLeft, tr);
-				if (tr.startsolid)
-				{
-					return false;
-				}
-				float fraction = (tr.fraction > 0.0f && tr.fraction < 0.0001f) ? 0.0f : tr.fraction;
-				allFraction += fraction;
-				if (fraction == 1.0f)
-				{
-					// A sweep can end stuck in a displacement's triangles: the move stops.
-					Vector end = tr.endpos;
-					mt.Run(end, end, tr);
-					if (tr.startsolid || tr.fraction != 1.0f)
-					{
-						vel.Init();
-						break;
-					}
-					origin = end;
-					break;
-				}
-				if (fraction > 0.0f)
-				{
-					origin = tr.endpos;
-					original = vel;
-					numPlanes = 0;
-				}
-				Vector n = tr.plane.normal;
-				if (std::fabs(n.z) < 0.0001f)
-				{
-					n.z = 0.0f;
-				}
-				timeLeft -= timeLeft * fraction;
-				if (numPlanes >= kMaxPlanes)
-				{
-					vel.Init();
-					break;
-				}
-				planes[numPlanes++] = n;
-				if (numPlanes == 1)
-				{
-					vel = original = ClipVelocity(original, planes[0]);
-					continue;
-				}
-				int i, j;
-				for (i = 0; i < numPlanes; ++i)
-				{
-					vel = ClipVelocity(original, planes[i]);
-					for (j = 0; j < numPlanes && (j == i || DotProduct(vel, planes[j]) >= 0.0f); ++j)
-					{
-					}
-					if (j == numPlanes)
-					{
-						break;
-					}
-				}
-				if (i == numPlanes)
-				{
-					if (numPlanes != 2)
-					{
-						vel.Init();
-						break;
-					}
-					Vector crease = CrossProduct(planes[0], planes[1]);
-					crease *= 1.0f / (crease.Length() + FLT_EPSILON);
-					vel = crease * DotProduct(vel, crease);
-				}
-				// Turned against the move it began with: stop, as in a sloping corner.
-				if (DotProduct(primal, vel) <= 0.0f)
-				{
-					vel.Init();
-					break;
-				}
-			}
-			if (allFraction == 0.0f)
-			{
-				vel.Init();
-			}
-			return true;
-		}
-
-		bool NearZero(const Vector &v)
-		{
-			return std::fabs(v.x) <= FLT_EPSILON && std::fabs(v.y) <= FLT_EPSILON && std::fabs(v.z) <= FLT_EPSILON;
-		}
-
-		bool InUnit(const Vector &v)
-		{
-			return std::fabs(v.x) <= 1.0f && std::fabs(v.y) <= 1.0f && std::fabs(v.z) <= 1.0f;
-		}
-
-		// gokz-momsurffix's IsValidMovementTrace: plane.type as the plugin reads it, though it doesn't follow the normal on box brushes.
-		bool SurfFixValid(MoveTrace &mt, const CGameTrace &pm, const Vector &n)
-		{
-			if (pm.allsolid || pm.startsolid || (std::fabs(pm.fraction) <= FLT_EPSILON && pm.plane.type >= PLANE_Z && n.z < 0.7f) || !InUnit(n))
-			{
-				return false;
-			}
-			CGameTrace stuck;
-			mt.Run(pm.endpos, pm.endpos, stuck);
-			return !stuck.startsolid && std::fabs(stuck.fraction - 1.0f) <= FLT_EPSILON;
-		}
-
-		// Its stuck-on-ramp retrace: 27 boxes around the move, the normals of those that hit summed. False when none is found.
-		bool SurfFixRampPlane(MoveTrace &mt, const Vector &fixedOrigin, const Vector &end, int bump, Vector &plane)
-		{
-			const float retrace = collide::DIST_EPSILON;
-			const float offsets[3] = {bump * 2.0f * -retrace, 0.0f, bump * 2.0f * retrace};
-			plane.Init();
-			int found = 0;
-			CGameTrace tr;
-			for (int i = 0; i < 27; ++i)
-			{
-				Vector offset(offsets[i / 9], offsets[(i / 3) % 3], offsets[i % 3]), mins, maxs;
-				for (int k = 0; k < 3; ++k)
-				{
-					float low = offset[k] * 0.5f, high = offset[k] * 0.5f;
-					if (offset[k] > 0.0f)
-					{
-						low /= 2.0f;
-					}
-					if (offset[k] < 0.0f)
-					{
-						high /= 2.0f;
-					}
-					mins[k] = mt.mins[k] - low;
-					maxs[k] = mt.maxs[k] + high;
-				}
-				mt.Run(fixedOrigin + offset, end - offset, tr, &mins, &maxs);
-				if (InUnit(tr.plane.normal) && tr.fraction > 0.0f && tr.fraction < 1.0f && !tr.startsolid)
-				{
-					++found;
-					plane += tr.plane.normal;
-				}
-			}
-			if (!found || NearZero(plane))
-			{
-				return false;
-			}
-			VectorNormalize(plane);
-			return true;
-		}
-
-		// gokz-momsurffix's TryPlayerMove in the air (GOKZ's version), sv_bounce 0; GOTAS's SurfFixMove, checked on the server.
-		// False if it starts solid.
-		bool SurfFixAirMove(MoveTrace &mt, Vector &origin, Vector &vel, float frametime)
-		{
-			const int kMaxPlanes = 5, kBumps = 8;
-			Vector planes[kMaxPlanes], original = vel, primal = vel, fixedOrigin = origin;
-			Vector validPlane(0.0f, 0.0f, 0.0f), end(0.0f, 0.0f, 0.0f), pmNormal(0.0f, 0.0f, 0.0f);
-			CGameTrace pm;
-			float timeLeft = frametime, allFraction = 0.0f;
-			int numPlanes = 0;
-			bool stuckOnRamp = false, hasValidPlane = false;
-			for (int bump = 0; bump < kBumps && vel.LengthSqr() != 0.0f; ++bump)
-			{
-				if (stuckOnRamp)
-				{
-					if (!hasValidPlane)
-					{
-						if (!NearZero(pmNormal) && validPlane != pmNormal)
-						{
-							validPlane = pmNormal;
-							hasValidPlane = true;
-						}
-						else
-						{
-							for (int i = numPlanes - 1; i >= 0; --i)
-							{
-								if (!NearZero(planes[i]) && InUnit(planes[i]) && validPlane != planes[i])
-								{
-									validPlane = planes[i];
-									hasValidPlane = true;
-									break;
-								}
-							}
-						}
-					}
-					if (hasValidPlane)
-					{
-						vel = original = ClipVelocity(vel, validPlane);
-					}
-					else if ((vel.z < -6.25f || vel.z > 0.0f) && SurfFixRampPlane(mt, fixedOrigin, end, bump, validPlane))
-					{
-						hasValidPlane = true;
-						continue;
-					}
-					if (!hasValidPlane)
-					{
-						stuckOnRamp = false;
-						continue;
-					}
-					fixedOrigin += validPlane * collide::DIST_EPSILON;
-				}
-				end = fixedOrigin + vel * timeLeft;
-				if (stuckOnRamp)
-				{
-					mt.Run(fixedOrigin, end, pm);
-					pmNormal = validPlane;
-				}
-				else
-				{
-					mt.Run(origin, end, pm);
-					pmNormal = pm.plane.normal;
-					if (bump == 0 && pm.startsolid)
-					{
-						return false;
-					}
-				}
-				if (bump > 0 && !SurfFixValid(mt, pm, pmNormal))
-				{
-					hasValidPlane = false;
-					stuckOnRamp = true;
-					continue;
-				}
-				if (pm.fraction > 0.0f)
-				{
-					if (bump == 0 && pm.fraction == 1.0f)
-					{
-						CGameTrace stuck;
-						mt.Run(pm.endpos, pm.endpos, stuck);
-						if (stuck.startsolid || stuck.fraction != 1.0f)
-						{
-							hasValidPlane = false;
-							stuckOnRamp = true;
-							continue;
-						}
-					}
-					hasValidPlane = false;
-					stuckOnRamp = false;
-					original = vel;
-					origin = fixedOrigin = pm.endpos;
-					allFraction += pm.fraction;
-					numPlanes = 0;
-				}
-				if (std::fabs(pm.fraction - 1.0f) <= FLT_EPSILON)
-				{
-					break;
-				}
-				timeLeft -= timeLeft * pm.fraction;
-				if (numPlanes >= kMaxPlanes)
-				{
-					vel.Init();
-					break;
-				}
-				planes[numPlanes++] = pmNormal;
-				int i, j;
-				for (i = 0; i < numPlanes; ++i)
-				{
-					vel = ClipVelocity(original, planes[i]);
-					for (j = 0; j < numPlanes && (j == i || DotProduct(vel, planes[j]) >= 0.0f); ++j)
-					{
-					}
-					if (j == numPlanes)
-					{
-						break;
-					}
-				}
-				if (i == numPlanes)
-				{
-					if (numPlanes != 2)
-					{
-						vel.Init();
-						break;
-					}
-					if (std::fabs(planes[0].x - planes[1].x) <= FLT_EPSILON && std::fabs(planes[0].y - planes[1].y) <= FLT_EPSILON
-						&& std::fabs(planes[0].z - planes[1].z) <= FLT_EPSILON)
-					{
-						vel.x = original.x + planes[0].x * 2.0f;
-						vel.y = original.y + planes[0].y * 2.0f;
-						break;
-					}
-					Vector crease = CrossProduct(planes[0], planes[1]);
-					VectorNormalize(crease);
-					vel = crease * DotProduct(vel, crease);
-				}
-				if (DotProduct(vel, primal) <= 0.0f)
-				{
-					vel.Init();
-					break;
-				}
-			}
-			if (std::fabs(allFraction) <= FLT_EPSILON)
-			{
-				vel.Init();
-			}
-			return true;
-		}
-
-		bool AirMove(MoveTrace &mt, Vector &origin, Vector &vel, float frametime)
-		{
-			return mt.surfFix ? SurfFixAirMove(mt, origin, vel, frametime) : VanillaAirMove(mt, origin, vel, frametime);
-		}
-
-		// AirAccelerate's add along the wish into the wall: 30 u/s at most, the hull's step at a time.
-		float WallAdd(const MoveTrace &mt, const Vector &vel, const float normal[3], float frametime, float halfG, float airaccelerate,
-					  float maxspeed)
-		{
-			float vin = -(vel.x * normal[0] + vel.y * normal[1]);
-			return (std::min)((std::max)(30.0f - vin, 0.0f), airaccelerate * maxspeed * frametime * AirScale(mt, vel.z, halfG));
-		}
-
 		// The tick before the hover, pressing into the wall:
 		// from one tick's travel past the seam (above it for a fall, under it for a rise) to the hover's start height at origin.
 		// In: the hover tick's start (origin, vel). Out: where the arrival ends, which must be off the ground and in the window:
 		// the feet (or the head) at most 2 DIST_EPSILON from the seam, on its side.
-		bool Arrive(MoveTrace &mt, Vector &origin, Vector &vel, float seamZ, const float normal[3], float frametime, float halfG, float airaccelerate,
-					float maxspeed, bool head)
+		bool Arrive(MoveTrace &mt, Vector &origin, Vector &vel, float seamZ, const float normal[3], const MoveValues &values, bool head)
 		{
+			float frametime = values.frametime, halfG = values.gravity * 0.5f * frametime;
 			Vector v(vel.x, vel.y, vel.z + 2.0f * halfG);
 			Vector p(origin.x, origin.y, origin.z - (vel.z + halfG) * frametime);
-			mt.ListForMove(p, &v.x, maxspeed, frametime);
-			float add = WallAdd(mt, v, normal, frametime, halfG, airaccelerate, maxspeed);
+			mt.ListForMove(p, &v.x, values.maxspeed, frametime);
+			float add = WallAdd(mt, v, normal, values, halfG);
 			v.z -= halfG;
 			v.x -= normal[0] * add;
 			v.y -= normal[1] * add;
@@ -618,7 +217,7 @@ namespace BSPSeam
 			if (v.z <= 140.0f)
 			{
 				mt.Run(p, p - Vector(0.0f, 0.0f, 2.0f), tr);
-				if (!tr.startsolid && tr.fraction < 1.0f && tr.plane.normal.z >= 0.7f)
+				if (IsFloor(tr))
 				{
 					return false;
 				}
@@ -635,14 +234,14 @@ namespace BSPSeam
 		}
 
 		// head: rising into a ceiling (normals flipped); a start whose rise meets an overhang isn't one.
-		bool Caught(MoveTrace &mt, const Vector &start, const Vector &vel, const float normal[3], float frametime, float gravity, float airaccelerate,
-					float maxspeed, bool head, bool &wallNonAxial)
+		bool Caught(MoveTrace &mt, const Vector &start, const Vector &vel, const float normal[3], const MoveValues &values, bool head,
+					bool &wallNonAxial)
 		{
 			float up = head ? -1.0f : 1.0f;
-			mt.ListForMove(start, &vel.x, maxspeed, frametime);
+			float frametime = values.frametime, halfG = values.gravity * 0.5f * frametime;
+			mt.ListForMove(start, &vel.x, values.maxspeed, frametime);
 
-			float halfG = gravity * 0.5f * frametime;
-			float add = WallAdd(mt, vel, normal, frametime, halfG, airaccelerate, maxspeed);
+			float add = WallAdd(mt, vel, normal, values, halfG);
 			Vector v(vel.x - normal[0] * add, vel.y - normal[1] * add, vel.z - halfG);
 			CGameTrace tr;
 			mt.Run(start, start + v * frametime, tr);
@@ -749,7 +348,6 @@ namespace BSPSeam
 					continue;
 				}
 				const Vector &o = c->GetCollisionOrigin();
-				brushes.clear();
 				BSPData::ModelBrushes(model, brushes);
 				for (int b : brushes)
 				{
@@ -816,7 +414,8 @@ namespace BSPSeam
 	{
 		MoveTrace mt;
 		float wallPos[3], normal[3];
-		float seamZ, frametime, gravity, airaccelerate, maxspeed;
+		float seamZ;
+		MoveValues values;
 		bool head;
 
 		int duck = 0;
@@ -829,7 +428,7 @@ namespace BSPSeam
 		bool speedHit[std::size(kCatchSpeeds)] = {}, walkInSpeedHit[std::size(kCatchSpeeds)] = {};
 		float outStart[6] = {};
 
-		State(IEngineTrace *et, bool surfFix) : mt(et, surfFix) {}
+		State(IEngineTrace *et, const MoveValues &values) : mt(et, values.surfFix), values(values) {}
 
 		void NextGap()
 		{
@@ -863,7 +462,7 @@ namespace BSPSeam
 
 		bool FindStart()
 		{
-			float into = 0.03125f - kCatchGaps[gap];
+			float into = collide::DIST_EPSILON - kCatchGaps[gap];
 			start.x = hit.endpos.x - normal[0] * into;
 			start.y = hit.endpos.y - normal[1] * into;
 			CGameTrace at;
@@ -882,16 +481,14 @@ namespace BSPSeam
 				return;
 			}
 			// Arrive's push stops a hull further out 1/32u off the wall too.
-			bool exact = !head && dz == 0 && kCatchGaps[gap] >= 0.03125f;
-			float halfG = gravity * 0.5f * frametime;
+			bool exact = !head && dz == 0 && kCatchGaps[gap] >= collide::DIST_EPSILON;
 			for (float vin : kCatchIn)
 			{
 				Vector sample(-normal[0] * vin, -normal[1] * vin, head ? kCatchSpeeds[s] : -kCatchSpeeds[s]);
 				Vector p = start, vel = sample;
 				bool nonAxial = false;
-				bool held = exact ? Caught(mt, start, sample, normal, frametime, gravity, airaccelerate, maxspeed, head, nonAxial)
-								  : Arrive(mt, p, vel, seamZ, normal, frametime, halfG, airaccelerate, maxspeed, head)
-										&& Caught(mt, p, vel, normal, frametime, gravity, airaccelerate, maxspeed, head, nonAxial);
+				bool held = exact ? BSPSeam::Caught(mt, start, sample, normal, values, head, nonAxial)
+								  : Arrive(mt, p, vel, seamZ, normal, values, head) && BSPSeam::Caught(mt, p, vel, normal, values, head, nonAxial);
 				if (!held)
 				{
 					continue;
@@ -912,15 +509,14 @@ namespace BSPSeam
 		}
 	};
 
-	CatchSearch::CatchSearch(const float wallPos[3], const float normal[3], float seamZ, float frametime, float gravity, float airaccelerate,
-							 float maxspeed, bool head, bool surfFix)
+	CatchSearch::CatchSearch(const float wallPos[3], const float normal[3], float seamZ, const MoveValues &values, bool head)
 	{
 		IEngineTrace *et = EngineIfaces::EngineTrace();
 		if (!et)
 		{
 			return;
 		}
-		m_state = std::make_unique<State>(et, surfFix);
+		m_state = std::make_unique<State>(et, values);
 		if (!m_state->mt.list)
 		{
 			m_state.reset();
@@ -929,10 +525,6 @@ namespace BSPSeam
 		std::copy(wallPos, wallPos + 3, m_state->wallPos);
 		std::copy(normal, normal + 3, m_state->normal);
 		m_state->seamZ = seamZ;
-		m_state->frametime = frametime;
-		m_state->gravity = gravity;
-		m_state->airaccelerate = airaccelerate;
-		m_state->maxspeed = maxspeed;
 		m_state->head = head;
 	}
 
@@ -994,18 +586,18 @@ namespace BSPSeam
 		return m_state->flags ? flags : flags | CATCH_WALK_IN;
 	}
 
-	int Catch(const float wallPos[3], const float normal[3], float seamZ, float frametime, float gravity, float airaccelerate, float maxspeed,
-			  float outSpeed[2], float outStart[6], bool head, bool surfFix)
+	int Catch(const float wallPos[3], const float normal[3], float seamZ, const MoveValues &values, bool head, float outSpeed[2], float outStart[6])
 	{
-		CatchSearch search(wallPos, normal, seamZ, frametime, gravity, airaccelerate, maxspeed, head, surfFix);
+		CatchSearch search(wallPos, normal, seamZ, values, head);
 		while (search.Step())
 		{
 		}
 		return search.Result(outSpeed, outStart);
 	}
 
-	int TexturebugCatch(const float wallPos[3], const float normal[3], float edgeZ, float frametime, float gravity, float maxspeed, float outInfo[2])
+	int TexturebugCatch(const float wallPos[3], const float normal[3], float edgeZ, const MoveValues &values, float outInfo[2])
 	{
+		float frametime = values.frametime, maxspeed = values.maxspeed;
 		outInfo[0] = 0.0f;
 		outInfo[1] = 0.0f;
 		IEngineTrace *et = EngineIfaces::EngineTrace();
@@ -1020,7 +612,7 @@ namespace BSPSeam
 		}
 		float sign = normal[axis] > 0.0f ? 1.0f : -1.0f;
 		int flags = 0;
-		float halfG = gravity * 0.5f * frametime;
+		float halfG = values.gravity * 0.5f * frametime;
 		MoveTrace mt(et);
 		if (!mt.list)
 		{
@@ -1077,7 +669,7 @@ namespace BSPSeam
 						mt.ListForMove(start, fall, maxspeed, frametime);
 						mt.Run(start, start - Vector(0.0f, 0.0f, 2.0f), at);
 					}
-					if (!at.startsolid && at.fraction < 1.0f && at.plane.normal.z >= 0.7f)
+					if (IsFloor(at))
 					{
 						continue;
 					}
@@ -1149,7 +741,7 @@ namespace BSPSeam
 		for (int duck = 0; duck < 2; ++duck)
 		{
 			mt.Hull(duck);
-			float z = edgeZ + 0.03125f;
+			float z = edgeZ + collide::DIST_EPSILON;
 			// The face the hull rests against, 1u up: lower, a ramp rising into the wall is in the way.
 			CGameTrace hit;
 			// Up to 1u behind the point (a ledge's wall); a face further out is another strip's.
@@ -1204,7 +796,7 @@ namespace BSPSeam
 			else
 			{
 				// Two float steps past the clear boundary: closer, list traces start solid at other heights.
-				float lo = 0.0f, hi = 0.03125f;
+				float lo = 0.0f, hi = collide::DIST_EPSILON;
 				if (!ht.Clear(at(hi)))
 				{
 					continue;
@@ -1242,7 +834,7 @@ namespace BSPSeam
 				if (!own)
 				{
 					setposGap = creptGap;
-					creptGap = (std::max)(creptGap, hi + 0.9f * 0.03125f);
+					creptGap = (std::max)(creptGap, hi + 0.9f * collide::DIST_EPSILON);
 				}
 			}
 			Vector crept = at(creptGap);
@@ -1268,7 +860,7 @@ namespace BSPSeam
 					(ht.Stands(at(mid), g) ? lo : hi) = mid;
 				}
 				// On a face leaning back, across at the edge's height.
-				outInfo[0] = (std::max)(outInfo[0], f.z > 0.0f ? (lo - f.z * 0.03125f) / (float)std::sqrt(h) : lo);
+				outInfo[0] = (std::max)(outInfo[0], f.z > 0.0f ? (lo - f.z * collide::DIST_EPSILON) / (float)std::sqrt(h) : lo);
 			}
 			else if ((axis >= 0 || !own) && !creep && ht.Stands(at(setposGap), groundZ) && ht.Moves(at(setposGap), own))
 			{
@@ -1298,7 +890,7 @@ namespace BSPSeam
 		{
 			return 0;
 		}
-		float sign = normal[axis] > 0.0f ? 1.0f : -1.0f, z = edgeZ + 0.03125f;
+		float sign = normal[axis] > 0.0f ? 1.0f : -1.0f, z = edgeZ + collide::DIST_EPSILON;
 		MoveTrace mt(et);
 		if (!mt.list)
 		{
@@ -1333,7 +925,7 @@ namespace BSPSeam
 			{
 				CGameTrace tr;
 				ht.Down(origin(s, 0.0f), tr);
-				return tr.startsolid || ht.Stuck(origin(s, 0.0f)) || (tr.fraction < 1.0f && tr.plane.normal.z >= 0.7f);
+				return tr.startsolid || ht.Stuck(origin(s, 0.0f)) || IsFloor(tr);
 			};
 			auto inside = [&](float s)
 			{
@@ -1369,9 +961,8 @@ namespace BSPSeam
 			// Not a floor 1u into the wall either (the top past the cover), nor 1u out.
 			CGameTrace tin;
 			ht.Down(origin(mid, -1.0f), tin);
-			bool floorIn = !tin.startsolid && tin.fraction < 1.0f && tin.plane.normal.z >= 0.7f;
 			bool floorOut = ht.FloorOut(origin(mid, 1.0f));
-			if (!stands || floorIn || floorOut)
+			if (!stands || IsFloor(tin) || floorOut)
 			{
 				continue;
 			}
@@ -1599,7 +1190,10 @@ namespace BSPSeam
 				EngineIfaces::StaticPropMgr()->GetAllStaticPropsInAABB(boxMin, boxMax, &props);
 				for (int i = 0; i < props.Count(); ++i)
 				{
-					AddBounds(props[i], mn, mx, zs);
+					if (props[i])
+					{
+						AddBounds(props[i], mn, mx, zs);
+					}
 				}
 			}
 			for (ICollideable *c : MovementEntities(boxMin, boxMax, [](IHandleEntity *, ICollideable *) { return true; }))

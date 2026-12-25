@@ -7,6 +7,7 @@
 #include "tier1/checksum_crc.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -39,41 +40,46 @@ namespace BSPOverlay
 		constexpr uint32_t kFormat = 1;
 		constexpr int kAllKinds = KIND_PIXELSURF | KIND_HEADSEAM | KIND_TEXTUREBUG | KIND_PIXELWALK | KIND_PIXELWALK_EXACT | KIND_PIXELSURF_WALK_IN;
 
+		using BSPSeam::EdgePoint;
+		using BSPSeam::MoveValues;
 		using Points = BSPSeam::EdgePoints;
 
-		// The kinds of mask caught at point row moved shift units along its edge.
+		// The kinds of mask caught at a point moved shift units along its edge.
 		// Pixelsurf needs the wall to go on past the edge, something holding a hull over it against the wall, or the wall rising into it as a ramp;
 		// head seam and texturebug come from bottom edges and from top edges a face goes on flush above (a seam the lower face's edge stands for).
 		struct PointTest
 		{
 			int kinds = 0;
 
-			void Start(const float *atRow, float shift, int kindMask, const float *values)
+			void Start(const EdgePoint &at, float shift, int kindMask, const MoveValues &moveValues)
 			{
-				row = atRow;
+				point = &at;
 				mask = kindMask;
-				v = values;
+				values = &moveValues;
 				kinds = 0;
 				stage = PIXELWALK;
 				search.reset();
-				const float at[3] = {row[0] - row[4] * shift, row[1] + row[3] * shift, row[2]}, normal[3] = {row[3], row[4], 0.0f};
-				std::copy(at, at + 3, wall);
-				std::copy(normal, normal + 3, flat);
+				wall[0] = at.pos[0] - at.normal[1] * shift;
+				wall[1] = at.pos[1] + at.normal[0] * shift;
+				wall[2] = at.pos[2];
+				flat[0] = at.normal[0];
+				flat[1] = at.normal[1];
+				flat[2] = 0.0f;
 			}
 
 			// False once done.
 			bool Step()
 			{
-				int bits = (int)std::floor(row[6]);
+				int bits = point->Bits();
 				switch (stage)
 				{
 					case PIXELWALK:
 						// A covered top edge's end: only the exact-position pixelwalk; its stretch runs 1u along the edge from it.
 						if (bits & BSPSeam::EDGE_END)
 						{
-							const float along[2] = {row[9] - row[7], row[10] - row[8]};
+							const float along[2] = {point->c[0] - point->a[0], point->c[1] - point->a[1]};
 							float info[4];
-							if ((mask & KIND_PIXELWALK_EXACT) && BSPSeam::PixelwalkEnd(wall, flat, along, row[2], info) > 0)
+							if ((mask & KIND_PIXELWALK_EXACT) && BSPSeam::PixelwalkEnd(wall, flat, along, wall[2], info) > 0)
 							{
 								kinds |= KIND_PIXELWALK_EXACT;
 							}
@@ -83,7 +89,7 @@ namespace BSPOverlay
 						if ((mask & (KIND_PIXELWALK | KIND_PIXELWALK_EXACT)) && (bits & (BSPSeam::EDGE_TOP | BSPSeam::EDGE_ROW)))
 						{
 							float pw[4];
-							int f = BSPSeam::PixelwalkCatch(wall, flat, row[2], pw);
+							int f = BSPSeam::PixelwalkCatch(wall, flat, wall[2], pw);
 							if (f > 0)
 							{
 								kinds |= (f & BSPSeam::CATCH_EXACT) ? KIND_PIXELWALK_EXACT : KIND_PIXELWALK;
@@ -120,7 +126,7 @@ namespace BSPOverlay
 					case TEXTUREBUG:
 					{
 						float info[2];
-						if ((mask & KIND_TEXTUREBUG) && BSPSeam::TexturebugCatch(wall, flat, row[2], v[0], v[1], v[3], info) > 0)
+						if ((mask & KIND_TEXTUREBUG) && BSPSeam::TexturebugCatch(wall, flat, wall[2], *values, info) > 0)
 						{
 							kinds |= KIND_TEXTUREBUG;
 						}
@@ -144,7 +150,7 @@ namespace BSPOverlay
 			{
 				if (!search)
 				{
-					search = std::make_unique<BSPSeam::CatchSearch>(wall, flat, row[2], v[0], v[1], v[2], v[3], head, v[4] != 0.0f);
+					search = std::make_unique<BSPSeam::CatchSearch>(wall, flat, wall[2], *values, head);
 				}
 				if (search->Step())
 				{
@@ -156,7 +162,8 @@ namespace BSPOverlay
 				return false;
 			}
 
-			const float *row = nullptr, *v = nullptr;
+			const EdgePoint *point = nullptr;
+			const MoveValues *values = nullptr;
 			float wall[3], flat[3];
 			int mask = 0, stage = PIXELWALK;
 			std::unique_ptr<BSPSeam::CatchSearch> search;
@@ -174,7 +181,7 @@ namespace BSPOverlay
 
 		struct Pass
 		{
-			float values[kValues];
+			MoveValues values;
 			float spacing;
 			std::vector<int> kinds;                   // -1 untested
 			std::vector<std::pair<float, int>> order; // a heap of squared distance, point: sorting a big map's takes 20 ms
@@ -194,7 +201,7 @@ namespace BSPOverlay
 
 		struct QueueEntry
 		{
-			float values[kValues];
+			MoveValues values;
 			float spacing;
 			bool done; // on this map: loaded or finished
 		};
@@ -236,16 +243,11 @@ namespace BSPOverlay
 			}
 		};
 
-		bool SameValues(const float a[kValues], const float b[kValues])
-		{
-			return std::equal(a, a + kValues, b);
-		}
-
-		Pass *FindPass(const float values[kValues], float spacing)
+		Pass *FindPass(const MoveValues &values, float spacing)
 		{
 			for (Pass &p : g_passes)
 			{
-				if (p.spacing == spacing && SameValues(p.values, values))
+				if (p.spacing == spacing && p.values == values)
 				{
 					return &p;
 				}
@@ -261,11 +263,11 @@ namespace BSPOverlay
 		// The same edge's next stretch from point i in direction step (a stretch has a point per height it's tested at), -1 if none.
 		int NextStretch(const Points &pts, int i, int step)
 		{
-			const float *ri = pts.Row(i);
-			for (int j = i + step; j >= 0 && j < pts.Count() && pts.Row(j)[5] == ri[5]; j += step)
+			const EdgePoint &from = pts.At(i);
+			for (int j = i + step; j >= 0 && j < pts.Count() && pts.At(j).edge == from.edge; j += step)
 			{
-				const float *rj = pts.Row(j);
-				if (!std::equal(rj + 7, rj + 11, ri + 7))
+				const EdgePoint &to = pts.At(j);
+				if (!std::equal(to.a, to.a + 2, from.a) || !std::equal(to.c, to.c + 2, from.c))
 				{
 					return j;
 				}
@@ -279,16 +281,16 @@ namespace BSPOverlay
 			{
 				return false;
 			}
-			const float *a = pts.Row(miss), *b = pts.Row(other);
+			const EdgePoint &a = pts.At(miss), &b = pts.At(other);
 			// A side wall at the edge: just above it where the hull stands over the edge (pixelsurf, pixelwalk), just under it for the rest.
 			int px = kinds & (KIND_PIXELSURF | KIND_PIXELSURF_WALK_IN | KIND_PIXELWALK | KIND_PIXELWALK_EXACT), rest = kinds & ~px;
-			const float flat[3] = {a[3], a[4], 0.0f};
+			const float flat[3] = {a.normal[0], a.normal[1], 0.0f};
 			kinds = 0;
-			if (px && BSPSeam::SideWallAt(a, flat, a[2] + 0.04f))
+			if (px && BSPSeam::SideWallAt(a.pos, flat, a.pos[2] + 0.04f))
 			{
 				kinds |= px;
 			}
-			if (rest && BSPSeam::SideWallAt(a, flat, a[2] - 1.04f))
+			if (rest && BSPSeam::SideWallAt(a.pos, flat, a.pos[2] - 1.04f))
 			{
 				kinds |= rest;
 			}
@@ -296,7 +298,7 @@ namespace BSPOverlay
 			{
 				return false;
 			}
-			c.dir = (b[0] - a[0]) * -a[4] + (b[1] - a[1]) * a[3] > 0.0f ? 1.0f : -1.0f;
+			c.dir = (b.pos[0] - a.pos[0]) * -a.normal[1] + (b.pos[1] - a.pos[1]) * a.normal[0] > 0.0f ? 1.0f : -1.0f;
 			c.miss = miss;
 			c.slide = kSlide * 0.5f;
 			c.wanted = kinds;
@@ -316,7 +318,7 @@ namespace BSPOverlay
 				{
 					c.other = NextStretch(pts, c.point, c.turn ? 1 : -1);
 					// An edge's end point stands alone.
-					if (c.other >= 0 && (((int)std::floor(pts.Row(c.point)[6]) | (int)std::floor(pts.Row(c.other)[6])) & BSPSeam::EDGE_END))
+					if (c.other >= 0 && ((pts.At(c.point).Bits() | pts.At(c.other).Bits()) & BSPSeam::EDGE_END))
 					{
 						c.other = -1;
 					}
@@ -347,7 +349,7 @@ namespace BSPOverlay
 				c.point = p.order.back().second;
 				p.order.pop_back();
 				c.turn = -1;
-				c.test.Start(pts.Row(c.point), 0.0f, -1, p.values);
+				c.test.Start(pts.At(c.point), 0.0f, -1, p.values);
 			}
 			if (c.test.Step())
 			{
@@ -363,7 +365,7 @@ namespace BSPOverlay
 				c.slide += kSlide * 0.5f;
 				if (c.slide <= kSlide && (c.wanted & ~c.got))
 				{
-					c.test.Start(pts.Row(c.miss), c.dir * c.slide, c.wanted & ~c.got, p.values);
+					c.test.Start(pts.At(c.miss), c.dir * c.slide, c.wanted & ~c.got, p.values);
 					return;
 				}
 				p.kinds[c.miss] |= c.got;
@@ -403,7 +405,7 @@ namespace BSPOverlay
 				float d = 0.0f;
 				if (origin)
 				{
-					const float *r = pts.Row(i);
+					const float *r = pts.At(i).pos;
 					d = (r[0] - origin[0]) * (r[0] - origin[0]) + (r[1] - origin[1]) * (r[1] - origin[1]) + (r[2] - origin[2]) * (r[2] - origin[2]);
 				}
 				p.order.push_back({d, i});
@@ -427,12 +429,18 @@ namespace BSPOverlay
 			return prefix;
 		}
 
+		std::array<float, 5> FileValues(const MoveValues &v)
+		{
+			return {v.frametime, v.gravity, v.airaccelerate, v.maxspeed, v.surfFix ? 1.0f : 0.0f};
+		}
+
 		std::string CachePath(const Pass &p)
 		{
 			Crc key;
 			key.Add(&kFormat, sizeof(kFormat));
 			key.Add(&p.spacing, sizeof(p.spacing));
-			key.Add(p.values, sizeof(p.values));
+			std::array<float, 5> values = FileValues(p.values);
+			key.Add(values.data(), sizeof(values));
 			char name[16];
 			snprintf(name, sizeof(name), "%08x.bin", key.Done());
 			return MapDir() + "/" + CurrentPrefix() + name;
@@ -498,12 +506,13 @@ namespace BSPOverlay
 			const Points &pts = PointsOf(p);
 			std::string h("BSPO", 4);
 			auto put = [&h](const void *v, size_t n) { h.append(static_cast<const char *>(v), n); };
+			std::array<float, 5> values = FileValues(p.values);
 			uint32_t count = (uint32_t)pts.Count(), crc = pts.Crc();
 			put(&kFormat, 4);
 			put(&g_bspKey, 4);
 			put(&g_buildKey, 4);
 			put(&p.spacing, 4);
-			put(p.values, sizeof(p.values));
+			put(values.data(), sizeof(values));
 			put(&count, 4);
 			put(&crc, 4);
 			return h;
@@ -582,11 +591,11 @@ namespace BSPOverlay
 			return true;
 		}
 
-		Pass &NewPass(const float values[kValues], float spacing)
+		Pass &NewPass(const MoveValues &values, float spacing)
 		{
 			g_passes.emplace_back();
 			Pass &p = g_passes.back();
-			std::copy(values, values + kValues, p.values);
+			p.values = values;
 			p.spacing = spacing;
 			p.kinds.assign(PointsOf(p).Count(), -1);
 			return p;
@@ -702,7 +711,7 @@ namespace BSPOverlay
 		}
 	} // namespace
 
-	int Start(const float values[kValues], float spacing, const float *origin, bool useCache)
+	int Start(const MoveValues &values, float spacing, const float *origin, bool useCache)
 	{
 		if (!g_mapReady)
 		{
@@ -783,18 +792,16 @@ namespace BSPOverlay
 		return g_active ? &g_active->kinds : nullptr;
 	}
 
-	void Queue(const float values[kValues], float spacing)
+	void Queue(const MoveValues &values, float spacing)
 	{
 		for (const QueueEntry &q : g_queue)
 		{
-			if (SameValues(q.values, values) && q.spacing == spacing)
+			if (q.values == values && q.spacing == spacing)
 			{
 				return;
 			}
 		}
-		QueueEntry q {{}, spacing, false};
-		std::copy(values, values + kValues, q.values);
-		g_queue.push_back(q);
+		g_queue.push_back({values, spacing, false});
 	}
 
 	void OnLoad(const char *extensionPath)

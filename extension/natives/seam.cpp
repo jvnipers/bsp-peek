@@ -7,17 +7,14 @@
 #include <cmath>
 #include <vector>
 
-// v[0] the tick interval, then the other movement values. A NaN never matches an overlay pass: each start would add one.
-static bool ValidValues(IPluginContext *pCtx, const float *v, int n)
+// A NaN never matches an overlay pass: each start would add one.
+static bool ValidValues(IPluginContext *pCtx, const BSPSeam::MoveValues &v)
 {
-	bool ok = v[0] > 0.0f;
-	for (int k = 0; k < n; ++k)
-	{
-		ok = ok && std::isfinite(v[k]);
-	}
+	bool ok =
+		v.frametime > 0.0f && std::isfinite(v.frametime) && std::isfinite(v.gravity) && std::isfinite(v.airaccelerate) && std::isfinite(v.maxspeed);
 	if (!ok)
 	{
-		pCtx->ThrowNativeError("tickInterval %f must be above 0 and the movement values finite", v[0]);
+		pCtx->ThrowNativeError("tickInterval %f must be above 0 and the movement values finite", v.frametime);
 	}
 	return ok;
 }
@@ -39,7 +36,7 @@ static bool FlatUnit(IPluginContext *pCtx, cell_t addr, const char *what, float 
 }
 
 // The values array, spacing and surfFix param of an overlay pass: native errors unless valid.
-static bool PassArgs(IPluginContext *pCtx, const cell_t *params, int surfFixParam, float values[BSPOverlay::kValues], float &spacing)
+static bool PassArgs(IPluginContext *pCtx, const cell_t *params, int surfFixParam, BSPSeam::MoveValues &values, float &spacing)
 {
 	if (!ArgCount(pCtx, params, surfFixParam))
 	{
@@ -52,19 +49,29 @@ static bool PassArgs(IPluginContext *pCtx, const cell_t *params, int surfFixPara
 		return false;
 	}
 	cell_t *v = Phys(pCtx, params[1]);
-	for (int k = 0; k < 4; ++k)
+	values = {sp_ctof(v[0]), sp_ctof(v[1]), sp_ctof(v[2]), sp_ctof(v[3]), params[surfFixParam] != 0};
+	return ValidValues(pCtx, values);
+}
+
+template<size_t N>
+static void FloatsToCells(IPluginContext *pCtx, cell_t addr, const float (&v)[N])
+{
+	cell_t *out = Phys(pCtx, addr);
+	for (size_t i = 0; i < N; ++i)
 	{
-		values[k] = sp_ctof(v[k]);
+		out[i] = sp_ftoc(v[i]);
 	}
-	values[4] = params[surfFixParam] ? 1.0f : 0.0f;
-	return ValidValues(pCtx, values, 4);
 }
 
 static cell_t SeamCatch(IPluginContext *pCtx, const cell_t *params, bool head)
 {
 	float wall[3], normal[3], speed[2], start[6], seamZ;
-	const float values[4] = {sp_ctof(params[4]), sp_ctof(params[5]), sp_ctof(params[6]), sp_ctof(params[7])};
-	if (!ArgCount(pCtx, params, 10) || !ValidValues(pCtx, values, 4))
+	if (!ArgCount(pCtx, params, 10))
+	{
+		return 0;
+	}
+	const BSPSeam::MoveValues values = {sp_ctof(params[4]), sp_ctof(params[5]), sp_ctof(params[6]), sp_ctof(params[7]), params[10] != 0};
+	if (!ValidValues(pCtx, values))
 	{
 		return 0;
 	}
@@ -73,15 +80,9 @@ static cell_t SeamCatch(IPluginContext *pCtx, const cell_t *params, bool head)
 	{
 		return 0;
 	}
-	int r = BSPSeam::Catch(wall, normal, seamZ, values[0], values[1], values[2], values[3], speed, start, head, params[10] != 0);
-	cell_t *out = Phys(pCtx, params[8]);
-	out[0] = sp_ftoc(speed[0]);
-	out[1] = sp_ftoc(speed[1]);
-	out = Phys(pCtx, params[9]);
-	for (int i = 0; i < 6; i++)
-	{
-		out[i] = sp_ftoc(start[i]);
-	}
+	int r = BSPSeam::Catch(wall, normal, seamZ, values, head, speed, start);
+	FloatsToCells(pCtx, params[8], speed);
+	FloatsToCells(pCtx, params[9], start);
 	return r;
 }
 
@@ -98,8 +99,8 @@ cell_t N_HeadSeamCatch(IPluginContext *pCtx, const cell_t *params)
 cell_t N_TexturebugCatch(IPluginContext *pCtx, const cell_t *params)
 {
 	float wall[3], normal[3], info[2], edgeZ;
-	const float values[3] = {sp_ctof(params[4]), sp_ctof(params[5]), sp_ctof(params[6])};
-	if (!ValidValues(pCtx, values, 3))
+	const BSPSeam::MoveValues values = {sp_ctof(params[4]), sp_ctof(params[5]), 0.0f, sp_ctof(params[6]), false};
+	if (!ValidValues(pCtx, values))
 	{
 		return 0;
 	}
@@ -108,10 +109,8 @@ cell_t N_TexturebugCatch(IPluginContext *pCtx, const cell_t *params)
 	{
 		return 0;
 	}
-	int r = BSPSeam::TexturebugCatch(wall, normal, edgeZ, values[0], values[1], values[2], info);
-	cell_t *out = Phys(pCtx, params[7]);
-	out[0] = sp_ftoc(info[0]);
-	out[1] = sp_ftoc(info[1]);
+	int r = BSPSeam::TexturebugCatch(wall, normal, edgeZ, values, info);
+	FloatsToCells(pCtx, params[7], info);
 	return r;
 }
 
@@ -124,11 +123,7 @@ cell_t N_PixelwalkCatch(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	int r = BSPSeam::PixelwalkCatch(wall, normal, edgeZ, info);
-	cell_t *out = Phys(pCtx, params[4]);
-	for (int k = 0; k < 4; ++k)
-	{
-		out[k] = sp_ftoc(info[k]);
-	}
+	FloatsToCells(pCtx, params[4], info);
 	return r;
 }
 
@@ -141,11 +136,7 @@ cell_t N_PixelwalkEnd(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	int r = BSPSeam::PixelwalkEnd(end, normal, along, edgeZ, info);
-	cell_t *out = Phys(pCtx, params[5]);
-	for (int k = 0; k < 4; ++k)
-	{
-		out[k] = sp_ftoc(info[k]);
-	}
+	FloatsToCells(pCtx, params[5], info);
 	return r;
 }
 
@@ -194,7 +185,7 @@ cell_t N_WallEdgePoints(IPluginContext *pCtx, const cell_t *params)
 	cell_t *out = Phys(pCtx, params[3]);
 	for (int i = 0; i < n; i++)
 	{
-		const float *row = pts->Row(first + i);
+		const float *row = reinterpret_cast<const float *>(&pts->At(first + i));
 		for (int c = 0; c < BSPSeam::EDGE_POINT_FLOATS; c++)
 		{
 			*out++ = sp_ftoc(row[c]);
@@ -205,7 +196,8 @@ cell_t N_WallEdgePoints(IPluginContext *pCtx, const cell_t *params)
 
 cell_t N_OverlayStart(IPluginContext *pCtx, const cell_t *params)
 {
-	float values[BSPOverlay::kValues], origin[3], spacing;
+	BSPSeam::MoveValues values;
+	float origin[3], spacing;
 	if (!PassArgs(pCtx, params, 5, values, spacing))
 	{
 		return 0;
@@ -256,7 +248,8 @@ cell_t N_OverlayKinds(IPluginContext *pCtx, const cell_t *params)
 
 cell_t N_OverlayQueue(IPluginContext *pCtx, const cell_t *params)
 {
-	float values[BSPOverlay::kValues], spacing;
+	BSPSeam::MoveValues values;
+	float spacing;
 	if (PassArgs(pCtx, params, 3, values, spacing))
 	{
 		BSPOverlay::Queue(values, spacing);
@@ -338,7 +331,7 @@ cell_t N_SeamOrder(IPluginContext *pCtx, const cell_t *params)
 }
 
 // Pixelsurf brush pairs
-cell_t N_FindBrushPairAtSeam(IPluginContext *pCtx, const cell_t *params)
+static cell_t PairAtSeam(IPluginContext *pCtx, const cell_t *params, bool (*find)(const float samplePos[3], float seamZ, int &lower, int &upper))
 {
 	float p[3], seamZ;
 	if (!FiniteFloat3(pCtx, params[1], "samplePos", p) || !FiniteFloat(pCtx, params[2], "seamZ", seamZ))
@@ -346,24 +339,20 @@ cell_t N_FindBrushPairAtSeam(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	int lower = -1, upper = -1;
-	bool ok = BSPSeam::FindBrushPairAtSeam(p, seamZ, lower, upper);
+	bool ok = find(p, seamZ, lower, upper);
 	*Phys(pCtx, params[3]) = lower;
 	*Phys(pCtx, params[4]) = upper;
 	return ok ? 1 : 0;
 }
 
+cell_t N_FindBrushPairAtSeam(IPluginContext *pCtx, const cell_t *params)
+{
+	return PairAtSeam(pCtx, params, BSPSeam::FindBrushPairAtSeam);
+}
+
 cell_t N_FindBoxBrushPairAtSeam(IPluginContext *pCtx, const cell_t *params)
 {
-	float p[3], seamZ;
-	if (!FiniteFloat3(pCtx, params[1], "samplePos", p) || !FiniteFloat(pCtx, params[2], "seamZ", seamZ))
-	{
-		return 0;
-	}
-	int lower = -1, upper = -1;
-	bool ok = BSPSeam::FindBoxBrushPairAtSeam(p, seamZ, lower, upper);
-	*Phys(pCtx, params[3]) = lower;
-	*Phys(pCtx, params[4]) = upper;
-	return ok ? 1 : 0;
+	return PairAtSeam(pCtx, params, BSPSeam::FindBoxBrushPairAtSeam);
 }
 
 cell_t N_LeafBrushPairAtSeam(IPluginContext *pCtx, const cell_t *params)

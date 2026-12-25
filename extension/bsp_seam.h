@@ -12,6 +12,18 @@ namespace BSPSeam
 	// How far off a brush's footprint and its top or bottom a seam point still belongs to it.
 	constexpr float kSeamSlack = 0.1f;
 
+	struct MoveValues
+	{
+		float frametime, gravity, airaccelerate, maxspeed;
+		bool surfFix; // gokz-momsurffix runs, replacing TryPlayerMove
+
+		bool operator==(const MoveValues &o) const
+		{
+			return frametime == o.frametime && gravity == o.gravity && airaccelerate == o.airaccelerate && maxspeed == o.maxspeed
+				   && surfFix == o.surfFix;
+		}
+	};
+
 	enum
 	{
 		CATCH_STANDING = 1,
@@ -27,19 +39,16 @@ namespace BSPSeam
 	// a catch is a floor at fraction 0 with the hull's height kept through the tick's bumps and no ground under it after them,
 	// reached by a tick arriving from one tick's fall above.
 	// head: the hull rises into the seam; a catch is a ceiling at fraction 0.
-	// surfFix: gokz-momsurffix runs, replacing TryPlayerMove.
 	// -1 unavailable, else CATCH_* bits. outSpeed: the vertical speeds the catches lie between,
 	// the grid speeds next to the slowest and fastest catching ones (0 and SPEED_MAX past the grid's ends; -1, -1 without one);
 	// outStart: origin and velocity of the first catch.
-	int Catch(const float wallPos[3], const float normal[3], float seamZ, float frametime, float gravity, float airaccelerate, float maxspeed,
-			  float outSpeed[2], float outStart[6], bool head, bool surfFix);
+	int Catch(const float wallPos[3], const float normal[3], float seamZ, const MoveValues &values, bool head, float outSpeed[2], float outStart[6]);
 
 	// Catch in steps: its whole grid can take 50 ms.
 	class CatchSearch
 	{
 	public:
-		CatchSearch(const float wallPos[3], const float normal[3], float seamZ, float frametime, float gravity, float airaccelerate, float maxspeed,
-					bool head, bool surfFix);
+		CatchSearch(const float wallPos[3], const float normal[3], float seamZ, const MoveValues &values, bool head);
 		~CatchSearch();
 		// False once the grid is done.
 		bool Step();
@@ -54,7 +63,8 @@ namespace BSPSeam
 	// a hull the first clear float step off the face, its top passing the edge, gets the box's top at fraction 0.
 	// Movement's trace list, so brush order counts; no start within 2u of ground; not on a prop's face.
 	// -1 unavailable, else CATCH_STANDING / CATCH_DUCKED; outInfo: height, gap.
-	int TexturebugCatch(const float wallPos[3], const float normal[3], float edgeZ, float frametime, float gravity, float maxspeed, float outInfo[2]);
+	// airaccelerate and surfFix aren't used.
+	int TexturebugCatch(const float wallPos[3], const float normal[3], float edgeZ, const MoveValues &values, float outInfo[2]);
 
 	// Pixelwalk at a top edge:
 	// a hull against the face 1u up (0.1u in front of wallPos to 1u behind, leaning back up to a ramp, a prop's too),
@@ -86,12 +96,23 @@ namespace BSPSeam
 		EDGE_ROW = 128,     // a row inside a displacement or prop wall (a pixelwalk test too), its height where the point is
 	};
 
-	// EDGE_POINT_FLOATS a point: x, y, z, flat normal x, y, edge index, EDGE_* bits,
-	// then the ends (x, y) of the stretch of edge it stands for, so touching stretches can be drawn as one line.
-	// Edges of world brushes, static brush entities, displacements and props (bsppeek/seam.inc has which).
-	// The first call per map and spacing starts a build that EdgeBuildStep runs in steps (a spacing asked for during another's build waits its turn);
-	// until it's done, nullptr. The points stay, at that address, until Clear.
+	// As BSP_WallEdgePoints copies it out.
+	struct EdgePoint
+	{
+		float pos[3];
+		float normal[2];  // flat
+		float edge;       // index
+		float bits;       // EDGE_*, whole
+		float a[2], c[2]; // the ends of the stretch of edge it stands for: touching stretches make one line
+
+		int Bits() const
+		{
+			return (int)bits;
+		}
+	};
+
 	constexpr int EDGE_POINT_FLOATS = 11;
+	static_assert(sizeof(EdgePoint) == EDGE_POINT_FLOATS * sizeof(float), "a point is copied out as floats");
 
 	// In chunks: growing one array of a big map's 500k points copies it for 15 ms.
 	class EdgePoints
@@ -102,21 +123,24 @@ namespace BSPSeam
 			return m_count;
 		}
 
-		const float *Row(int i) const
+		const EdgePoint &At(int i) const
 		{
-			return &m_chunks[i / kChunk][i % kChunk * EDGE_POINT_FLOATS];
+			return m_chunks[i / kChunk][i % kChunk];
 		}
 
-		void Add(const float *row);
+		void Add(const EdgePoint &point);
 		uint32_t Crc() const;
 
 	private:
 		static constexpr int kChunk = 4096;
-		std::vector<std::unique_ptr<float[]>> m_chunks;
+		std::vector<std::unique_ptr<EdgePoint[]>> m_chunks;
 		int m_count = 0;
 		uint32_t m_crc = 0xFFFFFFFF; // CRC32_Init's
 	};
 
+	// Edges of world brushes, static brush entities, displacements and props (bsppeek/seam.inc has which).
+	// The first call per map and spacing starts a build that EdgeBuildStep runs in steps (a spacing asked for during another's build waits its turn);
+	// until it's done, nullptr. The points stay, at that address, until Clear.
 	const EdgePoints *WallEdgePoints(float spacing);
 	// Runs the edge builds until the deadline; false when none is left.
 	bool EdgeBuildStep(std::chrono::steady_clock::time_point until);
