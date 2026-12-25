@@ -127,7 +127,7 @@ namespace BSPLumps
 	// Returns how many, -1 for an invalid leaf.
 	int LeafFaces(int leafIdx, const uint16_t *&list);
 
-	// Worldlights (LUMP_WORLDLIGHTS = 15 LDR, LUMP_WORLDLIGHTS_HDR = 54)
+	// Worldlights (LUMP_WORLDLIGHTS_LDR = 15, LUMP_WORLDLIGHTS_HDR = 54)
 	int WorldlightCount(); // LDR lump if present, else HDR (never both)
 	// Fills basic fields. Returns false if invalid.
 	bool WorldlightOrigin(int idx, float out[3]);

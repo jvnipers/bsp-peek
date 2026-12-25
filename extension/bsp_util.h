@@ -37,6 +37,11 @@ namespace BSPUtil
 		return v;
 	}
 
+	inline void ReadFloat3(const uint8_t *p, int off, float out[3])
+	{
+		std::memcpy(out, p + off, 12);
+	}
+
 	inline void *ReadPtr(const uint8_t *p, int off)
 	{
 		uintptr_t v;

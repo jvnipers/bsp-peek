@@ -18,6 +18,7 @@
 #include <vector>
 
 using BSPUtil::ReadF32;
+using BSPUtil::ReadFloat3;
 using BSPUtil::ReadI16;
 using BSPUtil::ReadI32;
 using BSPUtil::ReadU16;
@@ -255,7 +256,11 @@ namespace BSPLumps
 					++i;
 					if (IEquals(key.c_str(), "classname"))
 					{
-						e.classname = val;
+						// The first, as the engine reads it.
+						if (e.classname.empty())
+						{
+							e.classname = val;
+						}
 					}
 					else if (IEquals(key.c_str(), "origin"))
 					{
@@ -306,25 +311,28 @@ namespace BSPLumps
 		// Parse the sprp game lump (static props) from the open BSP file.
 		// Blob layout: int dictCount, char[128] names[dictCount], int leafCount, uint16 leafs[leafCount], int propCount, StaticPropLump_t[propCount].
 		// Prop struct size varies by version, so derive the stride from the blob size and read only the version-stable prefix.
-		// Empties the list on any mismatch.
-		void ParseStaticProps(FILE *f)
+		// Returns why it can't be parsed, else nullptr (ReadLump logs its own).
+		const char *ParseStaticProps(FILE *f)
 		{
 			BSPFile::Lump gl = s_state.header.LumpAt(LUMP_GAME_LUMP);
 			if (gl.filelen < 4)
 			{
-				return;
+				return nullptr;
 			}
 			// The directory alone: filelen covers the game lumps' data too.
 			std::vector<uint8_t> dir;
 			if (!ReadLump(f, "game lump directory", gl.fileofs, 4, dir))
 			{
-				return;
+				return nullptr;
 			}
 			int count = ReadI32(dir.data(), 0);
-			if (count <= 0 || count > (gl.filelen - 4) / kSizeofGameLumpEntry
-				|| !ReadLump(f, "game lump directory", gl.fileofs + (int64_t)4, count * kSizeofGameLumpEntry, dir))
+			if (count < 0 || count > (gl.filelen - 4) / kSizeofGameLumpEntry)
 			{
-				return;
+				return "bad game lump count";
+			}
+			if (!ReadLump(f, "game lump directory", gl.fileofs + (int64_t)4, count * kSizeofGameLumpEntry, dir))
+			{
+				return nullptr;
 			}
 
 			int sprpOfs = -1, sprpLen = 0, sprpVer = 0;
@@ -338,7 +346,7 @@ namespace BSPLumps
 				{
 					if (ReadU16(dir.data(), base + kGameLump_Flags) & 1)
 					{
-						return; // LZMA-compressed
+						return "LZMA-compressed";
 					}
 					sprpVer = ReadU16(dir.data(), base + kGameLump_Version);
 					sprpOfs = ReadI32(dir.data(), base + kGameLump_FileOfs);
@@ -346,15 +354,19 @@ namespace BSPLumps
 					break;
 				}
 			}
-			if (sprpOfs < 0 || sprpLen < 12)
+			if (sprpOfs < 0)
 			{
-				return;
+				return nullptr;
+			}
+			if (sprpLen < 12)
+			{
+				return "too short";
 			}
 
 			std::vector<uint8_t> b;
 			if (!ReadLump(f, "static props", sprpOfs, sprpLen, b))
 			{
-				return;
+				return nullptr;
 			}
 
 			size_t p = 0;
@@ -362,7 +374,7 @@ namespace BSPLumps
 			p += 4;
 			if (dictCount < 0 || (size_t)dictCount > (b.size() - p - 8) / kStaticPropNameLen)
 			{
-				return;
+				return "bad model count";
 			}
 			s_state.staticPropNames.reserve(dictCount);
 			for (int i = 0; i < dictCount; ++i)
@@ -381,8 +393,7 @@ namespace BSPLumps
 			p += 4;
 			if (leafCount < 0 || (size_t)leafCount > (b.size() - p - 4) / 2)
 			{
-				s_state.staticPropNames.clear();
-				return;
+				return "bad leaf count";
 			}
 			s_state.staticPropLeafs.reserve(leafCount);
 			for (int i = 0; i < leafCount; ++i)
@@ -393,12 +404,14 @@ namespace BSPLumps
 
 			int propCount = ReadI32(b.data(), p);
 			p += 4;
-			// Guards a corrupt count: a real prop array can't exceed the remaining blob at the minimum struct size.
-			if (propCount <= 0 || (size_t)propCount > (b.size() - p) / kSP_PrefixBytes)
+			if (propCount == 0)
 			{
-				s_state.staticPropNames.clear();
-				s_state.staticPropLeafs.clear();
-				return;
+				return nullptr;
+			}
+			// Guards a corrupt count: a real prop array can't exceed the remaining blob at the minimum struct size.
+			if (propCount < 0 || (size_t)propCount > (b.size() - p) / kSP_PrefixBytes)
+			{
+				return "bad prop count";
 			}
 
 			// The per-prop stride, which must fill the remaining bytes exactly: as they are, or after a leading 4-byte field
@@ -426,9 +439,7 @@ namespace BSPLumps
 			}
 			if (stride == 0)
 			{
-				s_state.staticPropNames.clear();
-				s_state.staticPropLeafs.clear();
-				return;
+				return "unknown prop size";
 			}
 
 			s_state.staticPropVersion = sprpVer;
@@ -442,12 +453,8 @@ namespace BSPLumps
 				}
 				const uint8_t *q = b.data() + off;
 				StaticProp sp;
-				sp.origin[0] = ReadF32(q, kSP_Origin + 0);
-				sp.origin[1] = ReadF32(q, kSP_Origin + 4);
-				sp.origin[2] = ReadF32(q, kSP_Origin + 8);
-				sp.angles[0] = ReadF32(q, kSP_Angles + 0);
-				sp.angles[1] = ReadF32(q, kSP_Angles + 4);
-				sp.angles[2] = ReadF32(q, kSP_Angles + 8);
+				ReadFloat3(q, kSP_Origin, sp.origin);
+				ReadFloat3(q, kSP_Angles, sp.angles);
 				sp.propType = ReadU16(q, kSP_PropType);
 				sp.firstLeaf = ReadU16(q, kSP_FirstLeaf);
 				sp.leafCount = ReadU16(q, kSP_LeafCount);
@@ -459,9 +466,7 @@ namespace BSPLumps
 				sp.fadeMaxDist = (stride >= kSP_FadeMaxDist + 4) ? ReadF32(q, kSP_FadeMaxDist) : 0.0f;
 				if (stride >= kSP_LightingOrigin + 12)
 				{
-					sp.lightingOrigin[0] = ReadF32(q, kSP_LightingOrigin + 0);
-					sp.lightingOrigin[1] = ReadF32(q, kSP_LightingOrigin + 4);
-					sp.lightingOrigin[2] = ReadF32(q, kSP_LightingOrigin + 8);
+					ReadFloat3(q, kSP_LightingOrigin, sp.lightingOrigin);
 				}
 				else
 				{
@@ -472,6 +477,7 @@ namespace BSPLumps
 				sp.scale = (sprpVer >= 11 && stride >= kSP_Scale + 4) ? ReadF32(q, kSP_Scale) : 1.0f;
 				s_state.staticProps.push_back(sp);
 			}
+			return nullptr;
 		}
 
 	} // namespace
@@ -633,7 +639,12 @@ namespace BSPLumps
 
 		// Static props (sprp game lump).
 		// Reads sub-blobs at their own absolute offsets.
-		ParseStaticProps(f);
+		if (const char *why = ParseStaticProps(f))
+		{
+			SMHost::LogError("The current map's static props can't be parsed (%s), their natives have no data", why);
+			s_state.staticPropNames.clear();
+			s_state.staticPropLeafs.clear();
+		}
 
 		std::fclose(f);
 
@@ -900,10 +911,7 @@ namespace BSPLumps
 		{
 			return false;
 		}
-		const uint8_t *p = G().lump[LUMP_TEXDATA].data() + (size_t)texdataIdx * kSizeofTexData;
-		out[0] = ReadF32(p, kTexData_Reflectivity + 0);
-		out[1] = ReadF32(p, kTexData_Reflectivity + 4);
-		out[2] = ReadF32(p, kTexData_Reflectivity + 8);
+		ReadFloat3(G().lump[LUMP_TEXDATA].data() + (size_t)texdataIdx * kSizeofTexData, kTexData_Reflectivity, out);
 		return true;
 	}
 
@@ -967,17 +975,22 @@ namespace BSPLumps
 		return s.loaded ? (int)(s.lump[LUMP_CUBEMAPS].size() / kSizeofCubemap) : 0;
 	}
 
+	// origin stored as int[3]; cast to float for caller
+	static void ReadCubemapOrigin(const uint8_t *cubemap, float out[3])
+	{
+		for (int k = 0; k < 3; ++k)
+		{
+			out[k] = (float)ReadI32(cubemap, kCubemap_Origin + 4 * k);
+		}
+	}
+
 	bool CubemapOrigin(int idx, float out[3])
 	{
 		if (idx < 0 || idx >= CubemapCount())
 		{
 			return false;
 		}
-		const uint8_t *p = G().lump[LUMP_CUBEMAPS].data() + (size_t)idx * kSizeofCubemap;
-		// origin stored as int[3]; cast to float for caller
-		out[0] = (float)ReadI32(p, kCubemap_Origin + 0);
-		out[1] = (float)ReadI32(p, kCubemap_Origin + 4);
-		out[2] = (float)ReadI32(p, kCubemap_Origin + 8);
+		ReadCubemapOrigin(G().lump[LUMP_CUBEMAPS].data() + (size_t)idx * kSizeofCubemap, out);
 		return true;
 	}
 
@@ -1057,10 +1070,7 @@ namespace BSPLumps
 		{
 			return false;
 		}
-		const uint8_t *p = G().lump[LUMP_VERTEXES].data() + (size_t)idx * kSizeofVertex;
-		out[0] = ReadF32(p, 0);
-		out[1] = ReadF32(p, 4);
-		out[2] = ReadF32(p, 8);
+		ReadFloat3(G().lump[LUMP_VERTEXES].data() + (size_t)idx * kSizeofVertex, 0, out);
 		return true;
 	}
 
@@ -1172,6 +1182,7 @@ namespace BSPLumps
 	}
 
 	// The i in [0, count) whose origin(i, out) is nearest pos within maxDist, -1 if none.
+	// origin isn't an accessor: each call of one compares the map's name.
 	template<typename Origin>
 	static int NearestOrigin(int count, const float pos[3], float maxDist, Origin origin)
 	{
@@ -1180,10 +1191,7 @@ namespace BSPLumps
 		for (int i = 0; i < count; ++i)
 		{
 			float o[3];
-			if (!origin(i, o))
-			{
-				continue;
-			}
+			origin(i, o);
 			float dx = o[0] - pos[0];
 			float dy = o[1] - pos[1];
 			float dz = o[2] - pos[2];
@@ -1199,7 +1207,9 @@ namespace BSPLumps
 
 	int NearestCubemap(const float pos[3], float maxDist)
 	{
-		return NearestOrigin(CubemapCount(), pos, maxDist, CubemapOrigin);
+		int count = CubemapCount();
+		const uint8_t *cubemaps = G().lump[LUMP_CUBEMAPS].data();
+		return NearestOrigin(count, pos, maxDist, [cubemaps](int i, float out[3]) { ReadCubemapOrigin(cubemaps + (size_t)i * kSizeofCubemap, out); });
 	}
 
 	int FindEntityByKeyValue(const char *key, const char *value, int startIdx)
@@ -1350,10 +1360,7 @@ namespace BSPLumps
 		{
 			return false;
 		}
-		for (int k = 0; k < 3; ++k)
-		{
-			out[k] = ReadF32(p, off + 4 * k);
-		}
+		ReadFloat3(p, off, out);
 		return true;
 	}
 
@@ -1588,7 +1595,9 @@ namespace BSPLumps
 	// Index of the static prop whose origin is nearest to pos within maxDist. -1 if none.
 	int NearestStaticProp(const float pos[3], float maxDist)
 	{
-		return NearestOrigin(StaticPropCount(), pos, maxDist, StaticPropOrigin);
+		int count = StaticPropCount();
+		const std::vector<StaticProp> &props = G().staticProps;
+		return NearestOrigin(count, pos, maxDist, [&props](int i, float out[3]) { std::copy(props[i].origin, props[i].origin + 3, out); });
 	}
 
 } // namespace BSPLumps
