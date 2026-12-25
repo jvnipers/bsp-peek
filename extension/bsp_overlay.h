@@ -4,7 +4,6 @@
 #include "bsp_seam.h"
 
 #include <chrono>
-#include <vector>
 
 // The seam tests at every BSPSeam::WallEdgePoints point, for a set of movement values:
 // in steps from the natives, and from Work while the game server hibernates (no game frame runs then).
@@ -23,14 +22,16 @@ namespace BSPOverlay
 	};
 
 	// Points nearest origin first (null: in point order). With useCache this map's pass for these values goes on (or is done),
-	// else a saved one is loaded; without, it starts over. 1 done, 0 started, -1 no points, -2 points still building.
+	// else a saved one is loaded; without, it starts over. 1 done, 0 started, -1 no points, -2 points still building (no pass then).
 	int Start(const BSPSeam::MoveValues &values, float spacing, const float *origin, bool useCache);
 	// The started pass's untested points nearest origin first. Returns the points left, -1 without a pass.
 	int Nearest(const float origin[3]);
 	// Runs the pass for up to seconds; returns the points left, -1 without a pass.
 	int Step(float seconds);
-	// The started pass's kinds per point (KIND_*, -1 untested), nullptr without one.
-	const std::vector<int> *Kinds();
+	// The started pass's points, -1 without one.
+	int KindCount();
+	// Its kinds at a point below KindCount(): KIND_*, -1 untested.
+	int KindsAt(int point);
 	// Values also tested on this map while the server hibernates, saved for later. Cleared at map end.
 	void Queue(const BSPSeam::MoveValues &values, float spacing);
 

@@ -231,17 +231,12 @@ cell_t N_OverlayKinds(IPluginContext *pCtx, const cell_t *params)
 	{
 		return 0;
 	}
-	const std::vector<int> *kinds = BSPOverlay::Kinds();
-	if (!kinds)
-	{
-		return -1;
-	}
-	int total = (int)kinds->size();
+	int total = BSPOverlay::KindCount();
 	int n = (std::min)(maxOut, (std::max)(0, total - first));
 	cell_t *out = Phys(pCtx, params[2]);
 	for (int k = 0; k < n; ++k)
 	{
-		out[k] = (*kinds)[(size_t)first + k];
+		out[k] = BSPOverlay::KindsAt(first + k);
 	}
 	return total;
 }

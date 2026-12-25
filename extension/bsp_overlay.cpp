@@ -36,6 +36,17 @@ namespace BSPOverlay
 	namespace
 	{
 		constexpr float kSlide = 16.0f; // half a hull: how far a point is tested toward its neighbour at a side wall
+		// A pixelsurf also holds a walk-in, a pixelwalk an exact one: passes keep both bits, KindsAt gives the stronger.
+		int Covered(int kinds)
+		{
+			return kinds | (kinds & KIND_PIXELSURF ? KIND_PIXELSURF_WALK_IN : 0) | (kinds & KIND_PIXELWALK ? KIND_PIXELWALK_EXACT : 0);
+		}
+
+		int Strongest(int kinds)
+		{
+			return kinds & ~(kinds & KIND_PIXELSURF ? KIND_PIXELSURF_WALK_IN : 0) & ~(kinds & KIND_PIXELWALK ? KIND_PIXELWALK_EXACT : 0);
+		}
+
 		constexpr uint32_t kFormat = 1;
 		constexpr int kAllKinds = KIND_PIXELSURF | KIND_HEADSEAM | KIND_TEXTUREBUG | KIND_PIXELWALK | KIND_PIXELWALK_EXACT | KIND_PIXELSURF_WALK_IN;
 
@@ -132,7 +143,7 @@ namespace BSPOverlay
 						break;
 					}
 				}
-				kinds &= mask;
+				kinds = Covered(kinds) & mask;
 				return false;
 			}
 
@@ -718,6 +729,8 @@ namespace BSPOverlay
 				crc.Add(buf.data(), n);
 			}
 			fclose(f);
+		// Also when this fails: the old pass has other values.
+		g_active = nullptr;
 			out = crc.Done();
 			return true;
 		}
@@ -827,9 +840,15 @@ namespace BSPOverlay
 		return g_active->Left();
 	}
 
-	const std::vector<int> *Kinds()
+	int KindCount()
 	{
-		return g_active ? &g_active->kinds : nullptr;
+		return g_active ? (int)g_active->kinds.size() : -1;
+	}
+
+	int KindsAt(int point)
+	{
+		int kinds = g_active->kinds[point];
+		return kinds < 0 ? -1 : Strongest(kinds);
 	}
 
 	void Queue(const MoveValues &values, float spacing)

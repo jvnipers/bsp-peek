@@ -169,6 +169,7 @@ A pass runs the tests at every point for one set of movement values: tick interv
    the next stretch on its edge catches. When a slice of a hull against the face starts solid at the edge (just above it for
    pixelsurfs and pixelwalks, just under it for the rest), those kinds are tested again with the point moved 8u, then 16u,
    toward that stretch, which the hull still covers. What a point catches this way counts for its own neighbours too.
+   A pixelsurf also counts as a walk-in there, and a pixelwalk as an exact one.
 6. **Saving:** a pass stays for the map and is saved under `data/bsppeek/overlay/<map>`, per BSP-Peek build,
    spacing and values, when it finishes or the map ends (never over a file that has more).
    `BSP_OverlayStart` with `useCache` loads it. The `.inc` gives the clean-up rules.

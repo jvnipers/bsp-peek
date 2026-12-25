@@ -113,7 +113,7 @@ native int BSP_WallEdgePoints(float spacing, int first, float[] points, int maxP
 // Entities count as they stand when tested, in a saved pass too.
 // A pass runs in BSP_OverlayStep calls, and while the game server hibernates (the engine's flag) in the engine's Think,
 // which runs once per frame, hibernating too.
-// Passes run only for the values a plugin starts or queues.
+// Passes run only for the values a plugin starts or queues. All plugins share one started pass.
 // Passes stay for the map and are saved, when finished or at map end, under data/bsppeek/overlay/<map>, per BSP-Peek build, spacing and values:
 // a finished one's save deletes the map's files of other BSP versions and BSP-Peek builds unused for 30 days (a load marks a file used:
 // servers on other builds can share the folder), and crashed saves' temporary files after an hour.
@@ -129,6 +129,7 @@ native int BSP_WallEdgePoints(float spacing, int first, float[] points, int maxP
 // Starts the pass for these values, points nearest origin first (NULL_VECTOR: in point order; else it must be finite).
 // With useCache this map's pass for them goes on, or is done, else a saved one is loaded, finished or not; without, it starts over.
 // Returns 1 when done, 0 started, -1 without points or between maps, -2 while BSP_WallEdgePoints is building them (call again).
+// After -1 or -2 no pass is started.
 native int  BSP_OverlayStart(const float values[4], float spacing, const float origin[3], bool useCache, bool surfFix = false);
 
 // The started pass's untested points nearest origin first. Returns the points left, -1 without a pass.
