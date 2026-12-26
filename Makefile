@@ -9,6 +9,16 @@
 # make docs       broken links and anchors in the Markdown files (CI's docs check)
 # Recipes are POSIX sh and GNU make 3.81 (GnuWin32's make on Windows runs them in Git Bash's sh).
 
+# From cmd or PowerShell (no MSYSTEM, which Git Bash sets) each goal reruns in Git Bash.
+ifeq ($(OS)$(MSYSTEM),Windows_NT)
+
+# Phony, or a goal named like a folder (build, docs) counts as up to date.
+.PHONY: $(or $(MAKECMDGOALS),all)
+$(or $(MAKECMDGOALS),all):
+	@"$(subst /libexec/git-core,/../bin/bash.exe,$(shell git --exec-path))" -c "make --no-print-directory $@"
+
+else
+
 SM_BRANCH ?= 1.12-dev
 MMS_BRANCH ?= 1.12-dev
 SPCOMP ?= spcomp64
@@ -140,3 +150,5 @@ format:
 
 docs:
 	$(PYTHON) -I tools/doccheck.py . $(wildcard *.md docs/*.md)
+
+endif

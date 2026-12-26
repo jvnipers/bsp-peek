@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- git and make (on Windows, run make from Git Bash)
+- git and make (on Windows, from Git Bash, cmd or PowerShell: outside Git Bash make reruns itself in it)
 - Docker, or Python 3.9+ with AMBuild 2.2+ and:
   - **Windows**: Visual Studio Build Tools 2019+
   - **Linux**: gcc with `g++-multilib`, or clang with `libc6-dev:i386 libstdc++-<ver>-dev:i386`
