@@ -606,6 +606,13 @@ namespace
 			return false;
 		}
 
+#if SMINTERFACE_GAMECONFIG_VERSION >= 7 // SourceMod 1.13
+		const char *GetFile() override
+		{
+			return "";
+		}
+#endif
+
 		SendProp *GetSendProp(const char *) override
 		{
 			return nullptr;
