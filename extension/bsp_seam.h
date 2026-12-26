@@ -34,7 +34,7 @@ namespace BSPSeam
 	// reached by a tick arriving from one tick's fall above.
 	// head: the hull rises into the seam; a catch is a ceiling at fraction 0.
 	// -1 unavailable, else CATCH_* bits. outSpeed: the vertical speeds the catches lie between,
-	// the grid speeds next to the slowest and fastest catching ones (0 and SPEED_MAX past the grid's ends; -1, -1 without one);
+	// the grid speeds next to the slowest and fastest catching ones (0 and kSpeedMax past the grid's ends; -1, -1 without one);
 	// outStart: origin and velocity of the first catch.
 	int Catch(const float wallPos[3], const float normal[3], float seamZ, const MoveValues &values, bool head, float outSpeed[2], float outStart[6]);
 

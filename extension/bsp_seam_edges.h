@@ -38,8 +38,8 @@ namespace BSPSeam
 		}
 	};
 
-	constexpr int EDGE_POINT_FLOATS = 11;
-	static_assert(sizeof(EdgePoint) == EDGE_POINT_FLOATS * sizeof(float), "a point is copied out as floats");
+	constexpr int kEdgePointFloats = 11;
+	static_assert(sizeof(EdgePoint) == kEdgePointFloats * sizeof(float), "a point is copied out as floats");
 
 	// In chunks: growing one array of a big map's 500k points copies it for 15 ms.
 	class EdgePoints

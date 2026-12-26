@@ -1,7 +1,7 @@
 #ifndef _INCLUDE_BSPPEEK_GAMEDATA_KEYS_H_
 #define _INCLUDE_BSPPEEK_GAMEDATA_KEYS_H_
 
-#include "smsdk_ext.h"
+#include <IGameConfigs.h>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
@@ -17,7 +17,7 @@ namespace GameDataKeys
 
 	// Each key's integer (decimal, or hex after 0x) into its out, -1 when absent or not a number.
 	// False, err listing those, if any is.
-	inline bool Read(IGameConfig *gc, std::initializer_list<Key> keys, char *err, size_t errLen)
+	inline bool Read(SourceMod::IGameConfig *gc, std::initializer_list<Key> keys, char *err, size_t errLen)
 	{
 		std::string missing;
 		for (const Key &k : keys)

@@ -16,7 +16,6 @@ namespace BSPDisp
 {
 	// The engine reader. False (err filled) without its gamedata.
 	bool Init(SourceMod::IGameConfig *gc, char *err, size_t errLen);
-	void Shutdown();
 
 	// The disk meshes are built from what BSPLumps holds on first use; Clear drops them.
 	void Clear();

@@ -110,8 +110,9 @@ bool BSPPeek::SDK_OnLoad(char *error, size_t maxlen, bool late)
 	err[0] = '\0';
 	if (!EngineIfaces::Init(gameconf, err, sizeof(err)))
 	{
-		SMHost::LogError(
-			"What needs these gamedata parts is disabled (model lookups by name, scaled prop meshes, overlay passes while hibernating): %s", err);
+		SMHost::LogError("What needs these gamedata parts is disabled (model lookups by name, collision meshes of vphysics props, overlay passes "
+						 "while hibernating): %s",
+						 err);
 	}
 	err[0] = '\0';
 	if (!BSPSurfProps::Init(gameconf, err, sizeof(err)))
@@ -146,8 +147,6 @@ void BSPPeek::SDK_OnUnload()
 	SH_REMOVE_HOOK(IServerGameDLL, LevelInit, gamedll, SH_STATIC(OnLevelInit), false);
 	SH_REMOVE_HOOK(IServerGameDLL, Think, gamedll, SH_STATIC(OnThink), false);
 	ClearMap();
-	BSPDisp::Shutdown();
-	EngineIfaces::Shutdown();
 }
 
 // Cleared here, not at map start: OnMapInit and entity spawn of the next map run before OnCoreMapStart. OnLevelInit clears again.

@@ -22,7 +22,7 @@
 
 namespace BSPSeam
 {
-	using collide::HULL_HALF;
+	using collide::kHullHalf;
 
 	namespace
 	{
@@ -267,7 +267,7 @@ namespace BSPSeam
 			}
 			// From the normal: plane.type doesn't follow it on a box brush's or a prop's hit.
 			const Vector &wn = tr.plane.normal;
-			wallNonAxial = tr.fraction < 0.0001f && std::fabs(wn.x) != 1.0f && std::fabs(wn.y) != 1.0f && std::fabs(wn.z) != 1.0f;
+			wallNonAxial = !tr.startsolid && tr.fraction < 0.0001f && std::fabs(wn.x) != 1.0f && std::fabs(wn.y) != 1.0f && std::fabs(wn.z) != 1.0f;
 			// A hover keeps its height: a floor at fraction 0 that isn't flat clips the hull along it, up or down,
 			// and gokz-momsurffix's later bumps can move the hull off a slanted wall.
 			if (!AirMove(mt, moved, left, frametime) || std::fabs(moved.z - start.z) > 0.001f)
@@ -289,8 +289,8 @@ namespace BSPSeam
 			float qmn[3], qmx[3];
 			qmn[axis] = face - slack;
 			qmx[axis] = face + slack;
-			qmn[o] = wallPos[o] - HULL_HALF;
-			qmx[o] = wallPos[o] + HULL_HALF;
+			qmn[o] = wallPos[o] - kHullHalf;
+			qmx[o] = wallPos[o] + kHullHalf;
 			qmn[2] = z - 0.01f;
 			qmx[2] = z + 0.01f;
 			std::vector<PlacedBrush> brushes;
@@ -307,8 +307,8 @@ namespace BSPSeam
 					mn[k] += pb.origin[k];
 					mx[k] += pb.origin[k];
 				}
-				if (std::fabs(mn[2] - z) > 0.01f || std::fabs((sign > 0.0f ? mx[axis] : mn[axis]) - face) > slack || mn[o] >= wallPos[o] + HULL_HALF
-					|| mx[o] <= wallPos[o] - HULL_HALF)
+				if (std::fabs(mn[2] - z) > 0.01f || std::fabs((sign > 0.0f ? mx[axis] : mn[axis]) - face) > slack || mn[o] >= wallPos[o] + kHullHalf
+					|| mx[o] <= wallPos[o] - kHullHalf)
 				{
 					continue;
 				}
@@ -368,7 +368,7 @@ namespace BSPSeam
 				// The first clear float step off: the closest a hug gets.
 				Vector start = hit.endpos;
 				CGameTrace tr;
-				float coord = face + HULL_HALF * sign;
+				float coord = face + kHullHalf * sign;
 				bool clear = FirstClearStep(coord, sign,
 											[&](float c)
 											{
@@ -388,7 +388,7 @@ namespace BSPSeam
 				{
 					return false;
 				}
-				float gap = (start[axis] - face) * sign - HULL_HALF;
+				float gap = (start[axis] - face) * sign - kHullHalf;
 				auto pushed = [&](float push)
 				{
 					// Movement builds its list box before gravity.
@@ -420,9 +420,9 @@ namespace BSPSeam
 				// Not plane.type: it doesn't follow the normal on a box brush's hit.
 				axis = !own ? -1 : (std::fabs(f.x) == 1.0f ? 0 : (std::fabs(f.y) == 1.0f ? 1 : -1));
 				sign = axis >= 0 && f[axis] < 0.0f ? -1.0f : 1.0f;
-				onFace = axis >= 0 ? (dist + HULL_HALF) * sign : 0.0f;
+				onFace = axis >= 0 ? (dist + kHullHalf) * sign : 0.0f;
 				// A face leaning out meets the hull's top edge.
-				pGap = (double)p.x * f.x + (double)p.y * f.y + (double)p.z * f.z - dist - (double)HULL_HALF * (std::fabs(f.x) + std::fabs(f.y))
+				pGap = (double)p.x * f.x + (double)p.y * f.y + (double)p.z * f.z - dist - (double)kHullHalf * (std::fabs(f.x) + std::fabs(f.y))
 					   + (std::min)(0.0, (double)mt.maxs.z * f.z);
 				h = (double)f.x * f.x + (double)f.y * f.y;
 			}
@@ -720,7 +720,7 @@ namespace BSPSeam
 			--last;
 		}
 		outSpeed[0] = first == 0 ? 0.0f : kCatchSpeeds[first - 1];
-		outSpeed[1] = last + 1 == std::size(kCatchSpeeds) ? collide::SPEED_MAX : kCatchSpeeds[last + 1];
+		outSpeed[1] = last + 1 == std::size(kCatchSpeeds) ? collide::kSpeedMax : kCatchSpeeds[last + 1];
 		return m_state->flags ? flags : flags | CATCH_WALK_IN;
 	}
 
@@ -837,7 +837,7 @@ namespace BSPSeam
 	}
 
 	// Clear of the end's corner.
-	constexpr float kEndSlide = HULL_HALF + 1.0f;
+	constexpr float kEndSlide = kHullHalf + 1.0f;
 
 	int PixelwalkEnd(const float endPos[3], const float normal[3], const float along[2], float edgeZ, float outInfo[4])
 	{
@@ -870,7 +870,7 @@ namespace BSPSeam
 			{
 				continue;
 			}
-			float onFace = dist * sign + HULL_HALF * sign;
+			float onFace = dist * sign + kHullHalf * sign;
 			auto origin = [&](float s, float gap)
 			{
 				Vector q(endPos[0] + along[0] * s, endPos[1] + along[1] * s, z);

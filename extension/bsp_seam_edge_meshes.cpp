@@ -18,7 +18,7 @@ namespace BSPSeam
 	// For pixelwalks: such floor sides (facing out) and wall top ends (facing along: a hull over the sheet stands on its top)
 	// under a wall within 1u, and rows inside a face leaning back.
 	// Rows inside any other wall, and the sheet's bottom border, as bottom edges: the triangles above and below meet there.
-	// Rows and borders may slope up to 0.3; their ends at the sheet's border face along them, and again the sheet just past them.
+	// Rows and borders may slope up to 0.3; their ends face along them, and again the sheet just past them.
 	// The back's and the wall ends' are AddDispBack's and AddDispWallEnds'.
 	void EdgeBuilder::AddDisplacement(int d)
 	{
@@ -170,7 +170,7 @@ namespace BSPSeam
 			AddEdge(a, c, q[2], fn, 0.0f, EK_ROW | EK_SHEET_END);
 			// Facing the sheet, a hull past the end meets the row's corner.
 			const std::array<float, 3> &f = faces->at(q);
-			const float past[2] = {q[0] + fn[0] * collide::HULL_HALF, q[1] + fn[1] * collide::HULL_HALF}, ffn[2] = {f[0], f[1]};
+			const float past[2] = {q[0] + fn[0] * collide::kHullHalf, q[1] + fn[1] * collide::kHullHalf}, ffn[2] = {f[0], f[1]};
 			AddEdge(q.data(), past, q[2], ffn, f[2], EK_ROW);
 		}
 	}
@@ -183,7 +183,7 @@ namespace BSPSeam
 			return;
 		}
 		// Across, over or under the edge, out by the sheet's lean over a hull's height (an overhang from behind).
-		float reach = HullReach(e.fn) + 1.0f + std::fabs(e.lean) * collide::HULL_STANDING;
+		float reach = HullReach(e.fn) + 1.0f + std::fabs(e.lean) * collide::kHullStanding;
 		auto clearAt = [&](float back, float z, const Vector &mins, const Vector &maxs)
 		{
 			Vector at((e.a[0] + e.c[0]) * 0.5f - e.fn[0] * back, (e.a[1] + e.c[1]) * 0.5f - e.fn[1] * back, z);
@@ -196,7 +196,7 @@ namespace BSPSeam
 		auto fits = [&](float z) { return clearAt(reach, z, HullMins(), HullMaxs()); };
 		// Open just behind the edge too: a sheet laid on a wall that ends there has the wall's edge.
 		auto open = [&](float z) { return clearAt(1.0f, z, vec3_origin, vec3_origin); };
-		if (!(fits(e.z - collide::HULL_STANDING * 0.5f) || fits(e.z + 0.1f) || fits(e.z - (collide::HULL_STANDING + 0.1f)))
+		if (!(fits(e.z - collide::kHullStanding * 0.5f) || fits(e.z + 0.1f) || fits(e.z - (collide::kHullStanding + 0.1f)))
 			|| !(open(e.z + 0.5f) || open(e.z - 0.5f)))
 		{
 			return;

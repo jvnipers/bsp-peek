@@ -99,6 +99,7 @@ namespace EngineIfaces
 
 	bool Init(SourceMod::IGameConfig *gc, char *err, size_t errLen)
 	{
+		g_hibernating = nullptr;
 		void *sv = nullptr;
 		int offset = 0;
 		if (gc->GetAddress("sv", &sv) && sv && gc->GetOffset("sv_hibernating", &offset))
@@ -118,19 +119,6 @@ namespace EngineIfaces
 									   {"Address sv or Offset sv_hibernating", g_hibernating != nullptr}});
 		std::snprintf(err, errLen, "%s", missing.c_str());
 		return missing.empty();
-	}
-
-	void Shutdown()
-	{
-		g_modelinfo = nullptr;
-		g_physcollision = nullptr;
-		g_enginetrace = nullptr;
-		g_staticpropmgr = nullptr;
-		g_physprops = nullptr;
-		g_mdlcache = nullptr;
-		g_hibernating = nullptr;
-		g_slotFindOrLoadModel = -1;
-		g_slotCollisionScale = -1;
 	}
 
 	IMDLCache *MdlCache()

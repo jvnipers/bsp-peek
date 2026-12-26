@@ -146,7 +146,7 @@ namespace BSPData
 	void WorldBrushesInBox(const float mins[3], const float maxs[3], int contentsMask, std::vector<int> &out);
 
 	// First brush >= startIdx with any of these contents bits, -1 if none.
-	int FindBrushWithContents(int startIdx, int contents);
+	int FindBrushWithContents(int contents, int startIdx);
 
 	// Drops the caches and builds the brush AABB cache again now (the others are built by their first reader).
 	void RebuildCache();

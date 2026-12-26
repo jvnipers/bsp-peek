@@ -49,7 +49,7 @@ namespace BSPDisp
 			int OFF_TRI_INDICES = -1;
 			int OFF_TRI_NORMAL = -1; // Vector m_vecNormal within CDispCollTri
 			int SZ_VERT = -1;
-			constexpr uint16_t TRI_VERT_MASK = 0x1FF; // index_t::uiVert is 9 bits
+			constexpr uint16_t kTriVertMask = 0x1FF; // index_t::uiVert is 9 bits
 
 			// Past MAX_MAP_DISPINFO many times over the global is garbage.
 			bool CountSane(int n)
@@ -107,9 +107,9 @@ namespace BSPDisp
 				for (int t = 0; t < trisCnt; t++)
 				{
 					const uint8_t *triRec = trisPtr + (size_t)t * SZ_DISPCOLL_TRI;
-					uint16_t i0 = ReadU16(triRec, OFF_TRI_INDICES + 0) & TRI_VERT_MASK;
-					uint16_t i1 = ReadU16(triRec, OFF_TRI_INDICES + 2) & TRI_VERT_MASK;
-					uint16_t i2 = ReadU16(triRec, OFF_TRI_INDICES + 4) & TRI_VERT_MASK;
+					uint16_t i0 = ReadU16(triRec, OFF_TRI_INDICES + 0) & kTriVertMask;
+					uint16_t i1 = ReadU16(triRec, OFF_TRI_INDICES + 2) & kTriVertMask;
+					uint16_t i2 = ReadU16(triRec, OFF_TRI_INDICES + 4) & kTriVertMask;
 					if (i0 >= vertsCnt || i1 >= vertsCnt || i2 >= vertsCnt)
 					{
 						continue;
@@ -375,8 +375,10 @@ namespace BSPDisp
 	} // namespace
 
 	// API - lifecycle
-	bool Init(IGameConfig *gc, char *err, size_t errLen)
+	bool Init(SourceMod::IGameConfig *gc, char *err, size_t errLen)
 	{
+		engine::g_pTreeCount = nullptr;
+		engine::g_ppTreeArrayBase = nullptr;
 		void *count = nullptr, *trees = nullptr;
 		if (!gc->GetAddress("g_DispCollTreeCount", &count) || !count || !gc->GetAddress("g_pDispCollTrees", &trees) || !trees)
 		{
@@ -411,13 +413,6 @@ namespace BSPDisp
 		g_pTreeCount = reinterpret_cast<int *>(count);
 		g_ppTreeArrayBase = reinterpret_cast<uint8_t **>(trees);
 		return true;
-	}
-
-	void Shutdown()
-	{
-		engine::g_pTreeCount = nullptr;
-		engine::g_ppTreeArrayBase = nullptr;
-		Clear();
 	}
 
 	void Clear()
@@ -515,7 +510,7 @@ namespace BSPDisp
 										{
 											for (int k = 0; k < 3; ++k)
 											{
-												verts->push_back(ReadU16(triRec, engine::OFF_TRI_INDICES + 2 * k) & engine::TRI_VERT_MASK);
+												verts->push_back(ReadU16(triRec, engine::OFF_TRI_INDICES + 2 * k) & engine::kTriVertMask);
 											}
 										}
 									});
@@ -535,7 +530,7 @@ namespace BSPDisp
 		float *out[3] = {v0, v1, v2};
 		for (int k = 0; k < 3; ++k)
 		{
-			int vi = ReadU16(rec, engine::OFF_TRI_INDICES + 2 * k) & engine::TRI_VERT_MASK;
+			int vi = ReadU16(rec, engine::OFF_TRI_INDICES + 2 * k) & engine::kTriVertMask;
 			if (vi >= vertsCnt)
 			{
 				return false;

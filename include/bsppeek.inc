@@ -26,8 +26,8 @@
 #define BSPP_MASK_PLAYERSOLID_CT  (BSPP_MASK_PLAYERSOLID | BSPP_CONTENTS_TEAM2)
 
 // Bits returned by BSP_SelfTest.
-#define BSPP_SELFTEST_BRUSHES     0x01    // BSPData base + brush table sane
-#define BSPP_SELFTEST_TREE        0x02    // leaf + node tables present
+#define BSPP_SELFTEST_BRUSHES     0x01    // BSPData base + brush, side and plane tables sane
+#define BSPP_SELFTEST_TREE        0x02    // node, leaf, leaf brush and submodel tables sane
 #define BSPP_SELFTEST_BOXBRUSHES  0x04    // cboxbrush_t SIMD table sane
 #define BSPP_SELFTEST_VIS         0x08    // visibility blob sane
 #define BSPP_SELFTEST_DISP        0x10    // displacement engine reader

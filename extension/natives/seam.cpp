@@ -12,11 +12,15 @@
 // A NaN never matches an overlay pass: each start would add one.
 static bool ValidValues(IPluginContext *pCtx, const BSPSeam::MoveValues &v)
 {
-	bool ok =
-		v.frametime > 0.0f && std::isfinite(v.frametime) && std::isfinite(v.gravity) && std::isfinite(v.airaccelerate) && std::isfinite(v.maxspeed);
+	// Enough for CS:GO's longest tick interval, 1/20.48: the engine's walk for a list box doesn't check its queue of 1024 nodes.
+	const float kMaxReach = 512.0f;
+	bool ok = v.frametime > 0.0f && std::isfinite(v.gravity) && std::isfinite(v.airaccelerate) && v.maxspeed >= 0.0f
+			  && (collide::kSpeedMax + v.maxspeed) * v.frametime <= kMaxReach;
 	if (!ok)
 	{
-		pCtx->ThrowNativeError("tickInterval %f must be above 0 and the movement values finite", v.frametime);
+		pCtx->ThrowNativeError("tickInterval %f must be above 0, maxspeed %f not negative, (%.0f + maxspeed) * tickInterval at most %.0f, "
+							   "gravity %f and airaccelerate %f finite",
+							   v.frametime, v.maxspeed, collide::kSpeedMax, kMaxReach, v.gravity, v.airaccelerate);
 	}
 	return ok;
 }
@@ -188,7 +192,7 @@ static cell_t N_WallEdgePoints(IPluginContext *pCtx, const cell_t *params)
 	for (int i = 0; i < n; i++)
 	{
 		const float *row = reinterpret_cast<const float *>(&pts->At(first + i));
-		for (int c = 0; c < BSPSeam::EDGE_POINT_FLOATS; c++)
+		for (int c = 0; c < BSPSeam::kEdgePointFloats; c++)
 		{
 			*out++ = sp_ftoc(row[c]);
 		}
@@ -279,18 +283,18 @@ static cell_t N_SeamOrder(IPluginContext *pCtx, const cell_t *params)
 	q.speedMax = sp_ctof(params[7]);
 	q.frametime = sp_ctof(params[8]);
 	q.maxspeed = sp_ctof(params[9]);
-	q.stepsize = collide::STEP_SIZE;
+	q.stepsize = collide::kStepSize;
 	// The work grows with the planes the swept list boxes straddle, pairwise: bound the sweep and the list box's reach.
 	const float kMaxSweep = 2048.0f, kMaxReach = 256.0f;
 	float sweep = (q.alongMax - q.alongMin) * std::sqrt(q.along[0] * q.along[0] + q.along[1] * q.along[1] + q.along[2] * q.along[2]);
 	float reach = (q.speedMax + q.maxspeed) * q.frametime;
-	if (!(q.frametime > 0.0f) || !(q.maxspeed >= 0.0f) || !(q.speedMax >= 0.0f && q.speedMax <= collide::SPEED_MAX) || !(reach <= kMaxReach)
+	if (!(q.frametime > 0.0f) || !(q.maxspeed >= 0.0f) || !(q.speedMax >= 0.0f && q.speedMax <= collide::kSpeedMax) || !(reach <= kMaxReach)
 		|| !(q.alongMin <= q.alongMax) || !(sweep <= kMaxSweep))
 	{
 		return pCtx->ThrowNativeError("tickInterval %f must be above 0, maxspeed %f not negative, speedMax %f 0 to %.0f, "
 									  "(speedMax + maxspeed) * tickInterval %f at most %.0f, alongMin %f not above alongMax %f, "
 									  "the sweep %f units at most %.0f, all finite",
-									  q.frametime, q.maxspeed, q.speedMax, collide::SPEED_MAX, reach, kMaxReach, q.alongMin, q.alongMax, sweep,
+									  q.frametime, q.maxspeed, q.speedMax, collide::kSpeedMax, reach, kMaxReach, q.alongMin, q.alongMax, sweep,
 									  kMaxSweep);
 	}
 	int brushes = BSPData::BrushCount();

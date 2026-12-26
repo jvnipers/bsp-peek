@@ -482,9 +482,10 @@ namespace BSPProps
 			return -1.0f;
 		}
 		std::vector<std::pair<float, int>> boxes;
-		for (int i = 0; i < (int)MeshBoxes().size(); ++i)
+		const std::vector<MeshBox> &meshBoxes = MeshBoxes();
+		for (int i = 0; i < (int)meshBoxes.size(); ++i)
 		{
-			const MeshBox &box = MeshBoxes()[i];
+			const MeshBox &box = meshBoxes[i];
 			if (box.any)
 			{
 				boxes.push_back({BSPUtil::DistSqToBox(pos, box.mins, box.maxs), i});

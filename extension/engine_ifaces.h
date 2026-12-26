@@ -30,7 +30,6 @@ namespace EngineIfaces
 	bool InitFactories(SourceMM::ISmmAPI *ismm, char *err, size_t errLen);
 	// The gamedata parts (vtable offsets, the game server's hibernation flag), each on its own. False with err listing the missing ones.
 	bool Init(SourceMod::IGameConfig *gc, char *err, size_t errLen);
-	void Shutdown();
 
 	IVModelInfo *ModelInfo();
 	IPhysicsCollision *PhysCollision();

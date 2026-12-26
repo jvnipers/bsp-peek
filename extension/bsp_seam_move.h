@@ -20,18 +20,18 @@ namespace BSPSeam
 
 	inline Vector HullMins()
 	{
-		return Vector(-collide::HULL_HALF, -collide::HULL_HALF, 0.0f);
+		return Vector(-collide::kHullHalf, -collide::kHullHalf, 0.0f);
 	}
 
-	inline Vector HullMaxs(float height = collide::HULL_STANDING)
+	inline Vector HullMaxs(float height = collide::kHullStanding)
 	{
-		return Vector(collide::HULL_HALF, collide::HULL_HALF, height);
+		return Vector(collide::kHullHalf, collide::kHullHalf, height);
 	}
 
 	// n: flat and unit.
 	inline float HullReach(const float n[2])
 	{
-		return collide::HULL_HALF * (std::fabs(n[0]) + std::fabs(n[1]));
+		return collide::kHullHalf * (std::fabs(n[0]) + std::fabs(n[1]));
 	}
 
 	// Trace lists, kept for the boxes the engine would set up the same: setting one up costs as much as 3 to 10 traces.
@@ -93,7 +93,7 @@ namespace BSPSeam
 
 		void Hull(bool ducked)
 		{
-			maxs.z = ducked ? collide::HULL_DUCKED : collide::HULL_STANDING;
+			maxs.z = ducked ? collide::kHullDucked : collide::kHullStanding;
 		}
 
 		// boxMins, boxMaxs: another box than the hull's.
@@ -124,7 +124,7 @@ namespace BSPSeam
 		{
 			const float o[3] = {origin.x, origin.y, origin.z};
 			float mn[3], mx[3];
-			collide::MovementListBox(o, vel, maxspeed, frametime, collide::STEP_SIZE, mn, mx);
+			collide::MovementListBox(o, vel, maxspeed, frametime, collide::kStepSize, mn, mx);
 			SetList(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]));
 		}
 
@@ -132,7 +132,7 @@ namespace BSPSeam
 		void RunListed(const Vector &from, const Vector &to, CGameTrace &tr, float extraDown = 0.0f)
 		{
 			// Movement pads its list box (MovementListBox): a brush only touching the hull's box is in it.
-			const Vector pad(collide::STEP_SIZE, collide::STEP_SIZE, collide::STEP_SIZE);
+			const Vector pad(collide::kStepSize, collide::kStepSize, collide::kStepSize);
 			Vector lo, hi;
 			VectorMin(from, to, lo);
 			VectorMax(from, to, hi);

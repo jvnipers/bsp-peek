@@ -32,7 +32,7 @@ namespace BSPGeom
 		std::vector<float> verts;
 	};
 
-	// The brush's faces but its bevels; a box brush's four upright ones, from its bounds: it has no sides.
+	// The brush's faces but its bevels; a box brush's from its bounds: it has no sides.
 	void BrushFaces(int brushIdx, std::vector<Face> &out);
 
 	// Sweep an AABB [mins,maxs] (relative to its center) from start to end against brush brushIdx.

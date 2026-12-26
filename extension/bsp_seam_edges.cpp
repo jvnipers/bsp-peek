@@ -117,8 +117,8 @@ namespace BSPSeam
 			// On an axial face the hull meets it across its whole width, standing on its highest point there and meeting its lowest
 			// with its head: both; else only the corner nearest the face meets it, off the point.
 			bool axial = std::fabs(e.fn[0]) > 0.999f || std::fabs(e.fn[1]) > 0.999f;
-			float corner = -collide::HULL_HALF * ((e.fn[0] > 0.0f ? line.dir[0] : -line.dir[0]) + (e.fn[1] > 0.0f ? line.dir[1] : -line.dir[1]));
-			float lo = axial ? at - collide::HULL_HALF : at + corner, hi = axial ? at + collide::HULL_HALF : at + corner;
+			float corner = -collide::kHullHalf * ((e.fn[0] > 0.0f ? line.dir[0] : -line.dir[0]) + (e.fn[1] > 0.0f ? line.dir[1] : -line.dir[1]));
+			float lo = axial ? at - collide::kHullHalf : at + corner, hi = axial ? at + collide::kHullHalf : at + corner;
 			float zlo = e.z + e.slope * std::clamp(lo, 0.0f, line.span), zhi = e.z + e.slope * std::clamp(hi, 0.0f, line.span);
 			EdgeHeights zs;
 			zs.Add(axial && std::fabs(zhi - zlo) < 1.0f / 64.0f ? e.z + e.slope * at : zlo);

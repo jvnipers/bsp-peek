@@ -1,4 +1,5 @@
 #include "bsp_lump_props.h"
+#include "bsp_lump_util.h"
 #include "bsp_lumps.h"
 #include "bsp_util.h"
 

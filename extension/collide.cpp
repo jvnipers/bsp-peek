@@ -459,8 +459,8 @@ namespace collide
 	void MovementListBox(const float origin[3], const float velocity[3], float maxspeed, float frametime, float stepsize, float boxMins[3],
 						 float boxMaxs[3])
 	{
-		static const float hullMins[3] = {-HULL_HALF, -HULL_HALF, 0.0f};
-		static const float hullMaxs[3] = {HULL_HALF, HULL_HALF, HULL_STANDING};
+		static const float hullMins[3] = {-kHullHalf, -kHullHalf, 0.0f};
+		static const float hullMaxs[3] = {kHullHalf, kHullHalf, kHullStanding};
 		float speed = std::sqrt(velocity[2] * velocity[2] + (velocity[1] * velocity[1] + velocity[0] * velocity[0]));
 		float radius = (speed + maxspeed) * frametime + 1.0f;
 		float radiusZ = radius + stepsize;
@@ -619,7 +619,7 @@ namespace collide
 				std::sort(planes.begin(), planes.end());
 				planes.erase(std::unique(planes.begin(), planes.end()), planes.end());
 				// BuildTraceList grows the list box by 1.
-				const double halfZ = HULL_STANDING * 0.5, flat = HULL_HALF + 1.0, tall = halfZ + 1.0 + q.stepsize;
+				const double halfZ = kHullStanding * 0.5, flat = kHullHalf + 1.0, tall = halfZ + 1.0 + q.stepsize;
 				for (const Plane *p : planes)
 				{
 					const float *n = p->normal;

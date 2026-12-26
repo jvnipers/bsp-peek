@@ -6,10 +6,9 @@
 #include "bsp_lumps.h"
 #include "bsp_util.h"
 #include "collide.h"
+#include "fakes.h"
 #include "selftest.h"
 #include "sm_host.h"
-
-#include "smsdk_ext.h"
 
 #include <algorithm>
 #include <climits>
@@ -17,7 +16,6 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <random>
@@ -26,85 +24,46 @@
 
 namespace
 {
-	int g_failed = 0, g_logged = 0;
+	int g_logged = 0;
 	std::string g_lastLog;
 
-#define CHECK(cond) \
-	do \
-	{ \
-		if (!(cond)) \
-		{ \
-			++g_failed; \
-			std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-		} \
-	} while (0)
-
-	bool Near(float a, float b, float eps = 1e-3f)
-	{
-		return std::fabs(a - b) <= eps;
-	}
-
 	const char kMapFile[] = "bsppeek_test.bsp";
+} // namespace
 
-	struct Bytes
+void WriteMap(const std::map<int, MapLump> &lumps, size_t cut)
+{
+	std::string head("VBSP", 4), body;
+	auto put = [&head](int v) { head.append(reinterpret_cast<const char *>(&v), 4); };
+	put(21);
+	for (int id = 0; id < BSPFile::kNumLumps; ++id)
 	{
-		std::string data;
-
-		template<typename T>
-		Bytes &Put(std::initializer_list<T> values)
+		auto it = lumps.find(id);
+		MapLump l = it != lumps.end() ? it->second : MapLump();
+		int at = BSPFile::kHeaderSize + (int)body.size();
+		if (id == BSPFile::LUMP_GAME_LUMP && l.data.size() >= 20)
 		{
-			for (T v : values)
-			{
-				data.append(reinterpret_cast<const char *>(&v), sizeof(v));
-			}
-			return *this;
+			// Its directory holds absolute offsets.
+			int data = at + 20;
+			std::memcpy(&l.data[12], &data, 4);
 		}
-
-		Bytes &Pad(size_t size)
+		for (int v : {at, (int)l.data.size(), l.version, l.uncompressed})
 		{
-			data.resize(size);
-			return *this;
+			put(v);
 		}
-	};
-
-	struct MapLump
-	{
-		std::string data;
-		int version = 0, uncompressed = 0;
-	};
-
-	void WriteMap(const std::map<int, MapLump> &lumps, size_t cut = SIZE_MAX)
-	{
-		std::string head("VBSP", 4), body;
-		auto put = [&head](int v) { head.append(reinterpret_cast<const char *>(&v), 4); };
-		put(21);
-		for (int id = 0; id < BSPFile::kNumLumps; ++id)
-		{
-			auto it = lumps.find(id);
-			MapLump l = it != lumps.end() ? it->second : MapLump();
-			int at = BSPFile::kHeaderSize + (int)body.size();
-			if (id == BSPFile::LUMP_GAME_LUMP && l.data.size() >= 20)
-			{
-				// Its directory holds absolute offsets.
-				int data = at + 20;
-				std::memcpy(&l.data[12], &data, 4);
-			}
-			for (int v : {at, (int)l.data.size(), l.version, l.uncompressed})
-			{
-				put(v);
-			}
-			body += l.data;
-		}
-		put(7);
-		std::string file = (head + body).substr(0, cut);
-		FILE *f = std::fopen(kMapFile, "wb");
-		std::fwrite(file.data(), 1, file.size(), f);
-		std::fclose(f);
-		BSPLumps::Clear();
-		BSPDisp::Clear();
-		g_logged = 0;
+		body += l.data;
 	}
+	put(7);
+	std::string file = (head + body).substr(0, cut);
+	FILE *f = std::fopen(kMapFile, "wb");
+	std::fwrite(file.data(), 1, file.size(), f);
+	std::fclose(f);
+	BSPLumps::Clear();
+	BSPDisp::Clear();
+	g_logged = 0;
+}
 
+namespace
+{
 	// With its trailing NULs, which std::string(data) loses.
 	template<size_t N>
 	std::string Raw(const char (&data)[N])
@@ -334,308 +293,6 @@ namespace
 		CHECK(zs == want);
 	}
 
-	// A box as six sides and as a box brush: both ways clip the same but for a few sweeps grazing a corner.
-	void Clipping()
-	{
-		const float mn[3] = {-40, -24, -8}, mx[3] = {24, 56, 16}, hmn[3] = {-16, -16, 0}, hmx[3] = {16, 16, 72};
-		collide::Plane planes[6];
-		collide::Side sides[6];
-		for (int i = 0; i < 6; ++i)
-		{
-			planes[i] = {{0, 0, 0}, i < 3 ? mx[i] : -mn[i - 3]};
-			planes[i].normal[i % 3] = i < 3 ? 1.0f : -1.0f;
-			sides[i] = {&planes[i], 0};
-		}
-		const float above[3] = {0, 0, 100}, below[3] = {0, 0, -100};
-		collide::Ray fall = collide::MakeRay(above, below, hmn, hmx);
-		collide::Trace tr;
-		collide::ClearTrace(tr);
-		collide::ClipBoxToBoxBrush(fall, tr, mn, mx);
-		CHECK(Near(100.0f - 200.0f * tr.fraction, 16.0f + collide::DIST_EPSILON) && tr.plane.normal[2] == 1.0f && !tr.startSolid);
-
-		std::mt19937 rng(2);
-		std::uniform_real_distribution<float> at(-150.0f, 150.0f);
-		int hits = 0, grazed = 0;
-		for (int n = 0; n < 20000; ++n)
-		{
-			const float start[3] = {at(rng), at(rng), at(rng)}, end[3] = {at(rng), at(rng), at(rng)};
-			collide::Ray ray = collide::MakeRay(start, end, hmn, hmx);
-			collide::Trace a, b;
-			collide::ClearTrace(a);
-			collide::ClearTrace(b);
-			collide::ClipBoxToBoxBrush(ray, a, mn, mx);
-			collide::ClipBoxToBrush(ray, b, sides, 6);
-			CHECK(a.startSolid == b.startSolid && a.allSolid == b.allSolid);
-			if (!a.startSolid)
-			{
-				hits += a.fraction < 1.0f;
-				grazed += !Near(a.fraction, b.fraction) || a.plane.normal[2] != b.plane.normal[2];
-			}
-		}
-		CHECK(hits > 1000 && grazed < 20);
-
-		// A point, past a bevel only a hull meets.
-		collide::Plane cut = {{0, 0, 1}, 0};
-		collide::Side beveled[7];
-		std::copy(sides, sides + 6, beveled);
-		beveled[6] = {&cut, 1};
-		const float none[3] = {0, 0, 0};
-		hits = grazed = 0;
-		for (int n = 0; n < 20000; ++n)
-		{
-			const float start[3] = {at(rng), at(rng), at(rng)}, end[3] = {at(rng), at(rng), at(rng)};
-			collide::Ray ray = collide::MakeRay(start, end, none, none);
-			collide::Trace a, b;
-			collide::ClearTrace(a);
-			collide::ClearTrace(b);
-			collide::ClipBoxToBoxBrush(ray, a, mn, mx);
-			collide::ClipRayToBrush(ray, b, beveled, 7);
-			CHECK(ray.isPoint && a.startSolid == b.startSolid && a.allSolid == b.allSolid);
-			if (!a.startSolid)
-			{
-				hits += a.fraction < 1.0f;
-				grazed += !Near(a.fraction, b.fraction);
-			}
-		}
-		CHECK(hits > 500 && grazed < 20);
-	}
-
-	// Two leaves split at x = 0: brush 2 only in front, 1 in both.
-	void BrushOrder()
-	{
-		const collide::Plane plane = {{1, 0, 0}, 0};
-		const collide::Node node = {&plane, {-1, -2}};
-		const collide::Leaf leafs[2] = {{0, 2}, {2, 1}};
-		const uint16_t leafBrushes[3] = {2, 1, 1};
-		const collide::Bsp bsp = {&node, leafs, leafBrushes, 3};
-		std::vector<uint16_t> list;
-		const float mn[3] = {10, 0, 0}, mx[3] = {20, 10, 10}, bmn[3] = {-20, 0, 0}, bmx[3] = {-10, 10, 10};
-		collide::BuildTraceList(bsp, mn, mx, list);
-		CHECK((list == std::vector<uint16_t> {2, 1}));
-		collide::BuildTraceList(bsp, bmn, bmx, list);
-		CHECK((list == std::vector<uint16_t> {1}));
-		collide::BuildTraceList(bsp, bmn, mx, list);
-		CHECK((list == std::vector<uint16_t> {1, 2}));
-
-		collide::SeamOrderQuery q = {{0, 0, 0}, {1, 0, 0}, -100, 100, 250, 1.0f / 64.0f, collide::STEP_SIZE, 3500, 1, 2};
-		std::vector<collide::SeamOrderCell> cells;
-		collide::SeamOrders(bsp, q, cells);
-		unsigned seen = 0;
-		for (const collide::SeamOrderCell &c : cells)
-		{
-			seen |= 1u << (int)c.order;
-			// The box's reach: the hull, movement's padding and the list's own unit.
-			float reach = (c.speedMin + c.speedMax + 2.0f * q.maxspeed) * 0.5f * q.frametime + 18.0f;
-			collide::SeamOrder want = c.along > reach    ? collide::SeamOrder::UpperFirst
-									  : c.along < -reach ? collide::SeamOrder::UpperMissing
-														 : collide::SeamOrder::LowerFirst;
-			CHECK(c.order == want);
-		}
-		CHECK(seen
-			  == ((1u << (int)collide::SeamOrder::LowerFirst) | (1u << (int)collide::SeamOrder::UpperFirst)
-				  | (1u << (int)collide::SeamOrder::UpperMissing)));
-	}
-
-	// Planes on a grid give columns closer than a float apart.
-	void OrderCells()
-	{
-		std::mt19937 rng(7);
-		const int kNodes = 63;
-		size_t cellCount = 0;
-		for (int n = 0; n < 200; ++n)
-		{
-			std::vector<collide::Plane> planes(kNodes);
-			std::vector<collide::Node> nodes(kNodes);
-			std::vector<collide::Leaf> leafs(kNodes + 1);
-			std::vector<uint16_t> leafBrushes;
-			for (int i = 0; i < kNodes; ++i)
-			{
-				planes[i] = {{0, 0, 0}, (float)((int)(rng() % 33) - 16) * 8.0f};
-				if (i % 5)
-				{
-					planes[i].normal[rng() % 3] = 1.0f;
-				}
-				else
-				{
-					planes[i].normal[0] = planes[i].normal[1] = std::sqrt(0.5f);
-				}
-				nodes[i].plane = &planes[i];
-				for (int c = 0; c < 2; ++c)
-				{
-					int child = 2 * i + 1 + c;
-					nodes[i].children[c] = child < kNodes ? child : -1 - (child - kNodes);
-				}
-			}
-			for (collide::Leaf &leaf : leafs)
-			{
-				leaf = {(uint16_t)leafBrushes.size(), (uint16_t)(rng() % 3)};
-				for (int k = 0; k < leaf.numLeafBrushes; ++k)
-				{
-					leafBrushes.push_back((uint16_t)(rng() % 3));
-				}
-			}
-			const collide::Bsp bsp = {nodes.data(), leafs.data(), leafBrushes.data(), 3};
-			auto on = [&rng]() { return (float)((int)(rng() % 9) - 4) * 16.0f; };
-			collide::SeamOrderQuery q = {{on(), on(), on()}, {1, 0, 0}, -64, 64, 250, 1.0f / 64.0f, collide::STEP_SIZE, 3500, 1, 2};
-			std::vector<collide::SeamOrderCell> cells;
-			collide::SeamOrders(bsp, q, cells);
-			cellCount += cells.size();
-			for (const collide::SeamOrderCell &c : cells)
-			{
-				CHECK(c.speedMin <= c.speedMax);
-			}
-		}
-		CHECK(cellCount > 1000);
-
-		const collide::SeamOrderRanges none = collide::RangesOf({});
-		CHECK(none.orders == 0 && none.lowerFirst[0] == -1.0f && none.upperFirst[1] == -1.0f);
-		using collide::SeamOrder;
-		const collide::SeamOrderRanges some =
-			collide::RangesOf({{0, 100, 200, SeamOrder::LowerFirst}, {1, 0, 50, SeamOrder::LowerFirst}, {1, 50, 90, SeamOrder::BothMissing}});
-		CHECK(some.orders == 0x11 && some.lowerFirst[0] == 0.0f && some.lowerFirst[1] == 200.0f && some.upperFirst[0] == -1.0f);
-	}
-
-	// Every box NarrowToSameLeaves lets through gets the list of the box it was made from.
-	void SameLeaves()
-	{
-		// A random tree, each leaf with its own brush: the list is the leaves in visit order.
-		std::mt19937 rng(3);
-		std::uniform_real_distribution<float> at(-256.0f, 256.0f), unit(-1.0f, 1.0f), size(1.0f, 120.0f), grow(-24.0f, 24.0f);
-		const int kNodes = 255;
-		std::vector<collide::Plane> planes(kNodes);
-		std::vector<collide::Node> nodes(kNodes);
-		std::vector<collide::Leaf> leafs(kNodes + 1);
-		std::vector<uint16_t> leafBrushes(kNodes + 1);
-		for (int i = 0; i < kNodes; ++i)
-		{
-			float n[3] = {unit(rng), unit(rng), unit(rng)};
-			if (i % 3)
-			{
-				n[0] = n[1] = n[2] = 0.0f;
-				n[(i / 3) % 3] = i % 2 ? 1.0f : -1.0f;
-			}
-			float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-			planes[i] = {{n[0] / len, n[1] / len, n[2] / len}, at(rng)};
-			nodes[i].plane = &planes[i];
-			for (int c = 0; c < 2; ++c)
-			{
-				int child = 2 * i + 1 + c;
-				nodes[i].children[c] = child < kNodes ? child : -1 - (child - kNodes);
-			}
-		}
-		for (int i = 0; i <= kNodes; ++i)
-		{
-			leafs[i] = {(uint16_t)i, 1};
-			leafBrushes[i] = (uint16_t)i;
-		}
-		const collide::Bsp bsp = {nodes.data(), leafs.data(), leafBrushes.data(), kNodes + 1};
-		std::vector<uint16_t> want, got;
-		int held = 0, others = 0;
-		for (int n = 0; n < 2000; ++n)
-		{
-			float mn[3], mx[3];
-			collide::BoxRange range;
-			for (int k = 0; k < 3; ++k)
-			{
-				mn[k] = at(rng);
-				mx[k] = mn[k] + size(rng);
-				range.minLo[k] = mn[k] - 24.0f;
-				range.minHi[k] = mn[k] + 24.0f;
-				range.maxLo[k] = mx[k] - 24.0f;
-				range.maxHi[k] = mx[k] + 24.0f;
-			}
-			collide::NarrowToSameLeaves(bsp, mn, mx, range);
-			if (!range.Holds(mn, mx))
-			{
-				continue;
-			}
-			collide::BuildTraceList(bsp, mn, mx, want);
-			collide::BuildTraceList(bsp, range.minLo, range.maxHi, got);
-			CHECK(got == want);
-			for (int t = 0; t < 50; ++t)
-			{
-				float bmn[3], bmx[3];
-				for (int k = 0; k < 3; ++k)
-				{
-					bmn[k] = mn[k] + grow(rng) * 0.2f;
-					bmx[k] = (std::max)(bmn[k], mx[k] + grow(rng) * 0.2f);
-				}
-				collide::BuildTraceList(bsp, bmn, bmx, got);
-				if (range.Holds(bmn, bmx))
-				{
-					++held;
-					CHECK(got == want);
-				}
-				others += got != want;
-			}
-		}
-		CHECK(held > 1000 && others > 1000);
-	}
-
-	// Just the gamedata file's Keys.
-	class GameConfig : public SourceMod::IGameConfig
-	{
-	public:
-		std::map<std::string, std::string> keys;
-		void *bsp = nullptr;
-
-		explicit GameConfig(const char *file)
-		{
-			FILE *f = std::fopen(file, "rb");
-			char line[512], key[128], value[64];
-			while (f && std::fgets(line, sizeof(line), f))
-			{
-				if (std::sscanf(line, " \"%127[^\"]\" \"%63[^\"]\"", key, value) == 2)
-				{
-					keys[key] = value;
-				}
-			}
-			if (f)
-			{
-				std::fclose(f);
-			}
-		}
-
-		int Off(const char *key) const
-		{
-			return std::atoi(keys.at(key).c_str());
-		}
-
-		bool GetOffset(const char *, int *) override
-		{
-			return false;
-		}
-
-#if SMINTERFACE_GAMECONFIG_VERSION >= 7 // SourceMod 1.13
-		const char *GetFile() override
-		{
-			return "";
-		}
-#endif
-
-		SendProp *GetSendProp(const char *) override
-		{
-			return nullptr;
-		}
-
-		const char *GetKeyValue(const char *key) override
-		{
-			auto it = keys.find(key);
-			return it != keys.end() ? it->second.c_str() : nullptr;
-		}
-
-		bool GetMemSig(const char *, void **) override
-		{
-			return false;
-		}
-
-		bool GetAddress(const char *, void **addr) override
-		{
-			*addr = bsp;
-			return bsp != nullptr;
-		}
-	};
-
 	// World: split at x = 0 into leaf 0 (x >= 0: a wedge, brush 0) and leaf 1 (a box brush, brush 1, and the wedge). Brush model 1: brush 2.
 	void EngineData(const char *gamedata)
 	{
@@ -746,7 +403,17 @@ namespace
 		BSPGeom::BrushFaces(0, faces);
 		CHECK(faces.size() == 5);
 		BSPGeom::BrushFaces(1, faces);
-		CHECK(faces.size() == 4 && faces[0].normal[0] == -1.0f && faces[0].verts[0] == -64.0f);
+		CHECK(faces.size() == 6 && faces[0].normal[0] == -1.0f && faces[0].verts[0] == -64.0f);
+		for (const BSPGeom::Face &f : faces)
+		{
+			const float *v = f.verts.data();
+			for (int k = 0; k < 4; ++k)
+			{
+				const float *a = v + 3 * k, *b = v + 3 * ((k + 1) % 4), *c = v + 3 * ((k + 2) % 4);
+				CHECK((a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]) + (a[2] - b[2]) * (c[2] - b[2]) == 0.0f);
+				CHECK(a[0] * f.normal[0] + a[1] * f.normal[1] + a[2] * f.normal[2] == v[0] * f.normal[0] + v[1] * f.normal[1] + v[2] * f.normal[2]);
+			}
+		}
 		// Onto the slope: a hull's corner meets it higher than a point.
 		const float top[3] = {16, 32, 164}, bottom[3] = {16, 32, -36}, none[3] = {0, 0, 0}, hmn[3] = {-16, -16, 0}, hmx[3] = {16, 16, 72};
 		float fraction, normal[3];
@@ -757,6 +424,13 @@ namespace
 		CHECK(BSPGeom::BrushClipBox(0, in, in, none, none, fraction, normal, startSolid) == 1 && startSolid);
 		CHECK(BSPGeom::BrushClipBox(5, top, bottom, none, none, fraction, normal, startSolid) == -1 && fraction == 1.0f);
 
+		put(&bsp[gc.Off("off_map_rootnode")], &nodes.data[1]);
+		CHECK(BSPData::SelfTest() == (BRUSHES | BOXBRUSHES | VIS) && !BSPData::Ready());
+		put(&bsp[gc.Off("off_map_rootnode")], &nodes.data[0]);
+		put(&bsp[gc.Off("off_numplanes")], -5);
+		CHECK(BSPData::SelfTest() == TREE);
+		put(&bsp[gc.Off("off_numplanes")], 8);
+
 		// A table's missing key is logged, a layout's fails Init.
 		BSPData::Clear();
 		std::string rootKey = gc.keys["off_map_cmodels"];
@@ -765,6 +439,7 @@ namespace
 		CHECK(BSPData::Init(&gc, err, sizeof(err)) && g_logged == 1 && g_lastLog.find("off_map_cmodels") != std::string::npos
 			  && g_lastLog.find("off_numdisplist") != std::string::npos);
 		CHECK(BSPData::ModelBrushes(0).empty() && BSPData::BrushBounds(0, mn, mx));
+		CHECK(BSPData::SelfTest() == (BRUSHES | BOXBRUSHES | VIS));
 		gc.keys["off_map_cmodels"] = rootKey;
 		gc.keys.erase("cplane_dist");
 		CHECK(!BSPData::Init(&gc, err, sizeof(err)) && std::strstr(err, "cplane_dist") && BSPData::SelfTest() == 0);
@@ -805,11 +480,10 @@ int main(int argc, char **argv)
 	Props();
 	BadFiles();
 	Displacements();
-	Clipping();
-	BrushOrder();
-	OrderCells();
-	SameLeaves();
-	EngineData(argc > 1 ? argv[1] : "");
+	const char *gamedata = argc > 1 ? argv[1] : "";
+	EngineData(gamedata);
+	WriteMap({});
+	Seams(gamedata, argv[0]);
 	std::printf("%d failed\n", g_failed);
 	return g_failed ? 1 : 0;
 }

@@ -66,9 +66,9 @@ def main():
             r"^#define\s+(BSPP_\w+)[ \t]+(0x[0-9A-Fa-f]+|\d+)[ \t]*$", inc, flags=re.M
         )
     }
-    floats = re.search(r"EDGE_POINT_FLOATS\s*=\s*(\d+)", read(ext, "bsp_seam_edges.h"))
+    floats = re.search(r"kEdgePointFloats\s*=\s*(\d+)", read(ext, "bsp_seam_edges.h"))
     if defines.pop("BSPP_EDGE_FLOATS", None) != int(floats[1]):
-        problems.append("BSPP_EDGE_FLOATS isn't EDGE_POINT_FLOATS")
+        problems.append("BSPP_EDGE_FLOATS isn't kEdgePointFloats")
     order = re.search(r"enum class SeamOrder[^{]*\{([^}]*)\}", read(ext, "collide.h"))[
         1
     ]

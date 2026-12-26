@@ -1,6 +1,7 @@
 #include "bsp_lumps.h"
 #include "bsp_file.h"
 #include "bsp_lump_props.h"
+#include "bsp_lump_util.h"
 #include "bsp_util.h"
 #include "sm_host.h"
 
@@ -286,21 +287,7 @@ namespace BSPLumps
 			}
 			return nullptr;
 		}
-	} // namespace
 
-	bool ReadLump(FILE *f, const char *what, int64_t offset, int len, std::vector<uint8_t> &out)
-	{
-		if (BSPFile::Read(f, offset, len, out))
-		{
-			return true;
-		}
-		SMHost::LogError("The current map's %s (%d bytes at %lld) can't be read, its natives have no data: is the .bsp cut short?", what, len,
-						 (long long)offset);
-		return false;
-	}
-
-	namespace
-	{
 		void ReadEntities(FILE *f)
 		{
 			std::vector<uint8_t> raw;
@@ -489,7 +476,7 @@ namespace BSPLumps
 			}
 			char bspPath[512];
 			SMHost::BspPath(mapname, bspPath, sizeof(bspPath));
-			char err[256] = {0};
+			char err[sizeof(bspPath) + 128] = {0};
 			if (!LoadFile(mapname, bspPath, err, sizeof(err)))
 			{
 				SMHost::LogError("Lump load failed for '%s': %s", mapname, err);

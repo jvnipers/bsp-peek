@@ -25,7 +25,7 @@ namespace BSPSurfProps
 		}
 	} // namespace
 
-	bool Init(IGameConfig *gc, char *err, size_t errLen)
+	bool Init(SourceMod::IGameConfig *gc, char *err, size_t errLen)
 	{
 		return GameDataKeys::Read(gc,
 								  {{"surfacedata_maxspeedfactor", &OFF_SD_MAXSPEED},

@@ -90,6 +90,11 @@ jobs:
             --enable-optimize
           ambuild
 
+      - name: Test
+        working-directory: project
+        shell: bash
+        run: PYTHON=python bash tests/run.sh --sm-path="${{ github.workspace }}/sourcemod" --mms-path="${{ github.workspace }}/metamod-source"
+
       - name: Stage release files
         shell: bash
         run: sh project/tools/stage.sh project/build/extension/bsppeek.ext/windows-x86/bsppeek.ext.dll staging

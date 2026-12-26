@@ -113,10 +113,12 @@ namespace BSPData
 		// A table count outside 0..this means g_BSPData is garbage (CS:GO's largest map limit is 65536): read as 0, so nothing sizes
 		// an allocation from it.
 		constexpr int kMaxCount = 1 << 20;
+		constexpr size_t kMapPathSize = 96; // char mapPathName[MAX_QPATH]
 	} // namespace
 
-	bool Init(IGameConfig *gameconf, char *error, size_t maxlen)
+	bool Init(SourceMod::IGameConfig *gameconf, char *error, size_t maxlen)
 	{
+		g_pBSPData = nullptr;
 		// Resolve g_BSPData base via Addresses chain.
 		void *addr = nullptr;
 		if (!gameconf->GetAddress("g_BSPData", &addr) || addr == nullptr)
@@ -506,7 +508,7 @@ namespace BSPData
 		{
 			return 0;
 		}
-		return BSPUtil::CopyString(buf, maxlen, reinterpret_cast<const char *>(g_pBSPData + OFF_MAP_PATHNAME), 95);
+		return BSPUtil::CopyString(buf, maxlen, reinterpret_cast<const char *>(g_pBSPData + OFF_MAP_PATHNAME), kMapPathSize - 1);
 	}
 
 	int EmptyLeaf()
@@ -531,29 +533,29 @@ namespace BSPData
 		{
 			return 0;
 		}
-		// Bit 0: base resolved + brush count + table look sane.
-		if (BrushCount() > 0 && OFF_MAP_BRUSHES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_BRUSHES) != nullptr)
+		// Raw counts: ReadCount turns a garbage one into 0.
+		auto sane = [](int countOff, int tableOff, bool canBeEmpty)
+		{
+			int n = countOff >= 0 && tableOff >= 0 ? ReadI32(g_pBSPData, countOff) : -1;
+			return n == 0 ? canBeEmpty : n > 0 && n <= kMaxCount && ReadPtr(g_pBSPData, tableOff) != nullptr;
+		};
+		if (sane(OFF_NUMBRUSHES, OFF_MAP_BRUSHES, false) && sane(OFF_NUMPLANES, OFF_MAP_PLANES, false)
+			&& sane(OFF_NUMBRUSHSIDES, OFF_MAP_BRUSHSIDES, true))
 		{
 			mask |= SelfTestBits::BRUSHES;
 		}
-		// Bit 1: leaf + node tables present.
-		if (LeafCount() > 0 && NodeCount() > 0 && OFF_MAP_LEAFS >= 0 && OFF_MAP_NODES >= 0 && ReadPtr(g_pBSPData, OFF_MAP_LEAFS) != nullptr
-			&& ReadPtr(g_pBSPData, OFF_MAP_NODES) != nullptr)
+		if (sane(OFF_NUMLEAFS, OFF_MAP_LEAFS, false) && sane(OFF_NUMNODES, OFF_MAP_NODES, false) && sane(OFF_NUMCMODELS, OFF_MAP_CMODELS, false)
+			&& sane(OFF_NUMLEAFBRUSHES, OFF_MAP_LEAFBRUSHES, true) && RootNode() >= 0)
 		{
 			mask |= SelfTestBits::TREE;
 		}
-		// Bits 2 and 3: a map can have none, but zeroed memory reads the same, so only over a sane brush table.
-		// Raw counts: ReadCount turns a garbage one into 0.
-		bool sane = (mask & SelfTestBits::BRUSHES) != 0;
-		if (sane && OFF_NUMBOXBRUSHES >= 0 && OFF_MAP_BOXBRUSHES >= 0)
+		// Box brushes and vis: a map can have none, but zeroed memory reads the same, so only over a sane brush table.
+		bool brushes = (mask & SelfTestBits::BRUSHES) != 0;
+		if (brushes && sane(OFF_NUMBOXBRUSHES, OFF_MAP_BOXBRUSHES, true))
 		{
-			int n = ReadI32(g_pBSPData, OFF_NUMBOXBRUSHES);
-			if (n == 0 || (n > 0 && n <= kMaxCount && ReadPtr(g_pBSPData, OFF_MAP_BOXBRUSHES) != nullptr))
-			{
-				mask |= SelfTestBits::BOXBRUSHES;
-			}
+			mask |= SelfTestBits::BOXBRUSHES;
 		}
-		if (sane && OFF_NUMVISIBILITY >= 0 && OFF_MAP_VISIBILITY >= 0 && (ReadI32(g_pBSPData, OFF_NUMVISIBILITY) == 0 || ClusterCount() > 0))
+		if (brushes && OFF_NUMVISIBILITY >= 0 && OFF_MAP_VISIBILITY >= 0 && (ReadI32(g_pBSPData, OFF_NUMVISIBILITY) == 0 || ClusterCount() > 0))
 		{
 			mask |= SelfTestBits::VIS;
 		}
@@ -966,7 +968,7 @@ namespace BSPData
 		return true;
 	}
 
-	int FindBrushWithContents(int startIdx, int contents)
+	int FindBrushWithContents(int contents, int startIdx)
 	{
 		int n = BrushCount();
 		for (int i = startIdx < 0 ? 0 : startIdx; i < n; ++i)

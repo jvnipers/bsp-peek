@@ -3,30 +3,46 @@ import os
 
 ext = os.path.join(builder.sourcePath, "extension")
 
+# Linux only: the SDK has no tier0.dll.
 project = builder.ProgramProject("bsppeek_test")
-project.sources += ["main.cpp"] + [
+project.sources += ["main.cpp", "seam_test.cpp"] + [
     os.path.join(ext, name)
     for name in (
         "bsp_brush_geom.cpp",
+        "bsp_collideable.cpp",
         "bsp_data.cpp",
         "bsp_data_cache.cpp",
         "bsp_disp.cpp",
         "bsp_lump_props.cpp",
         "bsp_lumps.cpp",
+        "bsp_overlay.cpp",
+        "bsp_props.cpp",
+        "bsp_seam_edge_brushes.cpp",
+        "bsp_seam_edge_meshes.cpp",
+        "bsp_seam_edges.cpp",
+        "bsp_trace.cpp",
         "collide.cpp",
     )
 ]
+port = builder.ProgramProject("bsppeek_collide_test")
+port.sources += ["collide_test.cpp", os.path.join(ext, "collide.cpp")]
 
 for cxx in builder.targets:
+    binary = Extension.HL2Config(builder, port, "bsppeek_collide_test", cxx)
+    binary.compiler.cxxincludes += [ext]
+    if cxx.target.platform != "linux":
+        continue
     binary = Extension.HL2Config(builder, project, "bsppeek_test", cxx)
     binary.compiler.cxxincludes += [ext]
     sdklib = os.path.join(Extension.hl2sdk_root, "lib", "linux")
     binary.compiler.linkflags += [
+        os.path.join(sdklib, "tier1_i486.a"),
         os.path.join(sdklib, "mathlib_i486.a"),
         "-L" + sdklib,
         "-ltier0",
         # libtier0.so names pthread_yield, which newer glibc dropped.
         "-Wl,--allow-shlib-undefined",
     ]
+    builder.Add(project)
 
-builder.Add(project)
+builder.Add(port)

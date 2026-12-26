@@ -44,7 +44,7 @@ namespace BSPSeam
 		// leaning back too little for lean (a displacement sheet whose top vbsp welded onto the wall above).
 		EK_OUT_BELOW = 16,
 		EK_ROW = 32,       // a row inside a displacement or prop wall
-		EK_SHEET_END = 64, // a displacement row's end at the sheet's border, facing along the row: a hull meets the sheet edge-on
+		EK_SHEET_END = 64, // a displacement row's end, facing along the row: a hull meets the sheet edge-on
 	};
 
 	struct WallEdge

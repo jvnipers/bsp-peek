@@ -361,7 +361,7 @@ static cell_t N_RebuildCache(IPluginContext *, const cell_t *)
 
 static cell_t N_FindBrushWithContents(IPluginContext *, const cell_t *params)
 {
-	return BSPData::FindBrushWithContents(params[2], params[1]);
+	return BSPData::FindBrushWithContents(params[1], params[2]);
 }
 
 extern const sp_nativeinfo_t g_DataNatives[] = {

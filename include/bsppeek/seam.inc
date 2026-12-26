@@ -36,7 +36,7 @@ native int BSP_HeadSeamCatch(const float wallPos[3], const float wallNorm[3], fl
 // Sorted heights in zMin..zMax where the wall column changes (brush, displacement, prop collision mesh and brush entity edges,
 // and where a ray into the wall meets another surface), and tops of brush faces leaning back the way the wall faces
 // (ramps, walls leaning back), for BSP_SeamCatch and the other tests.
-// It traces every unit from zMin to zMax: a native error unless zMin <= zMax, the span at most 2048 units and both finite.
+// It traces every unit from zMin to zMax: a native error unless zMin <= zMax, the span at most 2048 units and both finite. Within +-32768 only.
 native int BSP_SeamCandidates(const float wallPos[3], const float wallNorm[3], float zMin, float zMax, float[] heights, int maxHeights);
 
 // Whether a box brush's bottom edge at edgeZ gives a falling player a texturebug, by movement's own traces (brush order counts),
@@ -91,12 +91,13 @@ native int BSP_PixelwalkEnd(const float endPos[3], const float wallNorm[3], cons
 //   (bits TOP | CONTINUES when a face flush with it goes on above), a bottom edge moved up gets no CONTINUES;
 // - displacements: top edges with a face flush above, unless a world brush's bottom edge is on the same plane there;
 //   rows inside a wall (ROW), within 0.3 of level, as bottom edges (the triangles above and below meet there), a row's end
-//   at the sheet's border facing along it (a hull meets the sheet edge-on); the sheet's bottom border as a bottom edge;
+//   facing along it (a hull meets the sheet edge-on); the sheet's bottom border as a bottom edge;
 //   wall edges also facing back where a hull fits behind; and 2u of a wall the sheet meets, at each row and bottom border reaching it (ROW);
 // - solid static props, prop_dynamic and prop_dynamic_override:
 //   top edges of their collision mesh under a displacement, prop or entity (under a world brush a prop never hovers);
 //   level rows inside a wall face, between coplanar triangles (ROW), and bottom edges of their wall faces, as bottom edges;
 // - pixelwalks: LEDGE, RAMP and END points (see the bits).
+// Edges under 1u long are left out.
 // Built once per map: entities that move, toggle or go away later aren't followed.
 // Per point BSPP_EDGE_FLOATS floats:
 // x, y, z on the face, flat normal x, y, edge index (points of one edge are consecutive, its END points after all edges),
@@ -122,8 +123,9 @@ native int BSP_WallEdgePoints(float spacing, int first, float[] points, int maxP
 // and edge points:
 // a finished one's save deletes the map's files of other BSP versions, BSP-Peek builds and edge points unused for 30 days (a load marks a file used:
 // servers on other builds can share the folder), and crashed saves' temporary files after an hour.
-// BSP_OverlayStart and BSP_OverlayQueue raise a native error unless the values are finite, the tick interval is above 0
-// and the spacing at least 1, as do BSP_SeamCatch, BSP_HeadSeamCatch and BSP_TexturebugCatch for their values.
+// BSP_OverlayStart and BSP_OverlayQueue raise a native error unless the values are finite, the tick interval is above 0, maxspeed isn't negative,
+// (6062 + maxspeed) * tick interval is at most 512 units and the spacing at least 1, as do BSP_SeamCatch,
+// BSP_HeadSeamCatch and BSP_TexturebugCatch for their values.
 #define BSPP_OVERLAY_PIXELSURF         1
 #define BSPP_OVERLAY_HEADSEAM          2
 #define BSPP_OVERLAY_TEXTUREBUG        4

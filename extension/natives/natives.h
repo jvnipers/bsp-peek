@@ -21,7 +21,7 @@ static inline bool SizeArg(IPluginContext *pCtx, cell_t n, const char *what, int
 	return true;
 }
 
-// For natives that gained arguments since 1.8.2: a plugin built against its include passes fewer,
+// For natives that gained arguments: a plugin built against an older include passes fewer,
 // and reading past them would write through whatever is next on its stack.
 // BSP_BrushSideWinding and BSP_SeamOrder slip through: their arguments changed, not the number.
 static inline bool ArgCount(IPluginContext *pCtx, const cell_t *params, int n)

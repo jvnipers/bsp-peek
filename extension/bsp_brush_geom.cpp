@@ -280,19 +280,19 @@ namespace BSPGeom
 		float mn[3], mx[3];
 		if (BSPData::IsBoxBrush(brushIdx) && BSPData::BrushBounds(brushIdx, mn, mx))
 		{
-			for (int axis = 0; axis < 2; ++axis)
+			for (int axis = 0; axis < 3; ++axis)
 			{
 				for (int sign : {-1, 1})
 				{
-					float at = sign > 0 ? mx[axis] : mn[axis];
+					const int u = axis == 0 ? 1 : 0, w = axis == 2 ? 1 : 2;
 					Face f = {};
 					f.normal[axis] = (float)sign;
 					for (int k = 0; k < 4; ++k)
 					{
 						float v[3];
-						v[axis] = at;
-						v[1 - axis] = k == 1 || k == 2 ? mx[1 - axis] : mn[1 - axis];
-						v[2] = k < 2 ? mn[2] : mx[2];
+						v[axis] = sign > 0 ? mx[axis] : mn[axis];
+						v[u] = k == 1 || k == 2 ? mx[u] : mn[u];
+						v[w] = k < 2 ? mn[w] : mx[w];
 						f.verts.insert(f.verts.end(), v, v + 3);
 					}
 					out.push_back(std::move(f));
