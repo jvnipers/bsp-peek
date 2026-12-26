@@ -1,4 +1,5 @@
 #include "bsp_seam_move.h"
+#include "bsp_data.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -321,6 +322,73 @@ namespace BSPSeam
 			return true;
 		}
 	} // namespace
+
+	TraceLists::TraceLists(IEngineTrace *engineTrace) : m_et(engineTrace)
+	{
+		if (ITraceListData *data = m_et->AllocTraceListData())
+		{
+			m_lists.push_back({data, {}});
+		}
+	}
+
+	TraceLists::~TraceLists()
+	{
+		for (List &l : m_lists)
+		{
+			m_et->FreeTraceListData(l.data);
+		}
+	}
+
+	ITraceListData *TraceLists::Get(const Vector &mins, const Vector &maxs)
+	{
+		for (size_t i = 0; i < m_used; ++i)
+		{
+			if (m_lists[i].range.Holds(mins.Base(), maxs.Base()))
+			{
+				return m_lists[i].data;
+			}
+		}
+
+		constexpr size_t kMaxLists = 32;
+		if (m_used == m_lists.size() && m_used < kMaxLists)
+		{
+			if (ITraceListData *data = m_et->AllocTraceListData())
+			{
+				m_lists.push_back({data, {}});
+			}
+		}
+		List &l = m_lists[m_used < m_lists.size() ? m_used++ : m_oldest++ % m_lists.size()];
+
+		// How much larger than the box a list may be: more entities to pass over in each trace.
+		constexpr float kReach = 16.0f;
+		// The engine lists entities by the 256u cells they share with the box, from its least corner's: the same cell keeps their order.
+		constexpr float kCell = 256.0f, kSlack = 0.03125f;
+		const collide::Bsp *bsp = BSPData::CollideBsp();
+		if (bsp)
+		{
+			for (int k = 0; k < 3; ++k)
+			{
+				float cell = std::floor((mins[k] - 1.0f) / kCell) * kCell + 1.0f;
+				l.range.minLo[k] = (std::max)(mins[k] - kReach, cell + kSlack);
+				l.range.minHi[k] = (std::min)(mins[k] + kReach, cell + kCell - kSlack);
+				l.range.maxLo[k] = maxs[k] - kReach;
+				l.range.maxHi[k] = maxs[k] + kReach;
+			}
+			collide::NarrowToSameLeaves(*bsp, mins.Base(), maxs.Base(), l.range);
+		}
+		if (bsp && l.range.Holds(mins.Base(), maxs.Base()))
+		{
+			const float *lo = l.range.minLo, *hi = l.range.maxHi;
+			m_et->SetupLeafAndEntityListBox(Vector(lo[0], lo[1], lo[2]), Vector(hi[0], hi[1], hi[2]), l.data);
+		}
+		else
+		{
+			// Holds no box: this one's list isn't used again.
+			l.range = {{FLT_MAX, FLT_MAX, FLT_MAX}, {}, {}, {}};
+			m_et->SetupLeafAndEntityListBox(mins, maxs, l.data);
+		}
+		return l.data;
+	}
 
 	bool AirMove(MoveTrace &mt, Vector &origin, Vector &vel, float frametime)
 	{

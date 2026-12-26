@@ -87,6 +87,18 @@ namespace collide
 	// SetupLeafAndEntityListBox's world brushes: player movement clips them in this order.
 	void BuildTraceList(const Bsp &bsp, const float boxMins[3], const float boxMaxs[3], std::vector<uint16_t> &brushes);
 
+	// List boxes: mins in minLo..minHi, maxs in maxLo..maxHi.
+	struct BoxRange
+	{
+		float minLo[3], minHi[3], maxLo[3], maxHi[3];
+
+		bool Holds(const float mins[3], const float maxs[3]) const;
+	};
+
+	// Narrows range to boxes whose list visits the leaves boxMins..boxMaxs's does, so in the same order: the box from minLo to maxHi is one.
+	// Without boxMins..boxMaxs itself when a node's plane is too close to it to tell.
+	void NarrowToSameLeaves(const Bsp &bsp, const float boxMins[3], const float boxMaxs[3], BoxRange &range);
+
 	// SetupMovementBounds. Always the standing hull, even when ducked.
 	void MovementListBox(const float origin[3], const float velocity[3], float maxspeed, float frametime, float stepsize, float boxMins[3],
 						 float boxMaxs[3]);

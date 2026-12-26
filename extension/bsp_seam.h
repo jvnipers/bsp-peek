@@ -46,6 +46,8 @@ namespace BSPSeam
 		~CatchSearch();
 		// False once the grid is done.
 		bool Step();
+		// Before the first Step of a later frame: entities may have moved or gone.
+		void NewFrame();
 		// A catch other than a walk-in is found: the rest of the grid only adds stances and speeds.
 		bool Caught() const;
 		int Result(float outSpeed[2], float outStart[6]) const;

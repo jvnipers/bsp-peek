@@ -141,6 +141,14 @@ namespace BSPOverlay
 				return false;
 			}
 
+			void NewFrame()
+			{
+				if (search)
+				{
+					search->NewFrame();
+				}
+			}
+
 		private:
 			enum
 			{
@@ -387,6 +395,14 @@ namespace BSPOverlay
 			if (!NextSlide(p))
 			{
 				c.point = -1;
+			}
+		}
+
+		void NewFrame()
+		{
+			for (Pass &p : g_passes)
+			{
+				p.current.test.NewFrame();
 			}
 		}
 
@@ -804,6 +820,7 @@ namespace BSPOverlay
 		{
 			return -1;
 		}
+		NewFrame();
 		auto until = BSPUtil::Deadline(seconds);
 		while (!g_active->Done() && std::chrono::steady_clock::now() < until)
 		{
@@ -849,6 +866,7 @@ namespace BSPOverlay
 
 	void Work(std::chrono::steady_clock::time_point until)
 	{
+		NewFrame();
 		while (std::chrono::steady_clock::now() < until && WorkSome())
 		{
 		}

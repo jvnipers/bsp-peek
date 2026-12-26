@@ -14,6 +14,7 @@
 #include "gametrace.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
 #include <memory>
@@ -188,15 +189,24 @@ namespace BSPSeam
 			return false;
 		}
 
+		struct Arrival
+		{
+			Vector from, fromVel; // the arrival tick's start
+			Vector origin, vel;   // its end, the hover tick's start
+			float endVz;          // before the tick's last half of gravity
+		};
+
 		// The tick before the hover, pressing into the wall:
 		// from one tick's travel past the seam (above it for a fall, under it for a rise) to the hover's start height at origin.
-		// In: the hover tick's start (origin, vel). Out: where the arrival ends, which must be off the ground and in the window:
-		// the feet (or the head) at most 2 DIST_EPSILON from the seam, on its side.
-		bool Arrive(MoveTrace &mt, Vector &origin, Vector &vel, float seamZ, const float normal[3], const MoveValues &values, bool head)
+		// It must end in the window: the feet (or the head) at most 2 DIST_EPSILON from the seam, on its side.
+		bool Arrive(MoveTrace &mt, const Vector &origin, const Vector &vel, float seamZ, const float normal[3], const MoveValues &values, bool head,
+					Arrival &out)
 		{
 			float frametime = values.frametime, halfG = values.gravity * 0.5f * frametime;
 			Vector v(vel.x, vel.y, vel.z + 2.0f * halfG);
 			Vector p(origin.x, origin.y, origin.z - (vel.z + halfG) * frametime);
+			out.from = p;
+			out.fromVel = v;
 			mt.ListForMove(p, &v.x, values.maxspeed, frametime);
 			float add = WallAdd(mt, v, normal, values, halfG);
 			v.z -= halfG;
@@ -206,25 +216,29 @@ namespace BSPSeam
 			{
 				return false;
 			}
-			// CategorizePosition: ground within 2u unless rising faster than 140 u/s.
-			CGameTrace tr;
-			if (v.z <= 140.0f)
-			{
-				mt.Run(p, p - Vector(0.0f, 0.0f, 2.0f), tr);
-				if (IsFloor(tr))
-				{
-					return false;
-				}
-			}
+			out.endVz = v.z;
 			v.z -= halfG;
 			float off = head ? seamZ - (p.z + mt.maxs.z) : p.z - seamZ;
 			if (!(off > 0.0f && off <= 2.0f * collide::DIST_EPSILON))
 			{
 				return false;
 			}
-			origin = p;
-			vel = v;
+			out.origin = p;
+			out.vel = v;
 			return true;
+		}
+
+		// CategorizePosition at the arrival's end: ground within 2u unless rising faster than 140 u/s.
+		bool LandsOnGround(MoveTrace &mt, const Arrival &a, const MoveValues &values)
+		{
+			if (a.endVz > 140.0f)
+			{
+				return false;
+			}
+			CGameTrace tr;
+			mt.ListForMove(a.from, &a.fromVel.x, values.maxspeed, values.frametime);
+			mt.Run(a.origin, a.origin - Vector(0.0f, 0.0f, 2.0f), tr);
+			return IsFloor(tr);
 		}
 
 		// head: rising into a ceiling (normals flipped); a start whose rise meets an overhang isn't one.
@@ -515,6 +529,8 @@ namespace BSPSeam
 		bool haveWall = false, haveStart = false;
 		CGameTrace hit;
 		Vector start;
+		// Hover starts at this height that don't hold: the wall stops many of the grid's arrivals at the same one.
+		std::vector<std::array<Vector, 2>> missed;
 
 		int flags = 0, walkIn = 0;
 		bool speedHit[std::size(kCatchSpeeds)] = {}, walkInSpeedHit[std::size(kCatchSpeeds)] = {};
@@ -535,6 +551,7 @@ namespace BSPSeam
 		void NextHeight()
 		{
 			haveWall = false;
+			missed.clear();
 			gap = 0;
 			if (++dz == std::size(kCatchHeights))
 			{
@@ -563,6 +580,29 @@ namespace BSPSeam
 			return haveStart;
 		}
 
+		// Whether a tick from start at sample arrives at a hover that holds; its start in p, vel.
+		bool Holds(const Vector &sample, Vector &p, Vector &vel, bool &nonAxial)
+		{
+			Arrival a;
+			if (!Arrive(mt, start, sample, seamZ, normal, values, head, a))
+			{
+				return false;
+			}
+			p = a.origin;
+			vel = a.vel;
+			if (std::any_of(missed.begin(), missed.end(), [&](const std::array<Vector, 2> &m) { return m[0] == p && m[1] == vel; }))
+			{
+				return false;
+			}
+			if (!BSPSeam::Caught(mt, p, vel, normal, values, head, nonAxial))
+			{
+				missed.push_back({p, vel});
+				return false;
+			}
+			// Last: few get here.
+			return !LandsOnGround(mt, a, values);
+		}
+
 		void TestSpeed(size_t s)
 		{
 			int stance = duck ? CATCH_DUCKED : CATCH_STANDING;
@@ -577,8 +617,7 @@ namespace BSPSeam
 				Vector sample(-normal[0] * vin, -normal[1] * vin, head ? kCatchSpeeds[s] : -kCatchSpeeds[s]);
 				Vector p = start, vel = sample;
 				bool nonAxial = false;
-				bool held = exact ? BSPSeam::Caught(mt, start, sample, normal, values, head, nonAxial)
-								  : Arrive(mt, p, vel, seamZ, normal, values, head) && BSPSeam::Caught(mt, p, vel, normal, values, head, nonAxial);
+				bool held = exact ? BSPSeam::Caught(mt, start, sample, normal, values, head, nonAxial) : Holds(sample, p, vel, nonAxial);
 				if (!held)
 				{
 					continue;
@@ -607,7 +646,7 @@ namespace BSPSeam
 			return;
 		}
 		m_state = std::make_unique<State>(et, values);
-		if (!m_state->mt.list)
+		if (!m_state->mt.lists.Valid())
 		{
 			m_state.reset();
 			return;
@@ -644,6 +683,15 @@ namespace BSPSeam
 			}
 		}
 		return st.duck < 2;
+	}
+
+	void CatchSearch::NewFrame()
+	{
+		if (m_state)
+		{
+			m_state->mt.lists.Drop();
+			m_state->missed.clear();
+		}
 	}
 
 	bool CatchSearch::Caught() const
@@ -705,7 +753,7 @@ namespace BSPSeam
 		}
 		float sign = normal[axis] > 0.0f ? 1.0f : -1.0f;
 		MoveTrace mt(et);
-		if (!mt.list)
+		if (!mt.lists.Valid())
 		{
 			return -1;
 		}
@@ -743,7 +791,7 @@ namespace BSPSeam
 		}
 		Vector n(normal[0], normal[1], 0.0f);
 		MoveTrace mt(et);
-		if (!mt.list)
+		if (!mt.lists.Valid())
 		{
 			return -1;
 		}
@@ -821,7 +869,7 @@ namespace BSPSeam
 		}
 		float sign = normal[axis] > 0.0f ? 1.0f : -1.0f, z = edgeZ + collide::DIST_EPSILON;
 		MoveTrace mt(et);
-		if (!mt.list)
+		if (!mt.lists.Valid())
 		{
 			return -1;
 		}

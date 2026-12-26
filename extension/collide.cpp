@@ -386,6 +386,76 @@ namespace collide
 		}
 	}
 
+	bool BoxRange::Holds(const float mins[3], const float maxs[3]) const
+	{
+		for (int k = 0; k < 3; ++k)
+		{
+			if (!(mins[k] >= minLo[k] && mins[k] <= minHi[k] && maxs[k] >= maxLo[k] && maxs[k] <= maxHi[k]))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	void NarrowToSameLeaves(const Bsp &bsp, const float boxMins[3], const float boxMaxs[3], BoxRange &range)
+	{
+		// More than BuildTraceList's float math can be off by.
+		constexpr double kSlack = 0.03125, kFar = 1e30;
+		std::vector<int> stack {0};
+		while (!stack.empty())
+		{
+			int num = stack.back();
+			stack.pop_back();
+			if (num < 0)
+			{
+				continue;
+			}
+			const Node &node = bsp.nodes[num];
+			const float *n = node.plane->normal;
+			// The box's nearest and farthest corners along the normal, grown by 1 as the list box is.
+			double lo = -(double)node.plane->dist, hi = lo, sum = 0.0;
+			for (int k = 0; k < 3; ++k)
+			{
+				double mn = (double)boxMins[k] - 1.0, mx = (double)boxMaxs[k] + 1.0;
+				lo += n[k] * (n[k] > 0.0f ? mn : mx);
+				hi += n[k] * (n[k] > 0.0f ? mx : mn);
+				sum += std::fabs(n[k]);
+			}
+			// The near corner may go down by nearDown and up by nearUp, the far one too, before the walk turns elsewhere.
+			double nearDown = kFar, nearUp = kFar, farDown = kFar, farUp = kFar;
+			if (lo >= 0.0)
+			{
+				nearDown = (lo - kSlack) / sum;
+				stack.push_back(node.children[0]);
+			}
+			else if (hi < 0.0)
+			{
+				farUp = (-hi - kSlack) / sum;
+				stack.push_back(node.children[1]);
+			}
+			else
+			{
+				nearUp = (-lo - kSlack) / sum;
+				farDown = (hi - kSlack) / sum;
+				stack.push_back(node.children[0]);
+				stack.push_back(node.children[1]);
+			}
+			for (int k = 0; k < 3; ++k)
+			{
+				if (n[k] == 0.0f)
+				{
+					continue;
+				}
+				bool up = n[k] > 0.0f;
+				range.minLo[k] = (std::max)(range.minLo[k], (float)(boxMins[k] - (up ? nearDown : farUp)));
+				range.minHi[k] = (std::min)(range.minHi[k], (float)(boxMins[k] + (up ? nearUp : farDown)));
+				range.maxLo[k] = (std::max)(range.maxLo[k], (float)(boxMaxs[k] - (up ? farDown : nearUp)));
+				range.maxHi[k] = (std::min)(range.maxHi[k], (float)(boxMaxs[k] + (up ? farUp : nearDown)));
+			}
+		}
+	}
+
 	void MovementListBox(const float origin[3], const float velocity[3], float maxspeed, float frametime, float stepsize, float boxMins[3],
 						 float boxMaxs[3])
 	{

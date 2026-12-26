@@ -7,7 +7,10 @@
 
 #include "gametrace.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <vector>
 
 // Player movement as the seam tests run it: its traces and its air move.
 namespace BSPSeam
@@ -31,31 +34,56 @@ namespace BSPSeam
 		return collide::HULL_HALF * (std::fabs(n[0]) + std::fabs(n[1]));
 	}
 
-	// Owns its trace list (null if the engine gave none). The standing hull until Hull(true).
+	// Trace lists, kept for the boxes the engine would set up the same: setting one up costs as much as 3 to 10 traces.
+	class TraceLists
+	{
+	public:
+		explicit TraceLists(IEngineTrace *engineTrace);
+		~TraceLists();
+		TraceLists(const TraceLists &) = delete;
+		TraceLists &operator=(const TraceLists &) = delete;
+
+		// The engine gave one.
+		bool Valid() const
+		{
+			return !m_lists.empty();
+		}
+
+		// SetupLeafAndEntityListBox. Tracing it is as tracing the box's own list while the ray is inside the box.
+		ITraceListData *Get(const Vector &mins, const Vector &maxs);
+
+		// They hold entities, which can move or go away between frames.
+		void Drop()
+		{
+			m_used = 0;
+		}
+
+	private:
+		struct List
+		{
+			ITraceListData *data;
+			collide::BoxRange range; // of the boxes it stands for
+		};
+
+		IEngineTrace *m_et;
+		std::vector<List> m_lists;
+		size_t m_used = 0, m_oldest = 0;
+	};
+
+	// The standing hull until Hull(true).
 	struct MoveTrace
 	{
 		IEngineTrace *et;
-		ITraceListData *list;
+		TraceLists lists;
+		// The last list box and its list.
+		Vector listMins, listMaxs;
+		ITraceListData *list = nullptr;
 		MovementFilter filter;
 		Vector mins = HullMins(), maxs = HullMaxs();
 		// gokz-momsurffix replaces TryPlayerMove (AirMove).
 		bool surfFix;
 
-		explicit MoveTrace(IEngineTrace *engineTrace, bool surfFix = false)
-			: et(engineTrace), list(engineTrace->AllocTraceListData()), surfFix(surfFix)
-		{
-		}
-
-		MoveTrace(const MoveTrace &) = delete;
-		MoveTrace &operator=(const MoveTrace &) = delete;
-
-		~MoveTrace()
-		{
-			if (list)
-			{
-				et->FreeTraceListData(list);
-			}
-		}
+		explicit MoveTrace(IEngineTrace *engineTrace, bool surfFix = false) : et(engineTrace), lists(engineTrace), surfFix(surfFix) {}
 
 		void Hull(bool ducked)
 		{
@@ -70,7 +98,7 @@ namespace BSPSeam
 			tr.fraction = 1.0f;
 			tr.startsolid = false;
 			tr.allsolid = false;
-			if (list->CanTraceRay(ray))
+			if (InListBox(ray))
 			{
 				et->TraceRayAgainstLeafAndEntityList(ray, list, MASK_PLAYERSOLID, &filter, &tr);
 			}
@@ -93,7 +121,7 @@ namespace BSPSeam
 			const float o[3] = {origin.x, origin.y, origin.z};
 			float mn[3], mx[3];
 			collide::MovementListBox(o, vel, maxspeed, frametime, collide::STEP_SIZE, mn, mx);
-			et->SetupLeafAndEntityListBox(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]), list);
+			SetList(Vector(mn[0], mn[1], mn[2]), Vector(mx[0], mx[1], mx[2]));
 		}
 
 		// Run with the list box around the sweep, padded as movement pads it, reaching extraDown lower too.
@@ -105,8 +133,31 @@ namespace BSPSeam
 			VectorMin(from, to, lo);
 			VectorMax(from, to, hi);
 			lo.z -= extraDown;
-			et->SetupLeafAndEntityListBox(lo + mins - pad, hi + maxs + pad, list);
+			SetList(lo + mins - pad, hi + maxs + pad);
 			Run(from, to, tr);
+		}
+
+	private:
+		void SetList(const Vector &boxMins, const Vector &boxMaxs)
+		{
+			listMins = boxMins;
+			listMaxs = boxMaxs;
+			list = lists.Get(boxMins, boxMaxs);
+		}
+
+		// ITraceListData::CanTraceRay for the box asked for: the list's own can be larger.
+		bool InListBox(const Ray_t &ray) const
+		{
+			for (int k = 0; k < 3; ++k)
+			{
+				float end = ray.m_Start[k] + ray.m_Delta[k];
+				float lo = (std::min)(ray.m_Start[k], end) - ray.m_Extents[k], hi = (std::max)(ray.m_Start[k], end) + ray.m_Extents[k];
+				if (!(lo >= listMins[k] - 1.0f && hi <= listMaxs[k] + 1.0f))
+				{
+					return false;
+				}
+			}
+			return true;
 		}
 	};
 

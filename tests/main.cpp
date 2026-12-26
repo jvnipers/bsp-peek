@@ -6,6 +6,7 @@
 #include "collide.h"
 #include "sm_host.h"
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdarg>
@@ -347,6 +348,83 @@ namespace
 			  == ((1u << (int)collide::SeamOrder::LowerFirst) | (1u << (int)collide::SeamOrder::UpperFirst)
 				  | (1u << (int)collide::SeamOrder::UpperMissing)));
 	}
+
+	// Every box NarrowToSameLeaves lets through gets the list of the box it was made from.
+	void SameLeaves()
+	{
+		// A random tree, each leaf with its own brush: the list is the leaves in visit order.
+		std::mt19937 rng(3);
+		std::uniform_real_distribution<float> at(-256.0f, 256.0f), unit(-1.0f, 1.0f), size(1.0f, 120.0f), grow(-24.0f, 24.0f);
+		const int kNodes = 255;
+		std::vector<collide::Plane> planes(kNodes);
+		std::vector<collide::Node> nodes(kNodes);
+		std::vector<collide::Leaf> leafs(kNodes + 1);
+		std::vector<uint16_t> leafBrushes(kNodes + 1);
+		for (int i = 0; i < kNodes; ++i)
+		{
+			float n[3] = {unit(rng), unit(rng), unit(rng)};
+			if (i % 3)
+			{
+				n[0] = n[1] = n[2] = 0.0f;
+				n[(i / 3) % 3] = i % 2 ? 1.0f : -1.0f;
+			}
+			float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+			planes[i] = {{n[0] / len, n[1] / len, n[2] / len}, at(rng)};
+			nodes[i].plane = &planes[i];
+			for (int c = 0; c < 2; ++c)
+			{
+				int child = 2 * i + 1 + c;
+				nodes[i].children[c] = child < kNodes ? child : -1 - (child - kNodes);
+			}
+		}
+		for (int i = 0; i <= kNodes; ++i)
+		{
+			leafs[i] = {(uint16_t)i, 1};
+			leafBrushes[i] = (uint16_t)i;
+		}
+		const collide::Bsp bsp = {nodes.data(), leafs.data(), leafBrushes.data(), kNodes + 1};
+		std::vector<uint16_t> want, got;
+		int held = 0, others = 0;
+		for (int n = 0; n < 2000; ++n)
+		{
+			float mn[3], mx[3];
+			collide::BoxRange range;
+			for (int k = 0; k < 3; ++k)
+			{
+				mn[k] = at(rng);
+				mx[k] = mn[k] + size(rng);
+				range.minLo[k] = mn[k] - 24.0f;
+				range.minHi[k] = mn[k] + 24.0f;
+				range.maxLo[k] = mx[k] - 24.0f;
+				range.maxHi[k] = mx[k] + 24.0f;
+			}
+			collide::NarrowToSameLeaves(bsp, mn, mx, range);
+			if (!range.Holds(mn, mx))
+			{
+				continue;
+			}
+			collide::BuildTraceList(bsp, mn, mx, want);
+			collide::BuildTraceList(bsp, range.minLo, range.maxHi, got);
+			CHECK(got == want);
+			for (int t = 0; t < 50; ++t)
+			{
+				float bmn[3], bmx[3];
+				for (int k = 0; k < 3; ++k)
+				{
+					bmn[k] = mn[k] + grow(rng) * 0.2f;
+					bmx[k] = (std::max)(bmn[k], mx[k] + grow(rng) * 0.2f);
+				}
+				collide::BuildTraceList(bsp, bmn, bmx, got);
+				if (range.Holds(bmn, bmx))
+				{
+					++held;
+					CHECK(got == want);
+				}
+				others += got != want;
+			}
+		}
+		CHECK(held > 1000 && others > 1000);
+	}
 } // namespace
 
 namespace SMHost
@@ -376,6 +454,7 @@ int main()
 	Displacements();
 	Clipping();
 	BrushOrder();
+	SameLeaves();
 	std::printf("%d failed\n", g_failed);
 	return g_failed ? 1 : 0;
 }
