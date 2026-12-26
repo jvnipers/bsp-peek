@@ -24,7 +24,7 @@ namespace BSPSurfProps
 
 	bool Ready();
 	int Count();
-	int Name(int idx, char *buf, int maxlen); // returns its length
+	int Name(int idx, char *buf, int maxlen); // returns its length; maxlen > 0
 	int Index(const char *name);              // -1 if not found
 	// False (zeros, material -1) if unavailable.
 	bool Get(int idx, Data &out);

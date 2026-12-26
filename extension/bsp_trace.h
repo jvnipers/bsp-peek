@@ -45,15 +45,15 @@ namespace BSPTrace
 	// The entity hit, nullptr for the world and static props (whose hits name the world).
 	IHandleEntity *HitEntity(const CGameTrace &tr);
 
-	// Unified world hull trace: sweep an AABB [mins,maxs] from start to end against the WHOLE collision world via IEngineTrace::TraceRay
-	// world brushes, displacements, and static props always participate.
+	// Unified world hull trace: sweep an AABB [mins,maxs] from start to end against the WHOLE collision world via IEngineTrace::TraceRay.
+	// World brushes, displacements, and static props always participate.
 	// Brush-model entities (func_*) participate only when hitEntities is true (dynamic point entities are always excluded).
 	// The result matches a real player-hull trace for the given contents `mask` (e.g. MASK_PLAYERSOLID).
 	//   return: -1 = unavailable (enginetrace not resolved), 0 = no hit, 1 = hit (or startsolid).
 	int TraceHull(const float start[3], const float end[3], const float mins[3], const float maxs[3], int mask, bool hitEntities, WorldHit &out);
 
-	// MASK_SOLID against the world and static props.
-	void RayWorld(const Ray_t &ray, CGameTrace &tr);
+	// Against the world, and static props with props.
+	void RayWorld(const Ray_t &ray, int mask, bool props, CGameTrace &tr);
 } // namespace BSPTrace
 
 #endif

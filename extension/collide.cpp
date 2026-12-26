@@ -741,10 +741,12 @@ namespace collide
 					x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
 					return x ^ (x >> 31);
 				};
+				// Two columns can round to the same along: only this one's cells merge.
+				const size_t column = out.size();
 				auto emit = [&](double r0, double r1, SeamOrder order)
 				{
 					float s0 = (float)SpeedOf(r0), s1 = (float)SpeedOf(r1);
-					if (!out.empty() && out.back().along == (float)t && out.back().order == order)
+					if (out.size() > column && out.back().order == order)
 					{
 						out.back().speedMax = s1;
 					}
@@ -799,5 +801,21 @@ namespace collide
 		{
 			search.Column(t, out);
 		}
+	}
+
+	SeamOrderRanges RangesOf(const std::vector<SeamOrderCell> &cells)
+	{
+		SeamOrderRanges out;
+		for (const SeamOrderCell &c : cells)
+		{
+			out.orders |= 1 << (int)c.order;
+			float *speeds = c.order == SeamOrder::LowerFirst ? out.lowerFirst : c.order == SeamOrder::UpperFirst ? out.upperFirst : nullptr;
+			if (speeds)
+			{
+				speeds[0] = speeds[0] < 0.0f ? c.speedMin : std::fmin(speeds[0], c.speedMin);
+				speeds[1] = std::fmax(speeds[1], c.speedMax);
+			}
+		}
+		return out;
 	}
 } // namespace collide

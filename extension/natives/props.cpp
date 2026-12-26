@@ -69,20 +69,7 @@ static cell_t N_RtStaticPropTri(IPluginContext *pCtx, const cell_t *params)
 
 static cell_t N_RtStaticPropNearestTri(IPluginContext *pCtx, const cell_t *params)
 {
-	float pos[3];
-	if (!FiniteFloat3(pCtx, params[1], "pos", pos))
-	{
-		return 0;
-	}
-	int propIdx = -1;
-	float normal[3] = {0, 0, 0}, v0[3] = {0, 0, 0}, v1[3] = {0, 0, 0}, v2[3] = {0, 0, 0};
-	float dist = BSPProps::RtNearestTri(pos, MaxDist(params[2]), propIdx, normal, v0, v1, v2);
-	*Phys(pCtx, params[3]) = propIdx;
-	Float3ToCell(pCtx, params[4], normal);
-	Float3ToCell(pCtx, params[5], v0);
-	Float3ToCell(pCtx, params[6], v1);
-	Float3ToCell(pCtx, params[7], v2);
-	return sp_ftoc(dist);
+	return NearestTriNative(pCtx, params, BSPProps::RtNearestTri);
 }
 
 static cell_t N_RtStaticPropTraceHull(IPluginContext *pCtx, const cell_t *params)

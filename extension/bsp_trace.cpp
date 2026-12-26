@@ -2,7 +2,7 @@
 #include "engine_ifaces.h"
 
 #include "bspflags.h"
-#include "const.h"
+#include "const.h" // SolidType_t, for ICollideable.h
 #include "mathlib/mathlib.h"
 #include "engine/ICollideable.h"
 #include "engine/IEngineTrace.h"
@@ -15,11 +15,12 @@ namespace BSPTrace
 {
 	namespace
 	{
-		// World + static props only.
-		// Under TRACE_EVERYTHING props always hit without going through ShouldHitEntity, so returning false there drops dynamic ents.
-		class WorldPropsFilter : public ITraceFilter
+		// Under TRACE_EVERYTHING static props still hit: they don't go through ShouldHitEntity.
+		class NoEntityFilter : public ITraceFilter
 		{
 		public:
+			explicit NoEntityFilter(TraceType_t type) : m_type(type) {}
+
 			bool ShouldHitEntity(IHandleEntity *, int) override
 			{
 				return false;
@@ -27,8 +28,11 @@ namespace BSPTrace
 
 			TraceType_t GetTraceType() const override
 			{
-				return TRACE_EVERYTHING;
+				return m_type;
 			}
+
+		private:
+			TraceType_t m_type;
 		};
 
 		// World, static props, and brush-model entities (func_*). Studio-model entities (players, prop_*) are rejected.
@@ -110,7 +114,7 @@ namespace BSPTrace
 		}
 		else
 		{
-			WorldPropsFilter filter;
+			NoEntityFilter filter(TRACE_EVERYTHING);
 			EngineIfaces::EngineTrace()->TraceRay(ray, mask, &filter, &tr);
 		}
 
@@ -145,10 +149,10 @@ namespace BSPTrace
 		return 1;
 	}
 
-	void RayWorld(const Ray_t &ray, CGameTrace &tr)
+	void RayWorld(const Ray_t &ray, int mask, bool props, CGameTrace &tr)
 	{
-		WorldPropsFilter filter;
+		NoEntityFilter filter(props ? TRACE_EVERYTHING : TRACE_WORLD_ONLY);
 		ClearTrace(tr);
-		EngineIfaces::EngineTrace()->TraceRay(ray, MASK_SOLID, &filter, &tr);
+		EngineIfaces::EngineTrace()->TraceRay(ray, mask, &filter, &tr);
 	}
 } // namespace BSPTrace

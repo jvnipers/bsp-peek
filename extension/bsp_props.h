@@ -41,7 +41,7 @@ namespace BSPProps
 	bool RtAngles(int idx, float out[3]);
 	int RtSolid(int idx);                            // SolidType_t
 	int RtSolidFlags(int idx);                       // FSOLID_* bitmask
-	int RtModelName(int idx, char *buf, int maxlen); // returns length
+	int RtModelName(int idx, char *buf, int maxlen); // returns length; maxlen > 0
 	// Static-prop index hit by a ray from start to end, or -1 if the ray hits a brush / nothing. Identifies the prop under an aim.
 	int RtAtRay(const float start[3], const float end[3]);
 
@@ -52,7 +52,6 @@ namespace BSPProps
 	// Nearest collision triangle to pos across the props within maxDist.
 	// Returns the distance (-1 if none), sets outPropIdx + the tri's plane normal + 3 world verts (-1 and zeros without one).
 	float RtNearestTri(const float pos[3], float maxDist, int &outPropIdx, float outNormal[3], float v0[3], float v1[3], float v2[3]);
-
 } // namespace BSPProps
 
 #endif

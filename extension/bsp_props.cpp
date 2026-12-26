@@ -354,32 +354,15 @@ namespace BSPProps
 
 	int RtModelName(int idx, char *buf, int maxlen)
 	{
-		if (!buf || maxlen <= 0)
-		{
-			return 0;
-		}
-		buf[0] = '\0';
 		ICollideable *c = RtProp(idx);
-		if (!c || !EngineIfaces::ModelInfo())
-		{
-			return 0;
-		}
-		const model_t *m = c->GetCollisionModel();
-		if (!m)
-		{
-			return 0;
-		}
-		const char *name = EngineIfaces::ModelInfo()->GetModelName(m);
-		if (!name)
-		{
-			return 0;
-		}
-		return BSPUtil::CopyString(buf, maxlen, name);
+		const model_t *m = c && EngineIfaces::ModelInfo() ? c->GetCollisionModel() : nullptr;
+		const char *name = m ? EngineIfaces::ModelInfo()->GetModelName(m) : nullptr;
+		return BSPUtil::CopyString(buf, maxlen, name ? name : "");
 	}
 
 	int RtAtRay(const float start[3], const float end[3])
 	{
-		if (!EngineIfaces::EngineTrace() || !EngineIfaces::StaticPropMgr())
+		if (!SweepReady())
 		{
 			return -1;
 		}
@@ -387,7 +370,7 @@ namespace BSPProps
 		ray.Init(Vector(start[0], start[1], start[2]), Vector(end[0], end[1], end[2]));
 
 		CGameTrace tr;
-		BSPTrace::RayWorld(ray, tr);
+		BSPTrace::RayWorld(ray, MASK_SOLID, true, tr);
 		if (!(tr.fraction < 1.0f && BSPTrace::HitsStudio(tr)))
 		{
 			return -1; // hit a brush or nothing
@@ -531,5 +514,4 @@ namespace BSPProps
 		std::memcpy(v2, &best.v[2], sizeof(n));
 		return std::sqrt(best.distSq);
 	}
-
 } // namespace BSPProps

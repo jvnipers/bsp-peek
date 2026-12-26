@@ -536,7 +536,7 @@ namespace BSPSeam
 		bool speedHit[std::size(kCatchSpeeds)] = {}, walkInSpeedHit[std::size(kCatchSpeeds)] = {};
 		float outStart[6] = {};
 
-		State(IEngineTrace *et, const MoveValues &values) : mt(et, values.surfFix), values(values) {}
+		explicit State(const MoveValues &values) : mt(values.surfFix), values(values) {}
 
 		void NextGap()
 		{
@@ -640,13 +640,8 @@ namespace BSPSeam
 
 	CatchSearch::CatchSearch(const float wallPos[3], const float normal[3], float seamZ, const MoveValues &values, bool head)
 	{
-		IEngineTrace *et = EngineIfaces::EngineTrace();
-		if (!et)
-		{
-			return;
-		}
-		m_state = std::make_unique<State>(et, values);
-		if (!m_state->mt.lists.Valid())
+		m_state = std::make_unique<State>(values);
+		if (!m_state->mt.Valid())
 		{
 			m_state.reset();
 			return;
@@ -741,8 +736,8 @@ namespace BSPSeam
 	int TexturebugCatch(const float wallPos[3], const float normal[3], float edgeZ, const MoveValues &values, float outInfo[2])
 	{
 		outInfo[0] = outInfo[1] = 0.0f;
-		IEngineTrace *et = EngineIfaces::EngineTrace();
-		if (!et)
+		MoveTrace mt;
+		if (!mt.Valid())
 		{
 			return -1;
 		}
@@ -752,11 +747,6 @@ namespace BSPSeam
 			return 0;
 		}
 		float sign = normal[axis] > 0.0f ? 1.0f : -1.0f;
-		MoveTrace mt(et);
-		if (!mt.lists.Valid())
-		{
-			return -1;
-		}
 		// 48u: every face FindWall can find.
 		if (!BoxBottomAt(axis, sign, wallPos[axis], 48.0f, wallPos, edgeZ))
 		{
@@ -784,14 +774,9 @@ namespace BSPSeam
 	int PixelwalkCatch(const float wallPos[3], const float normal[3], float edgeZ, float outInfo[4])
 	{
 		outInfo[0] = outInfo[1] = outInfo[2] = outInfo[3] = 0.0f;
-		IEngineTrace *et = EngineIfaces::EngineTrace();
-		if (!et)
-		{
-			return -1;
-		}
 		Vector n(normal[0], normal[1], 0.0f);
-		MoveTrace mt(et);
-		if (!mt.lists.Valid())
+		MoveTrace mt;
+		if (!mt.Valid())
 		{
 			return -1;
 		}
@@ -857,8 +842,8 @@ namespace BSPSeam
 	int PixelwalkEnd(const float endPos[3], const float normal[3], const float along[2], float edgeZ, float outInfo[4])
 	{
 		outInfo[0] = outInfo[1] = outInfo[2] = outInfo[3] = 0.0f;
-		IEngineTrace *et = EngineIfaces::EngineTrace();
-		if (!et)
+		MoveTrace mt;
+		if (!mt.Valid())
 		{
 			return -1;
 		}
@@ -868,11 +853,6 @@ namespace BSPSeam
 			return 0;
 		}
 		float sign = normal[axis] > 0.0f ? 1.0f : -1.0f, z = edgeZ + collide::DIST_EPSILON;
-		MoveTrace mt(et);
-		if (!mt.lists.Valid())
-		{
-			return -1;
-		}
 		HullTests ht {mt};
 		int flags = 0;
 		for (int duck = 0; duck < 2; ++duck)
@@ -955,8 +935,7 @@ namespace BSPSeam
 
 	bool SideWallAt(const float wallPos[3], const float normal[3], float z)
 	{
-		IEngineTrace *et = EngineIfaces::EngineTrace();
-		if (!et)
+		if (!EngineIfaces::EngineTrace())
 		{
 			return false;
 		}
@@ -964,9 +943,8 @@ namespace BSPSeam
 		Vector hull(wallPos[0] + normal[0] * out, wallPos[1] + normal[1] * out, z);
 		Ray_t ray;
 		ray.Init(hull, hull, HullMins(), HullMaxs(1.0f));
-		MovementFilter filter;
 		CGameTrace tr;
-		et->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+		TraceMovement(ray, tr);
 		return tr.startsolid;
 	}
 } // namespace BSPSeam

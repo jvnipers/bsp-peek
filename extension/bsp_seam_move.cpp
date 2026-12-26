@@ -325,7 +325,7 @@ namespace BSPSeam
 
 	TraceLists::TraceLists(IEngineTrace *engineTrace) : m_et(engineTrace)
 	{
-		if (ITraceListData *data = m_et->AllocTraceListData())
+		if (ITraceListData *data = m_et ? m_et->AllocTraceListData() : nullptr)
 		{
 			m_lists.push_back({data, {}});
 		}

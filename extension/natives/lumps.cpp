@@ -226,14 +226,7 @@ static cell_t N_LeafFaceTableCount(IPluginContext *, const cell_t *)
 
 static cell_t N_LeafFaces(IPluginContext *pCtx, const cell_t *params)
 {
-	int max;
-	if (!SizeArg(pCtx, params[3], "maxFaces", max))
-	{
-		return 0;
-	}
-	const uint16_t *list = nullptr;
-	int n = BSPLumps::LeafFaces(params[1], list);
-	return n < 0 ? -1 : ArrayOut(pCtx, params[2], max, list, n, [](uint16_t f) { return (cell_t)f; });
+	return ListNative(pCtx, params, "maxFaces", BSPLumps::LeafFaces);
 }
 
 static cell_t N_WorldlightCount(IPluginContext *, const cell_t *)
@@ -393,14 +386,7 @@ static cell_t N_StaticPropFlagsEx(IPluginContext *, const cell_t *params)
 
 static cell_t N_StaticPropLeaves(IPluginContext *pCtx, const cell_t *params)
 {
-	int max;
-	if (!SizeArg(pCtx, params[3], "maxLeaves", max))
-	{
-		return 0;
-	}
-	const uint16_t *list = nullptr;
-	int n = BSPLumps::StaticPropLeaves(params[1], list);
-	return n < 0 ? -1 : ArrayOut(pCtx, params[2], max, list, n, [](uint16_t l) { return (cell_t)l; });
+	return ListNative(pCtx, params, "maxLeaves", BSPLumps::StaticPropLeaves);
 }
 
 static cell_t N_StaticPropScale(IPluginContext *, const cell_t *params)

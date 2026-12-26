@@ -32,7 +32,7 @@ namespace BSPSurfProps
 								   {"surfacedata_jumpfactor", &OFF_SD_JUMP},
 								   {"surfacedata_material", &OFF_SD_MATERIAL},
 								   {"surfacedata_climbable", &OFF_SD_CLIMBABLE}},
-								  true, err, errLen);
+								  err, errLen);
 	}
 
 	bool Ready()
@@ -48,10 +48,6 @@ namespace BSPSurfProps
 
 	int Name(int idx, char *buf, int maxlen)
 	{
-		if (!buf || maxlen <= 0)
-		{
-			return 0;
-		}
 		buf[0] = '\0';
 		if (idx < 0 || idx >= Count())
 		{

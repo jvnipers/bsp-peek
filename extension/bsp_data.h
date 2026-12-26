@@ -23,7 +23,7 @@ namespace BSPData
 	// The per-map caches: at map end, again at LevelInit (a native can rebuild them in between) and at unload.
 	void Clear();
 
-	int MapPathName(char *buf, int maxlen);
+	int MapPathName(char *buf, int maxlen); // maxlen > 0
 	int EmptyLeaf();
 	int SolidLeaf();
 
@@ -46,6 +46,9 @@ namespace BSPData
 	int ClusterCount();
 
 	// Visibility (PVS)
+	// MAX_MAP_CLUSTERS: past it the vis blob is garbage.
+	constexpr int kMaxClusters = 65536;
+	constexpr int kVisRowBytes = kMaxClusters / 8;
 	// True if cluster c1 can see c2. Auto-true when c1==c2.
 	// False if either index invalid or no vis data.
 	bool ClustersVisible(int c1, int c2);
@@ -58,6 +61,10 @@ namespace BSPData
 
 	// Read all dareaportal_t fields. false if invalid.
 	bool AreaPortalInfo(int portalIdx, int &portalKey, int &otherArea, int &firstClipVert, int &clipVerts, int &planenum);
+
+	// map_rootnode as a map_nodes index, where every walk of the world tree starts:
+	// 0 without its gamedata key (the world's headnode), -1 when it isn't a node.
+	int RootNode();
 
 	// Point queries
 	// O(log N) BSP node-walk via `map_nodes`. Returns leaf index, -1 on failure.

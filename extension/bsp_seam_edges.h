@@ -18,7 +18,7 @@ namespace BSPSeam
 		EDGE_LEDGE = 8,     // why a top edge is listed: the face above set back 0.25 to 1u, or by more than float noise and under 1/64u;
 							// or a displacement floor side or wall top end under a wall within 1u
 		EDGE_END = 16,      // a covered top edge's end where no top edge on its line goes on past it, its cell 1u along it (PixelwalkEnd)
-		EDGE_RAMP = 32,     // why a top edge is listed: a face leaning back, or a level row inside a displacement one
+		EDGE_RAMP = 32,     // why a top edge is listed: a face leaning back, or a row inside a displacement one
 		EDGE_RESUMES = 64,  // no face flush above the top edge, but a hull over it within 1u of the face's plane meets something
 		EDGE_ROW = 128,     // a row inside a displacement or prop wall (a pixelwalk test too), its height where the point is
 	};
@@ -71,14 +71,14 @@ namespace BSPSeam
 
 	// Edges of world brushes, static brush entities, displacements and props (bsppeek/seam.inc has which).
 	// The first call per map and spacing starts a build that EdgeBuildStep runs in steps (a spacing asked for during another's build waits its turn);
-	// until it's done, nullptr. The points stay, at that address, until Clear.
+	// until it's done, nullptr. The points stay, at that address, until ClearEdges.
 	const EdgePoints *WallEdgePoints(float spacing);
 	// Runs the edge builds until the deadline; false when none is left.
 	bool EdgeBuildStep(std::chrono::steady_clock::time_point until);
 	// An edge build is running.
 	bool EdgeBuilding();
 	// At map end and again at LevelInit: a native can start a build in between.
-	void Clear();
+	void ClearEdges();
 } // namespace BSPSeam
 
 #endif

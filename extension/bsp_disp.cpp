@@ -399,7 +399,7 @@ namespace BSPDisp
 								 {"dispcoll_tri_indices", &OFF_TRI_INDICES},
 								 {"dispcoll_tri_normal", &OFF_TRI_NORMAL},
 								 {"dispcoll_vert_stride", &SZ_VERT}},
-								true, err, errLen))
+								err, errLen))
 		{
 			return false;
 		}

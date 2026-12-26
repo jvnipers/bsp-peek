@@ -5,8 +5,9 @@ on:
     paths:
       - "**.md"
       - "docs/**"
-      # Linked from docs/.
+      # Linked from the docs.
       - "extension/**"
+      - "include/**"
       - "tools/doccheck.py"
       - ".github/workflows/docs.yml"
   pull_request:
@@ -14,6 +15,7 @@ on:
       - "**.md"
       - "docs/**"
       - "extension/**"
+      - "include/**"
       - "tools/doccheck.py"
       - ".github/workflows/docs.yml"
 

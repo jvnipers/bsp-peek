@@ -7,6 +7,9 @@
 
 namespace BSPSeam
 {
+	// How far off a brush's footprint and its top or bottom a seam point still belongs to it.
+	constexpr float kSeamSlack = 0.1f;
+
 	// A brush entity's brushes are in model space: placed at its collision origin.
 	struct PlacedBrush
 	{
@@ -26,11 +29,6 @@ namespace BSPSeam
 	// FindBrushPairAtSeam + the leaf just below seamZ and each brush's position in its brush list (-1 absent).
 	// True iff both are in it and the lower comes first (the engine tests it first).
 	bool LeafBrushPairAtSeam(const float samplePos[3], float seamZ, int &outLower, int &outUpper, int &outLeaf, int &outLowerPos, int &outUpperPos);
-
-	// Sorted heights where the wall column changes:
-	// brush edges, tops of faces leaning back the wall's way, displacement vertices, prop and entity bounds and collision mesh corners,
-	// brush entities' brush edges, and where a ray into the wall meets another surface, entity or depth.
-	void Candidates(const float wallPos[3], const float normal[3], float zMin, float zMax, std::vector<float> &out);
 } // namespace BSPSeam
 
 #endif

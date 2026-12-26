@@ -2,10 +2,10 @@
 #include "bsp_seam.h"
 #include "bsp_seam_brushes.h"
 #include "bsp_seam_edges.h"
+#include "bsp_seam_heights.h"
 #include "bsp_overlay.h"
 #include "bsp_data.h"
 #include "collide.h"
-#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -183,7 +183,7 @@ static cell_t N_WallEdgePoints(IPluginContext *pCtx, const cell_t *params)
 		return -2;
 	}
 	int total = pts->Count();
-	int n = (std::min)(maxOut, (std::max)(0, total - first));
+	int n = PageCount(total, first, maxOut);
 	cell_t *out = Phys(pCtx, params[3]);
 	for (int i = 0; i < n; i++)
 	{
@@ -234,7 +234,7 @@ static cell_t N_OverlayKinds(IPluginContext *pCtx, const cell_t *params)
 		return 0;
 	}
 	int total = BSPOverlay::KindCount();
-	int n = (std::min)(maxOut, (std::max)(0, total - first));
+	int n = PageCount(total, first, maxOut);
 	cell_t *out = Phys(pCtx, params[2]);
 	for (int k = 0; k < n; ++k)
 	{
@@ -305,26 +305,10 @@ static cell_t N_SeamOrder(IPluginContext *pCtx, const cell_t *params)
 	}
 	std::vector<collide::SeamOrderCell> cells;
 	collide::SeamOrders(*bsp, q, cells);
-
-	int mask = 0;
-	float lo[2] = {-1.0f, -1.0f}, hi[2] = {-1.0f, -1.0f};
-	for (const collide::SeamOrderCell &c : cells)
-	{
-		mask |= 1 << (int)c.order;
-		int k = c.order == collide::SeamOrder::LowerFirst ? 0 : c.order == collide::SeamOrder::UpperFirst ? 1 : -1;
-		if (k >= 0)
-		{
-			lo[k] = lo[k] < 0.0f ? c.speedMin : std::fmin(lo[k], c.speedMin);
-			hi[k] = std::fmax(hi[k], c.speedMax);
-		}
-	}
-	for (int k = 0; k < 2; ++k)
-	{
-		cell_t *out = Phys(pCtx, params[10 + k]);
-		out[0] = sp_ftoc(lo[k]);
-		out[1] = sp_ftoc(hi[k]);
-	}
-	return mask;
+	const collide::SeamOrderRanges ranges = collide::RangesOf(cells);
+	FloatsToCells(pCtx, params[10], ranges.lowerFirst);
+	FloatsToCells(pCtx, params[11], ranges.upperFirst);
+	return ranges.orders;
 }
 
 // Pixelsurf brush pairs

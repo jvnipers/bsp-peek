@@ -71,9 +71,13 @@ stock bool BSPPeek_Available()
 }
 
 public Extension __ext_bsppeek = {
-    name     = "BSP-Peek",
-    file     = "bsppeek.ext",
+    name = "BSP-Peek",
+    file = "bsppeek.ext",
+#if defined AUTOLOAD_EXTENSIONS
     autoload = 1,
+#else
+    autoload = 0,
+#endif
 #if defined REQUIRE_EXTENSIONS
     required = 1,
 #else
@@ -82,6 +86,7 @@ public Extension __ext_bsppeek = {
 };
 
 #if !defined REQUIRE_EXTENSIONS
+
 public void __ext_bsppeek_SetNTVOptional()
 {
     MarkNativeAsOptional("BSP_SelfTest");

@@ -131,6 +131,15 @@ namespace collide
 
 	// Every order the movement list can put lower and upper in, over the query's positions and speeds.
 	void SeamOrders(const Bsp &bsp, const SeamOrderQuery &query, std::vector<SeamOrderCell> &out);
+
+	struct SeamOrderRanges
+	{
+		int orders = 0; // 1 << SeamOrder of each seen
+		// Least and greatest speed with that order, -1 if never.
+		float lowerFirst[2] = {-1.0f, -1.0f}, upperFirst[2] = {-1.0f, -1.0f};
+	};
+
+	SeamOrderRanges RangesOf(const std::vector<SeamOrderCell> &cells);
 } // namespace collide
 
 #endif

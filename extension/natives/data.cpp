@@ -66,12 +66,11 @@ static cell_t N_VisRowDecompress(IPluginContext *pCtx, const cell_t *params)
 	{
 		return 0;
 	}
-	// MAX_MAP_CLUSTERS = 65536: 8192 bytes a row.
 	if (params[1] < 0 || params[1] >= BSPData::ClusterCount())
 	{
 		return -1;
 	}
-	uint8_t row[8192];
+	uint8_t row[BSPData::kVisRowBytes];
 	int n = BSPData::VisRowDecompress(params[1], row, (int)sizeof(row));
 	return ArrayOut(pCtx, params[2], maxBytes, row, n, [](uint8_t b) { return (cell_t)b; });
 }
@@ -159,12 +158,9 @@ static cell_t N_BrushRaw(IPluginContext *pCtx, const cell_t *params)
 
 static cell_t N_BrushSidePlane(IPluginContext *pCtx, const cell_t *params)
 {
-	float normal[3];
-	float dist = 0.0f;
+	float normal[3], dist;
 	bool ok = BSPData::BrushSidePlane(params[1], params[2], normal, dist);
-	Float3ToCellOk(pCtx, params[3], normal, ok);
-	*Phys(pCtx, params[4]) = sp_ftoc(dist);
-	return ok ? 1 : 0;
+	return PlaneResult(pCtx, params[3], params[4], ok, normal, dist);
 }
 
 static cell_t N_BrushSideBevel(IPluginContext *, const cell_t *params)
@@ -223,11 +219,7 @@ static cell_t N_BrushSideWinding(IPluginContext *pCtx, const cell_t *params)
 	}
 	std::vector<float> verts;
 	int total = BSPGeom::BrushSideWinding(params[1], params[2], verts);
-	cell_t *out = Phys(pCtx, params[3]);
-	for (int i = 0; i < total * 3 && i < maxVerts * 3; ++i)
-	{
-		out[i] = sp_ftoc(verts[i]);
-	}
+	ArrayOut(pCtx, params[3], maxVerts * 3, verts.data(), total * 3, sp_ftoc);
 	return total;
 }
 
@@ -253,26 +245,12 @@ static cell_t N_BrushClipBox(IPluginContext *pCtx, const cell_t *params)
 // Leaf accessors
 static cell_t N_LeafBrushes(IPluginContext *pCtx, const cell_t *params)
 {
-	int max;
-	if (!SizeArg(pCtx, params[3], "maxBrushes", max))
-	{
-		return 0;
-	}
-	const uint16_t *list = nullptr;
-	int n = BSPData::LeafBrushes(params[1], list);
-	return n < 0 ? -1 : ArrayOut(pCtx, params[2], max, list, n, [](uint16_t b) { return (cell_t)b; });
+	return ListNative(pCtx, params, "maxBrushes", BSPData::LeafBrushes);
 }
 
 static cell_t N_LeafDisps(IPluginContext *pCtx, const cell_t *params)
 {
-	int max;
-	if (!SizeArg(pCtx, params[3], "maxDisps", max))
-	{
-		return 0;
-	}
-	const uint16_t *list = nullptr;
-	int n = BSPData::LeafDisps(params[1], list);
-	return n < 0 ? -1 : ArrayOut(pCtx, params[2], max, list, n, [](uint16_t d) { return (cell_t)d; });
+	return ListNative(pCtx, params, "maxDisps", BSPData::LeafDisps);
 }
 
 static cell_t N_LeafContents(IPluginContext *, const cell_t *params)
@@ -303,12 +281,9 @@ static cell_t N_LeafBounds(IPluginContext *pCtx, const cell_t *params)
 // Node accessors (manual BSP walking)
 static cell_t N_NodePlane(IPluginContext *pCtx, const cell_t *params)
 {
-	float normal[3];
-	float dist = 0.0f;
+	float normal[3], dist;
 	bool ok = BSPData::NodePlane(params[1], normal, dist);
-	Float3ToCellOk(pCtx, params[2], normal, ok);
-	*Phys(pCtx, params[3]) = sp_ftoc(dist);
-	return ok ? 1 : 0;
+	return PlaneResult(pCtx, params[2], params[3], ok, normal, dist);
 }
 
 static cell_t N_NodeChildren(IPluginContext *pCtx, const cell_t *params)
@@ -328,12 +303,9 @@ static cell_t N_NodeBounds(IPluginContext *pCtx, const cell_t *params)
 // Plane table access
 static cell_t N_PlaneAt(IPluginContext *pCtx, const cell_t *params)
 {
-	float normal[3];
-	float dist = 0.0f;
+	float normal[3], dist;
 	bool ok = BSPData::PlaneAt(params[1], normal, dist);
-	Float3ToCellOk(pCtx, params[2], normal, ok);
-	*Phys(pCtx, params[3]) = sp_ftoc(dist);
-	return ok ? 1 : 0;
+	return PlaneResult(pCtx, params[2], params[3], ok, normal, dist);
 }
 
 static cell_t N_PlaneType(IPluginContext *, const cell_t *params)
@@ -472,6 +444,7 @@ extern const sp_nativeinfo_t g_DataNatives[] = {
 	// Brush cache
 	{"BSP_RebuildCache", N_RebuildCache},
 
+	// Brush search
 	{"BSP_FindBrushWithContents", N_FindBrushWithContents},
 
 	{nullptr, nullptr},

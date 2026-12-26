@@ -71,7 +71,7 @@ native int   BSP_RtStaticPropTraceHull(const float start[3], const float end[3],
 // Studio-model entities (players, NPCs, prop_*) are never hit.
 //   mask         contents mask (e.g. BSPP_MASK_PLAYERSOLID)
 //   fraction     1.0 = no contact, else fraction of the sweep completed
-//   endpos       hull center at the contact (or `end` if no hit)
+//   endpos       the hull's origin (as `start`) at the contact (or `end` if no hit)
 //   normal       impact plane normal
 //   startSolid   hull began inside solid
 //   allSolid     entire sweep was inside solid (plane/normal not meaningful)

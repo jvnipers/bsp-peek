@@ -5,7 +5,16 @@ ext = os.path.join(builder.sourcePath, "extension")
 
 project = builder.ProgramProject("bsppeek_test")
 project.sources += ["main.cpp"] + [
-    os.path.join(ext, name) for name in ("bsp_disp.cpp", "bsp_lumps.cpp", "collide.cpp")
+    os.path.join(ext, name)
+    for name in (
+        "bsp_brush_geom.cpp",
+        "bsp_data.cpp",
+        "bsp_data_cache.cpp",
+        "bsp_disp.cpp",
+        "bsp_lump_props.cpp",
+        "bsp_lumps.cpp",
+        "collide.cpp",
+    )
 ]
 
 for cxx in builder.targets:

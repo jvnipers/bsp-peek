@@ -25,7 +25,7 @@ namespace
 	{
 		BSPOverlay::OnMapEnd();
 		BSPData::Clear();
-		BSPSeam::Clear();
+		BSPSeam::ClearEdges();
 		BSPProps::Clear();
 		BSPDisp::Clear();
 		BSPLumps::Clear();
@@ -158,7 +158,6 @@ void BSPPeek::OnCoreMapEnd()
 
 void BSPPeek::OnCoreMapStart(edict_t *pEdictList, int edictCount, int clientMax)
 {
-	// By name: a load between map end and the next map's OnMapInit holds the previous map.
 	const char *mapname = SMHost::CurrentMap();
 	if (!mapname)
 	{

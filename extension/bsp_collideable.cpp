@@ -72,7 +72,6 @@ namespace BSPCollideable
 		}
 		if (solid == SOLID_VPHYSICS || solid == SOLID_BSP)
 		{
-			// SOLID_OBB and SOLID_OBB_YAW are their OBB, whatever model they have.
 			float scale;
 			if (CPhysCollide *solidModel = ScaledSolid(c, scale))
 			{
@@ -94,6 +93,7 @@ namespace BSPCollideable
 			}
 			return;
 		}
+		// SOLID_OBB and SOLID_OBB_YAW too, whatever model they have.
 		Vector w[8];
 		BoxCorners(c, w);
 		// Wound outward.

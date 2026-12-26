@@ -19,19 +19,7 @@ static cell_t N_DispHeightAt(IPluginContext *pCtx, const cell_t *params)
 
 static cell_t N_DispNearestTri(IPluginContext *pCtx, const cell_t *params)
 {
-	float pos[3], normal[3], v0[3], v1[3], v2[3];
-	if (!ArgCount(pCtx, params, 7) || !FiniteFloat3(pCtx, params[1], "pos", pos))
-	{
-		return 0;
-	}
-	int idx = -1;
-	float d = BSPDisp::NearestTri(pos, MaxDist(params[2]), idx, normal, v0, v1, v2);
-	*Phys(pCtx, params[3]) = idx;
-	Float3ToCell(pCtx, params[4], normal);
-	Float3ToCell(pCtx, params[5], v0);
-	Float3ToCell(pCtx, params[6], v1);
-	Float3ToCell(pCtx, params[7], v2);
-	return sp_ftoc(d);
+	return NearestTriNative(pCtx, params, BSPDisp::NearestTri);
 }
 
 static cell_t N_DispHeightAtMulti(IPluginContext *pCtx, const cell_t *params)

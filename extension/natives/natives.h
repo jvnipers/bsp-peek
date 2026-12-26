@@ -3,7 +3,9 @@
 
 #include "extension.h"
 #include <sp_vm_api.h>
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 // A native error when negative; capped so a bogus size can't throw bad_alloc.
@@ -172,12 +174,57 @@ static inline cell_t ArrayOut(IPluginContext *pCtx, cell_t addr, int max, const 
 	return total;
 }
 
+// params: index, array, its size.
+static inline cell_t ListNative(IPluginContext *pCtx, const cell_t *params, const char *what, int (*get)(int, const uint16_t *&))
+{
+	int max;
+	if (!SizeArg(pCtx, params[3], what, max))
+	{
+		return 0;
+	}
+	const uint16_t *list = nullptr;
+	int n = get(params[1], list);
+	return n < 0 ? -1 : ArrayOut(pCtx, params[2], max, list, n, [](uint16_t v) { return (cell_t)v; });
+}
+
+static inline int PageCount(int total, int first, int max)
+{
+	return (std::min)(max, (std::max)(0, total - first));
+}
+
+static inline cell_t PlaneResult(IPluginContext *pCtx, cell_t normalAddr, cell_t distAddr, bool ok, const float normal[3], float dist)
+{
+	Float3ToCellOk(pCtx, normalAddr, normal, ok);
+	*Phys(pCtx, distAddr) = sp_ftoc(ok ? dist : 0.0f);
+	return ok ? 1 : 0;
+}
+
 // <= 0, NaN or past any map's diagonal (~113512): no limit.
 static inline float MaxDist(cell_t c)
 {
 	const float kUnlimited = 131072.0f;
 	float d = sp_ctof(c);
 	return d > 0.0f && d < kUnlimited ? d : kUnlimited;
+}
+
+// params: pos, maxDist, then by reference the owner, normal and three vertices.
+static inline cell_t NearestTriNative(IPluginContext *pCtx, const cell_t *params,
+									  float (*find)(const float pos[3], float maxDist, int &owner, float normal[3], float v0[3], float v1[3],
+													float v2[3]))
+{
+	float pos[3], out[4][3]; // normal, vertices
+	if (!ArgCount(pCtx, params, 7) || !FiniteFloat3(pCtx, params[1], "pos", pos))
+	{
+		return 0;
+	}
+	int owner = -1;
+	float dist = find(pos, MaxDist(params[2]), owner, out[0], out[1], out[2], out[3]);
+	*Phys(pCtx, params[3]) = owner;
+	for (int k = 0; k < 4; ++k)
+	{
+		Float3ToCell(pCtx, params[4 + k], out[k]);
+	}
+	return sp_ftoc(dist);
 }
 
 #endif

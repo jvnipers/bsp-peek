@@ -38,7 +38,7 @@ namespace BSPSeam
 	class TraceLists
 	{
 	public:
-		explicit TraceLists(IEngineTrace *engineTrace);
+		explicit TraceLists(IEngineTrace *engineTrace); // null: not Valid
 		~TraceLists();
 		TraceLists(const TraceLists &) = delete;
 		TraceLists &operator=(const TraceLists &) = delete;
@@ -83,7 +83,13 @@ namespace BSPSeam
 		// gokz-momsurffix replaces TryPlayerMove (AirMove).
 		bool surfFix;
 
-		explicit MoveTrace(IEngineTrace *engineTrace, bool surfFix = false) : et(engineTrace), lists(engineTrace), surfFix(surfFix) {}
+		explicit MoveTrace(bool surfFix = false) : et(EngineIfaces::EngineTrace()), lists(et), surfFix(surfFix) {}
+
+		// Without it nothing can be traced.
+		bool Valid() const
+		{
+			return lists.Valid();
+		}
 
 		void Hull(bool ducked)
 		{
@@ -95,16 +101,14 @@ namespace BSPSeam
 		{
 			Ray_t ray;
 			ray.Init(from, to, boxMins ? *boxMins : mins, boxMaxs ? *boxMaxs : maxs);
-			tr.fraction = 1.0f;
-			tr.startsolid = false;
-			tr.allsolid = false;
 			if (InListBox(ray))
 			{
+				BSPTrace::ClearTrace(tr);
 				et->TraceRayAgainstLeafAndEntityList(ray, list, MASK_PLAYERSOLID, &filter, &tr);
 			}
 			else
 			{
-				et->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+				TraceMovement(ray, tr);
 			}
 		}
 
@@ -112,7 +116,7 @@ namespace BSPSeam
 		{
 			Ray_t ray;
 			ray.Init(from, to, mins, maxs);
-			et->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+			TraceMovement(ray, tr);
 		}
 
 		// The list movement sets up for a tick from origin at vel (MovementListBox).

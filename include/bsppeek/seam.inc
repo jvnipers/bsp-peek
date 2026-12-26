@@ -73,7 +73,7 @@ native int BSP_PixelwalkEnd(const float endPos[3], const float wallNorm[3], cons
                                    // under 1/64u; or a displacement floor side or wall top end under a wall within 1u; never CONTINUES
 #define BSPP_EDGE_END       16     // a covered top edge's end, where no top edge on its line goes on past it;
                                    // its stretch runs 1u from it along the edge (BSP_PixelwalkEnd)
-#define BSPP_EDGE_RAMP      32     // why a top edge is listed: the top of a face leaning back, or a level row inside a displacement one
+#define BSPP_EDGE_RAMP      32     // why a top edge is listed: the top of a face leaning back, or a row inside a displacement one
 #define BSPP_EDGE_RESUMES   64     // a top edge with no face flush above, where a hull over it within 1u of the face's plane meets
                                    // something (the plane starting again higher up, an overhang): a pixelsurf test
 #define BSPP_EDGE_ROW       128    // a row inside a displacement or prop wall, the point's z the row's height there
@@ -90,8 +90,9 @@ native int BSP_PixelwalkEnd(const float endPos[3], const float wallNorm[3], cons
 // - vphysics brush entities collide 0.5u inside some faces: their edges are where movement meets them; a top edge moved down carries the seam
 //   (bits TOP | CONTINUES when a face flush with it goes on above), a bottom edge moved up gets no CONTINUES;
 // - displacements: top edges with a face flush above, unless a world brush's bottom edge is on the same plane there;
-//   rows inside a wall (ROW), within 0.3 of level, as bottom edges (the triangles above and below meet there), and a row's end
-//   at the sheet's border facing along it (a hull meets the sheet edge-on); wall edges also facing back where a hull fits behind;
+//   rows inside a wall (ROW), within 0.3 of level, as bottom edges (the triangles above and below meet there), a row's end
+//   at the sheet's border facing along it (a hull meets the sheet edge-on); the sheet's bottom border as a bottom edge;
+//   wall edges also facing back where a hull fits behind; and 2u of a wall the sheet meets, at each row and bottom border reaching it (ROW);
 // - solid static props, prop_dynamic and prop_dynamic_override:
 //   top edges of their collision mesh under a displacement, prop or entity (under a world brush a prop never hovers);
 //   level rows inside a wall face, between coplanar triangles (ROW), and bottom edges of their wall faces, as bottom edges;

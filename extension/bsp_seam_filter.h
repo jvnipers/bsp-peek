@@ -2,6 +2,7 @@
 #define _INCLUDE_BSPPEEK_BSP_SEAM_FILTER_H_
 
 #include "bsp_collideable.h"
+#include "bsp_trace.h"
 #include "engine_ifaces.h"
 
 #include "bspflags.h"
@@ -59,6 +60,14 @@ namespace BSPSeam
 			}
 		}
 	};
+
+	// Against what blocks movement.
+	inline void TraceMovement(const Ray_t &ray, CGameTrace &tr)
+	{
+		MovementFilter filter;
+		BSPTrace::ClearTrace(tr);
+		EngineIfaces::EngineTrace()->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+	}
 
 	// The entities in mn..mx that movement collides with and keep(ent, collideable) accepts, in enumeration order.
 	// Static props aside: GetAllStaticPropsInAABB lists those.
