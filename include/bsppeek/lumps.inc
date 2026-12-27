@@ -6,104 +6,211 @@
 #endif
 #define _bsppeek_lumps_included
 
-// BSP file lumps read from disk: entities, texinfo, faces, lights, static prop placements, water, brush entities.
+// The BSP file's lumps: entities, textures, faces, lights, static prop placements, water.
+// Read from disk at map start and kept for the map, so not the engine's live data.
 
-// BSP file lump readers
-// Disk-parsed (not live engine memory). Read at map start, kept for the map.
+// ---------------------------------------------------------------------------
+// File header
+// ---------------------------------------------------------------------------
 
-// BSP file header, 0 when the file didn't load.
-native int   BSP_FileVersion();    // BSP format version
-native int   BSP_MapRevision();
-// Lump lumpId's fileofs/length/version. lumpId in [0, 64).
-native bool  BSP_LumpInfo(int lumpId, int &fileofs, int &length, int &version);
+/** BSP format version, 0 if the file didn't load. */
+native int BSP_FileVersion();
 
-// True if the map has baked lighting (LUMP_LIGHTING or LUMP_LIGHTING_HDR filelen > 0).
-// Engine forces mat_fullbright=1 when both are empty.
-native bool  BSP_HasLighting();
+/** Map revision, 0 if the file didn't load. */
+native int BSP_MapRevision();
 
-// Entities (LUMP_ENTITIES, raw KeyValues text)
-// The raw entity text. Returns its length (maxlen 0: only that).
-native int   BSP_EntityLump(char[] buf, int maxlen);
-// Number of parsed entity blocks.
-native int   BSP_EntityCount();
-// "classname" key of entity entIdx, the first if it repeats (as the engine reads it). Returns its length.
-native int   BSP_EntityClassname(int entIdx, char[] buf, int maxlen);
-// Parsed "origin" key. false if missing.
-native bool  BSP_EntityOrigin(int entIdx, float origin[3]);
-// Value of key (case-insensitive) on entity entIdx. Returns its length, 0 if missing.
-// Keys can repeat (outputs): nth picks among them in file order. The natives that read another key themselves take the last, as the engine does.
-native int   BSP_EntityKeyValue(int entIdx, const char[] key, char[] buf, int maxlen, int nth = 0);
-// Brush-model index of entity entIdx: if its "model" key is "*N", returns N (usable as the modelIdx of BSP_CModel*).
-// Ties a moving brush ent (func_door, func_brush, triggers) to its collision submodel.
-// -1 if no "model" key, a studio (.mdl) model, or entIdx out of range.
-native int   BSP_EntityModelIndex(int entIdx);
-// First entity index >= startIdx with a value under key equal to value, -1 if none: call again with result + 1 to iterate.
-native int   BSP_FindEntityByKeyValue(const char[] key, const char[] value, int startIdx = 0);
+/**
+ * Reads a lump's header entry.
+ *
+ * @param lumpId     Lump number, 0 to 63.
+ * @param fileofs    Offset in the file.
+ * @param length     Length in bytes.
+ * @param version    Lump version.
+ * @return           False if the number is invalid.
+ */
+native bool BSP_LumpInfo(int lumpId, int &fileofs, int &length, int &version);
 
-// Texinfo / Texdata (LUMP_TEXINFO + LUMP_TEXDATA)
-native int   BSP_TexInfoCount();
-native int   BSP_TexInfoFlags(int texinfoIdx);      // SURF_* flags
-native int   BSP_TexInfoTexData(int texinfoIdx);    // texdata index
-native int   BSP_TexDataCount();
-// Material name (e.g. "concrete/concrete_01"). Returns its length.
-native int   BSP_TexDataMaterialName(int texdataIdx, char[] buf, int maxlen);
-native bool  BSP_TexDataReflectivity(int texdataIdx, float refl[3]);
+/** Whether the map has baked lighting, LDR or HDR. Without any, the engine forces mat_fullbright 1. */
+native bool BSP_HasLighting();
 
-// Cubemaps (env_cubemap placements)
-native int   BSP_CubemapCount();
-// World-space origin (stored as int[3] in BSP, returned as float[3]).
-native bool  BSP_CubemapOrigin(int cubemapIdx, float origin[3]);
-// Raw size value. Resolution = 2^(size-1) px per face. 0 = default (engine uses 6 -> 32px).
-native int   BSP_CubemapSize(int cubemapIdx);
-// Index of the cubemap whose origin is nearest pos within maxDist (<= 0: no limit). -1 if none.
-native int   BSP_NearestCubemap(const float pos[3], float maxDist = 0.0);
+// ---------------------------------------------------------------------------
+// Entities (LUMP_ENTITIES)
+// entIdx is an index in the entity lump, not an edict.
+// ---------------------------------------------------------------------------
 
-// Edges (LUMP_EDGES = 12, dedge_t = 4B: uint16 v[2])
-native int   BSP_EdgeCount();
-// The two vertex indices of edge edgeIdx.
-native bool  BSP_EdgeVertices(int edgeIdx, int &v0, int &v1);
+/** The whole entity lump as text. */
+native int BSP_EntityLump(char[] buf, int maxlen);
 
-// Surfedges (LUMP_SURFEDGES = 13, signed int32 array)
-// Positive = edge forward (v[0] -> v[1]), negative = edge backward.
-native int   BSP_SurfedgeCount();
-// Raw signed surfedge value. 0 if invalid (no surfedge uses edge 0: its sign could not be told).
-native int   BSP_Surfedge(int surfedgeIdx);
-// Resolves a surfedge to the "start" vertex of that directed edge.
-// Accounts for sign - use this to enumerate face vertices in winding order:
-//   for (int i = 0; i < BSP_FaceEdgeCount(f); i++)
-//       vertIdx = BSP_SurfedgeVertex(BSP_FaceFirstEdge(f) + i);
-// -1 if invalid or a bad edge reference.
-native int   BSP_SurfedgeVertex(int surfedgeIdx);
+/** Number of entities. */
+native int BSP_EntityCount();
 
-// Vertexes (LUMP_VERTEXES = 3)
-native int   BSP_VertexCount();
-// World-space position of vertex vertIdx.
-native bool  BSP_VertexPos(int vertIdx, float pos[3]);
+/** An entity's classname. If the key repeats, the first one, as the engine reads it. */
+native int BSP_EntityClassname(int entIdx, char[] buf, int maxlen);
 
-// Faces (LUMP_FACES = 7, dface_t)
-// Note: BSP faces are the renderer's split faces: the faces split from one editor face share their BSP_FaceOrigFace.
-// Displacement faces have FaceDispInfo >= 0.
-native int   BSP_FaceCount();
-// Plane index into BSP plane table (see BSP_PlaneAt).
-native int   BSP_FacePlaneIndex(int faceIdx);
-// First index into the surfedge table (for edge/vertex reconstruction).
-native int   BSP_FaceFirstEdge(int faceIdx);
-// Number of surfedges (= polygon vertex count) for this face.
-native int   BSP_FaceEdgeCount(int faceIdx);
-// Texinfo index, -1 for skip/nodraw.
-native int   BSP_FaceTexInfo(int faceIdx);
-// Dispinfo index if this face is a displacement (the dispIdx of the BSP_Disp* natives), -1 otherwise.
-native int   BSP_FaceDispInfo(int faceIdx);
-// Precomputed face area in world units^2.
+/** An entity's "origin" key. False too if it has none. */
+native bool BSP_EntityOrigin(int entIdx, float origin[3]);
+
+/**
+ * An entity's value for a key.
+ * The natives that read a key themselves take the last one if it repeats, as the engine does (BSP_EntityClassname aside).
+ *
+ * @param entIdx    Entity index.
+ * @param key       Key name, case-insensitive.
+ * @param buf       Filled with the value.
+ * @param maxlen    Size of buf.
+ * @param nth       Which one if the key repeats (outputs do), in file order from 0.
+ * @return          Length of the value, 0 if missing.
+ */
+native int BSP_EntityKeyValue(int entIdx, const char[] key, char[] buf, int maxlen, int nth = 0);
+
+/**
+ * Submodel of a brush entity (door, func_brush, trigger...): N of its "*N" model key, for the BSP_CModel natives.
+ * -1 too without a "model" key or with a studio model.
+ */
+native int BSP_EntityModelIndex(int entIdx);
+
+/**
+ * Next entity with a key set to a value.
+ *
+ * @param key         Key name.
+ * @param value       Value to look for.
+ * @param startIdx    First entity index to check. Pass the last result + 1 to go on.
+ * @return            Entity index, -1 when none remain.
+ */
+native int BSP_FindEntityByKeyValue(const char[] key, const char[] value, int startIdx = 0);
+
+/**
+ * World bounds of a brush entity (trigger, door, func_brush, func_ladder...), turned by its "angles".
+ * Unlike BSP_CModelBounds they aren't padded.
+ * False too if the entity has no brush model.
+ */
+native bool BSP_EntityBrushBounds(int entIdx, float mins[3], float maxs[3]);
+
+/**
+ * Velocity a trigger_push gives: its direction times its speed.
+ * A missing or 0 speed is 100, as in the engine.
+ * False too if the entity isn't a trigger_push.
+ */
+native bool BSP_TriggerPushVelocity(int entIdx, float vel[3]);
+
+/**
+ * Origin of the entity named by an entity's "target" key, such as a trigger_teleport's destination.
+ * Names match as in the engine: case-insensitive, with a trailing '*' wildcard.
+ * False too without a target or a match.
+ */
+native bool BSP_EntityTargetOrigin(int entIdx, float origin[3]);
+
+// ---------------------------------------------------------------------------
+// Textures (LUMP_TEXINFO, LUMP_TEXDATA)
+// ---------------------------------------------------------------------------
+
+/** Number of texinfos. */
+native int BSP_TexInfoCount();
+
+/** SURF_* flags of a texinfo. */
+native int BSP_TexInfoFlags(int texinfoIdx);
+
+/** Texdata index of a texinfo. */
+native int BSP_TexInfoTexData(int texinfoIdx);
+
+/** Number of texdatas. */
+native int BSP_TexDataCount();
+
+/** Material name of a texdata, such as "concrete/concrete_01". */
+native int BSP_TexDataMaterialName(int texdataIdx, char[] buf, int maxlen);
+
+/** Reflectivity of a texdata. */
+native bool BSP_TexDataReflectivity(int texdataIdx, float refl[3]);
+
+// ---------------------------------------------------------------------------
+// Cubemaps
+// ---------------------------------------------------------------------------
+
+/** Number of env_cubemap placements. */
+native int BSP_CubemapCount();
+
+/** World origin of a cubemap. */
+native bool BSP_CubemapOrigin(int cubemapIdx, float origin[3]);
+
+/** Raw size of a cubemap: a face is 2^(size - 1) px wide. 0 is the default, which the engine takes as 6 (32 px). */
+native int BSP_CubemapSize(int cubemapIdx);
+
+/** Cubemap nearest to a point within maxDist (no limit if <= 0). -1 if none. */
+native int BSP_NearestCubemap(const float pos[3], float maxDist = 0.0);
+
+// ---------------------------------------------------------------------------
+// Edges and vertices (LUMP_EDGES, LUMP_SURFEDGES, LUMP_VERTEXES)
+// ---------------------------------------------------------------------------
+
+/** Number of edges. */
+native int BSP_EdgeCount();
+
+/** Vertex indices of an edge. */
+native bool BSP_EdgeVertices(int edgeIdx, int &v0, int &v1);
+
+/** Number of surfedges. */
+native int BSP_SurfedgeCount();
+
+/**
+ * Raw value of a surfedge: an edge index, negative if the edge runs backward (v1 to v0).
+ * 0 if invalid. No surfedge uses edge 0, whose sign couldn't be told.
+ */
+native int BSP_Surfedge(int surfedgeIdx);
+
+/**
+ * Vertex a surfedge starts at, its direction taken into account.
+ * Use it to go around a face in winding order (or BSP_FaceVertex for the positions):
+ *
+ *     for (int i = 0; i < BSP_FaceEdgeCount(face); i++)
+ *         vertIdx = BSP_SurfedgeVertex(BSP_FaceFirstEdge(face) + i);
+ *
+ * -1 too on a bad edge reference.
+ */
+native int BSP_SurfedgeVertex(int surfedgeIdx);
+
+/** Number of vertices. */
+native int BSP_VertexCount();
+
+/** World position of a vertex. */
+native bool BSP_VertexPos(int vertIdx, float pos[3]);
+
+// ---------------------------------------------------------------------------
+// Faces (LUMP_FACES)
+// The renderer's split faces. Those split from one editor face share their BSP_FaceOrigFace.
+// ---------------------------------------------------------------------------
+
+/** Number of faces. */
+native int BSP_FaceCount();
+
+/** Plane index of a face (see BSP_PlaneAt). */
+native int BSP_FacePlaneIndex(int faceIdx);
+
+/** First surfedge of a face. */
+native int BSP_FaceFirstEdge(int faceIdx);
+
+/** Number of surfedges of a face, which is also its vertex count. */
+native int BSP_FaceEdgeCount(int faceIdx);
+
+/** Texinfo index of a face. -1 too for skip and nodraw. */
+native int BSP_FaceTexInfo(int faceIdx);
+
+/** Displacement index of a face (the dispIdx of the BSP_Disp natives). -1 too if it isn't a displacement. */
+native int BSP_FaceDispInfo(int faceIdx);
+
+/** Area of a face in square units, as stored in the file. */
 native float BSP_FaceArea(int faceIdx);
-// Fills styles[4] with lightstyle indices (255 = unused slot).
-native bool  BSP_FaceLightStyles(int faceIdx, int styles[4]);
-// Original (pre-split) face index, into LUMP_ORIGINALFACES (which BSP-Peek doesn't read).
-native int   BSP_FaceOrigFace(int faceIdx);
-// Byte offset into the lighting lump (which BSP-Peek doesn't read) for this face's lightmap samples, -1 if none.
-native int   BSP_FaceLightOfs(int faceIdx);
-// Face vertex at polygon slot [0, BSP_FaceEdgeCount(faceIdx)): FirstEdge -> SurfedgeVertex -> VertexPos.
-stock bool   BSP_FaceVertex(int faceIdx, int slot, float pos[3])
+
+/** Lightstyle indices of a face, 255 for an unused slot. */
+native bool BSP_FaceLightStyles(int faceIdx, int styles[4]);
+
+/** Index of the face this one was split from, in LUMP_ORIGINALFACES, which BSP-Peek doesn't read. */
+native int BSP_FaceOrigFace(int faceIdx);
+
+/** Byte offset of a face's lightmap in the lighting lump, which BSP-Peek doesn't read. -1 too if it has none. */
+native int BSP_FaceLightOfs(int faceIdx);
+
+/** World position of a face's vertex, slot in [0, BSP_FaceEdgeCount(faceIdx)). */
+stock bool BSP_FaceVertex(int faceIdx, int slot, float pos[3])
 {
     if (slot < 0 || slot >= BSP_FaceEdgeCount(faceIdx))
     {
@@ -112,96 +219,173 @@ stock bool   BSP_FaceVertex(int faceIdx, int slot, float pos[3])
     }
     return BSP_VertexPos(BSP_SurfedgeVertex(BSP_FaceFirstEdge(faceIdx) + slot), pos);
 }
-// Average world-space position of the face's vertices.
+
+/** Average of a face's vertices. */
 native bool BSP_FaceCentroid(int faceIdx, float centroid[3]);
-// Material name for this face: TexInfo -> TexData -> string. Returns its length, 0 for faces with no texdata (skip/nodraw/tool).
-stock int   BSP_FaceMaterialName(int faceIdx, char[] buf, int maxlen)
+
+/** Material name of a face. Returns 0 too for a face without texdata (skip, nodraw, tool). */
+stock int BSP_FaceMaterialName(int faceIdx, char[] buf, int maxlen)
 {
     return BSP_TexDataMaterialName(BSP_TexInfoTexData(BSP_FaceTexInfo(faceIdx)), buf, maxlen);
 }
 
-// LeafFaces (LUMP_LEAFFACES, uint16 face index table)
-// Leaf-face table size (the sum across all leaves; BSP_LeafFaces gives one leaf's).
-native int   BSP_LeafFaceTableCount();
-// This leaf's face indices, from the on-disk leaf lump. leafIdx as from BSP_LeafAtPoint. Returns the leaf's face count.
-native int   BSP_LeafFaces(int leafIdx, int[] faces, int maxFaces);
+/** Size of the whole leaf face table (LUMP_LEAFFACES). One leaf's faces: BSP_LeafFaces. */
+native int BSP_LeafFaceTableCount();
 
-// Worldlights (LDR preferred, HDR fallback)
-native int   BSP_WorldlightCount();
-native bool  BSP_WorldlightOrigin(int lightIdx, float origin[3]);
-native bool  BSP_WorldlightIntensity(int lightIdx, float intensity[3]);
-native bool  BSP_WorldlightNormal(int lightIdx, float normal[3]);
-native int   BSP_WorldlightType(int lightIdx);       // emit_t: 0=surface 1=point 2=spotlight 3=skylight 4=quakelight 5=skyambient
-native int   BSP_WorldlightStyle(int lightIdx);      // style index for animated lights
-native int   BSP_WorldlightCluster(int lightIdx);    // PVS cluster
-native bool  BSP_WorldlightShadowCastOffset(int lightIdx, float offset[3]);
-native float BSP_WorldlightStopDot(int lightIdx);          // spotlight inner cone cos(angle)
-native float BSP_WorldlightStopDot2(int lightIdx);         // spotlight outer cone cos(angle)
-native float BSP_WorldlightExponent(int lightIdx);         // spotlight falloff exponent
-native float BSP_WorldlightRadius(int lightIdx);           // max effective radius (0 = unlimited)
-native float BSP_WorldlightConstantAttn(int lightIdx);     // attenuation: constant term
-native float BSP_WorldlightLinearAttn(int lightIdx);       // attenuation: linear term
-native float BSP_WorldlightQuadraticAttn(int lightIdx);    // attenuation: quadratic term
-native int   BSP_WorldlightFlags(int lightIdx);            // DWL_FLAGS_* bitmask
-native int   BSP_WorldlightTexInfo(int lightIdx);          // associated texinfo index for surface lights (0 otherwise)
-native int   BSP_WorldlightOwner(int lightIdx);            // entity index owning this light (0 otherwise)
+/**
+ * Faces of a leaf.
+ *
+ * @param leafIdx     Leaf index, as from BSP_LeafAtPoint.
+ * @param faces       Filled with face indices.
+ * @param maxFaces    Size of faces.
+ * @return            Number of faces of the leaf, -1 if the index is invalid.
+ */
+native int BSP_LeafFaces(int leafIdx, int[] faces, int maxFaces);
 
-// Static props (sprp game lump in LUMP_GAME_LUMP)
-// Parsed from the BSP file's version-stable StaticPropLump_t prefix.
-// NOTE: this is the prop PLACEMENT (origin/angles/model), NOT its collision mesh.
-// Static props collide via VPhysics (the model's .phy), which is not in the BSP.
-// propIdx here is the sprp-lump index (the BSP_RtStaticProp* natives take the runtime one).
+// ---------------------------------------------------------------------------
+// Worldlights
+// The LDR ones, HDR if the map has no LDR ones.
+// ---------------------------------------------------------------------------
 
-// Number of static props. 0 if none.
-native int   BSP_StaticPropCount();
-// sprp game-lump version (commonly 10 or 11). 0 if no static props.
-native int   BSP_StaticPropVersion();
-// World-space placement origin.
-native bool  BSP_StaticPropOrigin(int propIdx, float origin[3]);
-// Placement angles (pitch, yaw, roll).
-native bool  BSP_StaticPropAngles(int propIdx, float angles[3]);
-// SOLID_* collision type (6 = VPHYSICS, 2 = BBOX, 0 = not solid).
-native int   BSP_StaticPropSolid(int propIdx);
-// STATIC_PROP_FLAG_* bitmask.
-native int   BSP_StaticPropFlags(int propIdx);
-// Model path (e.g. "models/props/foo.mdl"). Returns its length.
-native int   BSP_StaticPropModelName(int propIdx, char[] buf, int maxlen);
-// Fields past the version-stable prefix. 0 (or zeros, the bool natives still true) when the sprp version predates the field
-// (skin/fades v4, lighting origin v4-6, forced fade scale v5, flagsEx v10).
-native int   BSP_StaticPropSkin(int propIdx);
-native bool  BSP_StaticPropFadeDist(int propIdx, float &fadeMin, float &fadeMax);
+/** Number of worldlights. */
+native int BSP_WorldlightCount();
+
+/** Origin of a light. */
+native bool BSP_WorldlightOrigin(int lightIdx, float origin[3]);
+
+/** Intensity of a light. */
+native bool BSP_WorldlightIntensity(int lightIdx, float intensity[3]);
+
+/** Normal of a light. */
+native bool BSP_WorldlightNormal(int lightIdx, float normal[3]);
+
+/** Type of a light: 0 surface, 1 point, 2 spotlight, 3 skylight, 4 quakelight, 5 skyambient. */
+native int BSP_WorldlightType(int lightIdx);
+
+/** Style of an animated light. */
+native int BSP_WorldlightStyle(int lightIdx);
+
+/** PVS cluster of a light. */
+native int BSP_WorldlightCluster(int lightIdx);
+
+/** Shadow cast offset of a light. */
+native bool BSP_WorldlightShadowCastOffset(int lightIdx, float offset[3]);
+
+/** Cosine of a spotlight's inner cone angle. */
+native float BSP_WorldlightStopDot(int lightIdx);
+
+/** Cosine of a spotlight's outer cone angle. */
+native float BSP_WorldlightStopDot2(int lightIdx);
+
+/** Falloff exponent of a spotlight. */
+native float BSP_WorldlightExponent(int lightIdx);
+
+/** Largest radius a light reaches, 0 for no limit. */
+native float BSP_WorldlightRadius(int lightIdx);
+
+/** Constant attenuation of a light. */
+native float BSP_WorldlightConstantAttn(int lightIdx);
+
+/** Linear attenuation of a light. */
+native float BSP_WorldlightLinearAttn(int lightIdx);
+
+/** Quadratic attenuation of a light. */
+native float BSP_WorldlightQuadraticAttn(int lightIdx);
+
+/** DWL_FLAGS_* bits of a light. */
+native int BSP_WorldlightFlags(int lightIdx);
+
+/** Texinfo index of a surface light, 0 for the others. */
+native int BSP_WorldlightTexInfo(int lightIdx);
+
+/** Index of the entity that owns a light, 0 if none does. */
+native int BSP_WorldlightOwner(int lightIdx);
+
+// ---------------------------------------------------------------------------
+// Static props (the sprp game lump)
+// Where props are placed, not their collision, which comes from the model.
+// propIdx is the lump's index. The BSP_RtStaticProp natives (bsppeek/props) take another one, the engine's.
+// ---------------------------------------------------------------------------
+
+/** Number of static props. */
+native int BSP_StaticPropCount();
+
+/** Version of the static prop lump, commonly 10 or 11. 0 without static props. */
+native int BSP_StaticPropVersion();
+
+/** World origin of a prop. */
+native bool BSP_StaticPropOrigin(int propIdx, float origin[3]);
+
+/** Angles of a prop. */
+native bool BSP_StaticPropAngles(int propIdx, float angles[3]);
+
+/** SOLID_* type of a prop: 6 vphysics, 2 box, 0 not solid. */
+native int BSP_StaticPropSolid(int propIdx);
+
+/** STATIC_PROP_FLAG_* bits of a prop. */
+native int BSP_StaticPropFlags(int propIdx);
+
+/** Model path of a prop, such as "models/props/foo.mdl". */
+native int BSP_StaticPropModelName(int propIdx, char[] buf, int maxlen);
+
+/**
+ * BSP leaves a prop touches.
+ *
+ * @param propIdx      Prop index.
+ * @param leaves       Filled with leaf indices.
+ * @param maxLeaves    Size of leaves.
+ * @return             Number of leaves the prop touches, -1 if the index is invalid.
+ */
+native int BSP_StaticPropLeaves(int propIdx, int[] leaves, int maxLeaves);
+
+/** Prop whose origin is nearest to a point within maxDist (no limit if <= 0). -1 if none. */
+native int BSP_NearestStaticProp(const float pos[3], float maxDist = 0.0);
+
+// The fields below aren't in every lump version. Where missing they read 0, and the bool natives still return true.
+
+/** Skin of a prop (lump v4 on). */
+native int BSP_StaticPropSkin(int propIdx);
+
+/** Fade distances of a prop (lump v4 on). */
+native bool BSP_StaticPropFadeDist(int propIdx, float &fadeMin, float &fadeMax);
+
+/** Forced fade scale of a prop (lump v5 on). */
 native float BSP_StaticPropForcedFadeScale(int propIdx);
-native bool  BSP_StaticPropLightingOrigin(int propIdx, float origin[3]);
-native int   BSP_StaticPropFlagsEx(int propIdx);    // STATIC_PROP_FLAGS_EX_* bitmask
-// Uniform scale (v11), 1.0 before.
+
+/** Lighting origin of a prop (added somewhere in lump v4 to v6). */
+native bool BSP_StaticPropLightingOrigin(int propIdx, float origin[3]);
+
+/** STATIC_PROP_FLAGS_EX_* bits of a prop (lump v10 on). */
+native int BSP_StaticPropFlagsEx(int propIdx);
+
+/** Uniform scale of a prop (lump v11), 1.0 where missing or for an invalid index. */
 native float BSP_StaticPropScale(int propIdx);
-// BSP leaf indices this prop touches. Returns the prop's leaf count.
-native int   BSP_StaticPropLeaves(int propIdx, int[] leaves, int maxLeaves);
-// Index of the prop whose origin is nearest pos within maxDist (<= 0: no limit). -1 if none.
-native int   BSP_NearestStaticProp(const float pos[3], float maxDist = 0.0);
 
-// Leaf water data (LUMP_LEAFWATERDATA)
-// One entry per body of water, gives its surface plane.
-// Pair with BSP_PointContents & BSPP_CONTENTS_WATER to know when you're submerged, then this for "how high to surface".
-native int   BSP_LeafWaterCount();
-// surfaceZ = water top, minZ = bottom, surfaceTexInfo = texinfo index.
-native bool  BSP_LeafWaterData(int waterIdx, float &surfaceZ, float &minZ, int &surfaceTexInfo);
-// Z-band heuristic: surface Z of the water body whose [minZ,surfaceZ] contains pos.z (lowest qualifying).
-// BSPP_NO_HEIGHT if none. No XY test (the lump has no XY bounds), so it can false-match separate pools at the same height.
-// Confirm with BSP_PointContents when precision matters.
+// ---------------------------------------------------------------------------
+// Water (LUMP_LEAFWATERDATA)
+// One entry per body of water.
+// ---------------------------------------------------------------------------
+
+/** Number of bodies of water. */
+native int BSP_LeafWaterCount();
+
+/**
+ * Reads a body of water.
+ *
+ * @param waterIdx          Water index.
+ * @param surfaceZ          Its top.
+ * @param minZ              Its bottom.
+ * @param surfaceTexInfo    Texinfo index of its surface.
+ * @return                  False if the index is invalid.
+ */
+native bool BSP_LeafWaterData(int waterIdx, float &surfaceZ, float &minZ, int &surfaceTexInfo);
+
+/**
+ * Surface height of the water at a point's height, the lowest if several fit.
+ * The lump has no x, y bounds, so this can match another pool at the same height:
+ * check BSP_PointContents for BSPP_CONTENTS_WATER to know the point is in water.
+ *
+ * @param pos    Point to test. Only its z counts.
+ * @return       World z, BSPP_NO_HEIGHT if none.
+ */
 native float BSP_WaterSurfaceZAt(const float pos[3]);
-
-// Brush-entity / trigger helpers
-// Convenience over the entity accessors for the common routing cases (trigger volumes, movers, ladders).
-
-// World AABB of a brush entity (any "model" == "*N" ent: triggers, func_door, func_brush, func_ladder...).
-// Its model's bounds from the BSP file (unpadded, unlike BSP_CModelBounds), turned by "angles", at "origin".
-// false if entIdx isn't a brush-model entity.
-native bool  BSP_EntityBrushBounds(int entIdx, float mins[3], float maxs[3]);
-// Applied push velocity of a trigger_push: AngleVectors(pushdir) * speed (a missing or 0 speed is 100, as in the engine).
-// false if entIdx isn't a trigger_push.
-native bool  BSP_TriggerPushVelocity(int entIdx, float vel[3]);
-// Origin of the entity referenced by entIdx's "target" key (e.g. a trigger_teleport's info_teleport_destination).
-// Targetname matched like the engine: case-insensitive, trailing '*' wildcard.
-// false if no target / not found.
-native bool  BSP_EntityTargetOrigin(int entIdx, float origin[3]);

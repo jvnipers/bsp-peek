@@ -37,7 +37,7 @@ A hover resets the velocity, so a one-tick hover counts. Stance bits come from t
 
 - **Walk-in only** (`BSPP_CATCH_WALK_IN`): the arrival reaches the feet ε up with the hull ε off the wall, from any hull ε or
   further out, only because it is aimed there: no fall ends a tick at that one height ([walking in](https://docs.femboykz.com/movement/in-depth/getting-on#walking-in)).
-  A seam that holds only from there gets this bit.
+  A seam that holds only from there gets this bit, most often a flat displacement's row.
 - **Slanted walls** (`BSPP_CATCH_WALL_NON_AXIAL`): the wall stopping the hull isn't axial. With gokz-momsurffix such a hover
   lasts a tick or two ([MomSurfFix](https://docs.femboykz.com/movement/in-depth/momsurffix)).
 - **Speed:** `speed` runs from the grid speed below the slowest that hovered to the one above the fastest,
@@ -142,8 +142,10 @@ one moves, toggles or breaks), from displacements, and from the collision meshes
   Which ones isn't in the BSP, so each edge is measured with small box traces against that entity alone, and moved to where
   movement meets it. A top edge moved down carries the pixelsurf of a flush face above it; a bottom edge moved up is tested
   only for head bounces and texturebugs, its floor being lower.
+- Edges under 1u long are left out. Displacements come from the engine's reader only: none while `BSPP_SELFTEST_DISP` is clear.
 - Whether a face goes on flush past an edge is measured the same way, with a small box, which meets a vphysics model where
   movement does (a ray meets the brush); on a leaning wall, where the face would be at that height.
+  Past a bottom edge it is measured 1u and 1/4u under it.
 - Each point stands for a stretch of its edge, whose ends come with it: touching stretches make one line.
 
 ## Overlay passes
@@ -175,4 +177,7 @@ A pass runs the tests at every point for one set of movement values: tick interv
 6. **Saving:** a pass stays for the map and is saved under `data/bsppeek/overlay/<map>`, per version of the tests
    (`kVersion` in [`bsp_overlay.cpp`](../extension/bsp_overlay.cpp)), spacing, values and wall edge points,
    when it finishes or the map ends (never over a file that has more).
-   `BSP_OverlayStart` with `useCache` loads it. The `.inc` gives the clean-up rules.
+   `BSP_OverlayStart` with `useCache` loads it.
+   Saving a finished pass deletes the map's files of other BSP versions, test versions and edge points that weren't used
+   for 30 days (loading a file counts as use, so servers on other builds can share the folder), and temporary files
+   a crashed save left, after an hour.

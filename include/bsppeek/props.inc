@@ -6,123 +6,204 @@
 #endif
 #define _bsppeek_props_included
 
-// Runtime static props, world hull traces and surface properties.
+// Static props as the engine collides them, world hull traces and surface properties.
 
-// Runtime (post-combine) static props via IStaticPropMgr, the actual props the engine collides
-// (the sprp-lump accessors in bsppeek/lumps.inc are pre-combine).
-// propIdx here is the static-prop-manager index (as BSP_RtStaticPropAtRay returns).
-native int   BSP_RtStaticPropCount();
-native bool  BSP_RtStaticPropBounds(int propIdx, float mins[3], float maxs[3]);    // world AABB
-native bool  BSP_RtStaticPropOrigin(int propIdx, float origin[3]);
-native bool  BSP_RtStaticPropAngles(int propIdx, float angles[3]);
-native int   BSP_RtStaticPropSolid(int propIdx);         // SOLID_*
-native int   BSP_RtStaticPropSolidFlags(int propIdx);    // FSOLID_* bitmask
-native int   BSP_RtStaticPropModelName(int propIdx, char[] buf, int maxlen);
-// Static-prop index hit by a ray from start to end (identifies the prop under an aim).
-// -1 if the ray hits a brush / nothing.
-native int   BSP_RtStaticPropAtRay(const float start[3], const float end[3]);
+// ---------------------------------------------------------------------------
+// Runtime static props
+// The engine's props, after prop combine. propIdx is the static prop manager's index, not the lump's (bsppeek/lumps).
+// ---------------------------------------------------------------------------
 
-// Runtime prop collision mesh, world-space triangles, as the engine traces the prop:
-// the first solid of its collision model at its collision scale (CreateDebugMesh, transformed to world);
-// a SOLID_BBOX prop's unrotated box; none for a non-solid prop or a vphysics one without a collision model; else 12 OBB tris.
-// Built + cached per prop on first access, works on prop-combine maps.
-native int   BSP_RtStaticPropTriCount(int propIdx);
-native bool  BSP_RtStaticPropTri(int propIdx, int triIdx, float v0[3], float v1[3], float v2[3]);
-// Nearest collision triangle of a runtime static prop to pos, within maxDist (<= 0: no limit), as BSP_DispNearestTri for displacements.
-// Returns the distance (-1.0 if none), and fills its prop (-1 if none),
-// the normal of v0, v1, v2 by their winding (may face into the prop), and the 3 world-space verts.
+/** Number of runtime props. */
+native int BSP_RtStaticPropCount();
+
+/** World bounds of a prop. */
+native bool BSP_RtStaticPropBounds(int propIdx, float mins[3], float maxs[3]);
+
+/** World origin of a prop. */
+native bool BSP_RtStaticPropOrigin(int propIdx, float origin[3]);
+
+/** Angles of a prop. */
+native bool BSP_RtStaticPropAngles(int propIdx, float angles[3]);
+
+/** SOLID_* type of a prop. */
+native int BSP_RtStaticPropSolid(int propIdx);
+
+/** FSOLID_* bits of a prop. */
+native int BSP_RtStaticPropSolidFlags(int propIdx);
+
+/** Model path of a prop. */
+native int BSP_RtStaticPropModelName(int propIdx, char[] buf, int maxlen);
+
+/** Prop a ray from start to end hits. -1 if it hits something else first, or nothing. */
+native int BSP_RtStaticPropAtRay(const float start[3], const float end[3]);
+
+// ---------------------------------------------------------------------------
+// Runtime prop collision mesh
+// The triangles the engine traces a prop with, in world space, built on a prop's first use:
+// - vphysics: the first solid of its collision model, at its collision scale. None without a collision model.
+// - SOLID_BBOX: its unrotated box.
+// - not solid: none.
+// - anything else: its rotated box, 12 triangles.
+// ---------------------------------------------------------------------------
+
+/** Number of collision triangles of a prop. */
+native int BSP_RtStaticPropTriCount(int propIdx);
+
+/** Vertices of a collision triangle, triIdx in [0, BSP_RtStaticPropTriCount(propIdx)). */
+native bool BSP_RtStaticPropTri(int propIdx, int triIdx, float v0[3], float v1[3], float v2[3]);
+
+/**
+ * Prop collision triangle nearest to a point.
+ * For displacements: BSP_DispNearestTri.
+ *
+ * @param pos        Point to search from.
+ * @param maxDist    Search radius, no limit if <= 0.
+ * @param propIdx    The triangle's prop, -1 if none.
+ * @param normal     Normal by the winding of v0, v1, v2. May face into the prop.
+ * @param v0         First vertex, world space.
+ * @param v1         Second vertex.
+ * @param v2         Third vertex.
+ * @return           Distance to the triangle, -1.0 if none.
+ */
 native float BSP_RtStaticPropNearestTri(const float pos[3], float maxDist = 0.0, int &propIdx = 0, float normal[3] = NULL_VECTOR,
                                         float v0[3] = NULL_VECTOR, float v1[3] = NULL_VECTOR, float v2[3] = NULL_VECTOR);
 
-// Sweep an AABB [mins,maxs] from start to end, as a player (BSPP_MASK_PLAYERSOLID),
-// against sprp-lump static prop propIdx (as BSP_StaticPropOrigin, not the runtime index; at its origin/angles) via VPhysics,
-// isolated to this prop by its model's vcollide.
-// Fills fraction (1.0 = no hit), endpos, normal, startSolid.
-// Returns: -1 = unavailable (interfaces unresolved or no collision model), 0 = no hit (or not solid), 1 = hit (or startSolid).
-// By-name resolution, does NOT work for prop-combine (autocombine) models.
-// A scaled prop (lump v11) or a SOLID_BBOX one is clipped through the engine's own runtime prop at its place with its model instead
-// (needs the BSP_RtStaticPropTraceHull interfaces; -1 when prop combine merged it).
-// Prefer BSP_RtStaticPropTraceHull, which uses the runtime props.
-native int   BSP_StaticPropTraceHull(int propIdx, const float start[3], const float end[3],
-                                     const float mins[3], const float maxs[3],
+// ---------------------------------------------------------------------------
+// Prop hull traces
+// As a player (BSPP_MASK_PLAYERSOLID).
+// ---------------------------------------------------------------------------
+
+/**
+ * Sweeps a box against the runtime props in its way. Works on prop-combine maps.
+ * Each prop is clipped on its own, so the box can touch several: refZ picks one.
+ *
+ * @param start         Where the sweep starts.
+ * @param end           Where it ends.
+ * @param mins          Box mins, relative to start.
+ * @param maxs          Box maxs, relative to start.
+ * @param refZ          The contact whose box top (endpos z + maxs z) is nearest this height wins.
+ * @param fraction      Part of the sweep done, 1.0 without a hit.
+ * @param endpos        Where the sweep stopped.
+ * @param normal        Normal of the plane hit.
+ * @param startSolid    Whether the box starts inside a prop.
+ * @return              1 on a hit or startSolid, 0 on a miss, -1 if unavailable.
+ */
+native int BSP_RtStaticPropTraceHull(const float start[3], const float end[3],
+                                     const float mins[3], const float maxs[3], float refZ,
                                      float &fraction, float endpos[3], float normal[3],
                                      bool &startSolid);
 
-// Sweep an AABB [mins,maxs] from start to end, as a player (BSPP_MASK_PLAYERSOLID), against the runtime static props in the swept volume
-// (IEngineTrace::ClipRayToCollideable).
-// Works on prop-combine maps.
-// Each prop is clipped independently, so the box can contact several: the contact whose hull top (endpos.z + maxs.z) is nearest refZ wins.
-// Fills fraction (1.0 = no hit), endpos, normal, startSolid. Returns: -1 = unavailable, 0 = no hit, 1 = hit (or startSolid).
-native int   BSP_RtStaticPropTraceHull(const float start[3], const float end[3],
-                                       const float mins[3], const float maxs[3], float refZ,
-                                       float &fraction, float endpos[3], float normal[3],
-                                       bool &startSolid);
+/**
+ * Sweeps a box against one prop of the lump, through its model's collision. Prefer BSP_RtStaticPropTraceHull.
+ * The model is found by name, so it doesn't work for prop-combine models.
+ * A scaled (lump v11) or SOLID_BBOX prop is traced through the runtime prop at its place with its model.
+ *
+ * @param propIdx       Prop index in the lump (as BSP_StaticPropOrigin), not the runtime one.
+ * @param start         Where the sweep starts.
+ * @param end           Where it ends.
+ * @param mins          Box mins, relative to start.
+ * @param maxs          Box maxs, relative to start.
+ * @param fraction      Part of the sweep done, 1.0 without a hit.
+ * @param endpos        Where the sweep stopped.
+ * @param normal        Normal of the plane hit.
+ * @param startSolid    Whether the box starts inside the prop.
+ * @return              1 on a hit or startSolid, 0 on a miss or if the prop isn't solid.
+ *                      -1 if unavailable: no collision model, unresolved interfaces,
+ *                      or a scaled or SOLID_BBOX prop that prop combine merged.
+ */
+native int BSP_StaticPropTraceHull(int propIdx, const float start[3], const float end[3],
+                                   const float mins[3], const float maxs[3],
+                                   float &fraction, float endpos[3], float normal[3],
+                                   bool &startSolid);
 
-// BSP_TraceHull's hitType.
+// ---------------------------------------------------------------------------
+// World hull trace
+// ---------------------------------------------------------------------------
+
+// hitType of BSP_TraceHull.
 #define BSPP_HIT_NONE  0
-#define BSPP_HIT_BRUSH 1    // world or brush entity brush
+#define BSPP_HIT_BRUSH 1    // the world's or a brush entity's, a vphysics one's too
 #define BSPP_HIT_DISP  2
-#define BSPP_HIT_PROP  3    // static prop (a vphysics brush entity is BSPP_HIT_BRUSH)
+#define BSPP_HIT_PROP  3    // static prop
 
-// Unified world hull trace.
-// Sweeps an AABB [mins,maxs] against the WHOLE collision world via IEngineTrace::TraceRay (the player's collision path).
-// World brushes, displacements, and static props always participate.
-// Brush-model entities (func_*) participate only when hitEntities is true.
-// Studio-model entities (players, NPCs, prop_*) are never hit.
-//   mask         contents mask (e.g. BSPP_MASK_PLAYERSOLID)
-//   fraction     1.0 = no contact, else fraction of the sweep completed
-//   endpos       the hull's origin (as `start`) at the contact (or `end` if no hit)
-//   normal       impact plane normal
-//   startSolid   hull began inside solid
-//   allSolid     entire sweep was inside solid (plane/normal not meaningful)
-//   contents     CONTENTS_* on the far side of the surface hit
-//   dispFlags    DISPSURF_FLAG_* (non-zero => hit a displacement surface)
-//   planeDist    the engine's plane distance: normal.pos == planeDist on the surface for world brushes only;
-//                a brush entity's is in its model space, an axial displacement face's has the wrong sign on a negative axis,
-//                a static prop's plane passes through the hull's endpos
-//   surfacePropIdx surfaceprop index of the hit surface (feed BSP_SurfaceProp*)
-//   surfaceFlags SURF_* flags of the hit surface
-//   hitType      BSPP_HIT_*
-//   surfaceName  impact material name ("**studio**" props, "**displacement**" disps)
-// Returns: -1 = unavailable (engine trace not resolved), 0 = no hit, 1 = hit (or startSolid).
-native int     BSP_TraceHull(const float start[3], const float end[3],
-                             const float mins[3], const float maxs[3], int mask,
-                             bool   hitEntities,
-                             float &fraction, float endpos[3], float normal[3],
-                             bool &startSolid,
-                             bool &allSolid = false, int &contents = 0,
-                             int &dispFlags = 0, float &planeDist = 0.0,
-                             int &surfacePropIdx = 0, int &surfaceFlags = 0,
-                             int &hitType = 0, char[] surfaceName = "", int nameMaxlen = 0);
+/**
+ * Sweeps a box against the whole world, on the path player collision takes (IEngineTrace::TraceRay).
+ * It always hits world brushes, displacements and static props, and never studio model entities (players, NPCs, prop_*).
+ *
+ * planeDist is the engine's, so normal . point == planeDist holds on the surface of a world brush only:
+ * - brush entity: the plane is in its model's space.
+ * - displacement: an axial face on a negative axis has the wrong sign.
+ * - static prop: the plane passes through endpos.
+ *
+ * @param start             Where the sweep starts.
+ * @param end               Where it ends.
+ * @param mins              Box mins, relative to start.
+ * @param maxs              Box maxs, relative to start.
+ * @param mask              Contents to hit, such as BSPP_MASK_PLAYERSOLID.
+ * @param hitEntities       Whether to hit brush entities (func_*) too.
+ * @param fraction          Part of the sweep done, 1.0 without a hit.
+ * @param endpos            The box's origin where the sweep stopped.
+ * @param normal            Normal of the plane hit.
+ * @param startSolid        Whether the box starts inside something solid.
+ * @param allSolid          Whether the whole sweep is inside something solid. The plane then means nothing.
+ * @param contents          CONTENTS_* flags behind the surface hit.
+ * @param dispFlags         DISPSURF_FLAG_* bits, nonzero on a displacement.
+ * @param planeDist         Distance of the plane hit, see above.
+ * @param surfacePropIdx    Surfaceprop index of the surface (see BSP_SurfacePropData).
+ * @param surfaceFlags      SURF_* flags of the surface.
+ * @param hitType           What was hit, BSPP_HIT_*.
+ * @param surfaceName       Material name, "**studio**" for a prop, "**displacement**" for a displacement.
+ * @param nameMaxlen        Size of surfaceName.
+ * @return                  1 on a hit or startSolid, 0 on a miss, -1 if unavailable.
+ */
+native int BSP_TraceHull(const float start[3], const float end[3],
+                         const float mins[3], const float maxs[3], int mask,
+                         bool hitEntities,
+                         float &fraction, float endpos[3], float normal[3],
+                         bool &startSolid,
+                         bool &allSolid = false, int &contents = 0,
+                         int &dispFlags = 0, float &planeDist = 0.0,
+                         int &surfacePropIdx = 0, int &surfaceFlags = 0,
+                         int &hitType = 0, char[] surfaceName = "", int nameMaxlen = 0);
 
-// Surface physics properties (friction / surfaceprop).
-// Resolved from the live IPhysicsSurfaceProps singleton in loaded vphysics.
-// surfacePropIdx is a PHYSICS surfaceprop-database index (as BSP_TraceHull's surfacePropIdx, BSP_DispSurfaceProps give).
-// NOT a texdata index (BSP_BrushSideTexData / BSP_BoxBrushTexData / BSP_TexDataMaterialName differ).
+// ---------------------------------------------------------------------------
+// Surface properties
+// From vphysics' surfaceprop database.
+// surfacePropIdx is an index in it, as BSP_TraceHull and BSP_DispSurfaceProps give, not a texdata index.
+// ---------------------------------------------------------------------------
 
-// True once the IPhysicsSurfaceProps interface resolved (vphysics mapped).
-native bool    BSP_SurfacePropsReady();
-// Number of entries in the surfaceprop database.
-native int     BSP_SurfacePropCount();
-// Name of a surfaceprop (e.g. "concrete", "ice", "metal"). Returns its length.
-native int     BSP_SurfacePropName(int surfacePropIdx, char[] buf, int maxlen);
-// Database index for a surfaceprop name (e.g. "ice"). -1 if unavailable / unknown.
-native int     BSP_SurfacePropIndex(const char[] name);
-// Physics + movement params of a surfaceprop:
-//   friction       Coulomb friction coefficient (the headline movement value)
-//   elasticity     collision restitution
-//   density        kg/m^3
-//   thickness      sheet-material thickness (inches, 0 = solid)
-//   dampening      velocity dampening
-//   maxSpeedFactor player max-speed multiplier on this surface (1.0 = normal)
-//   jumpFactor     player jump-height multiplier on this surface (1.0 = normal)
-//   material       material code (surfacegameprops_t.material)
-//   climbable      true if the surface is flagged as a ladder surface
-native bool    BSP_SurfacePropData(int surfacePropIdx, float &friction, float &elasticity,
-                                   float &density, float &thickness,
-                                   float &dampening, float &maxSpeedFactor,
-                                   float &jumpFactor, int &material,
-                                   bool &climbable);
-// Address of the live surfacedata_t of a surfaceprop, what a player's m_pSurfaceData points to.
-// Address_Null if unavailable / invalid.
+/** Whether the surfaceprop database was found. */
+native bool BSP_SurfacePropsReady();
+
+/** Number of surfaceprops. */
+native int BSP_SurfacePropCount();
+
+/** Name of a surfaceprop, such as "concrete" or "ice". */
+native int BSP_SurfacePropName(int surfacePropIdx, char[] buf, int maxlen);
+
+/** Index of a surfaceprop by name. -1 if unknown or unavailable. */
+native int BSP_SurfacePropIndex(const char[] name);
+
+/**
+ * Reads a surfaceprop's physics and movement values.
+ *
+ * @param surfacePropIdx    Surfaceprop index.
+ * @param friction          Friction coefficient.
+ * @param elasticity        How much it bounces.
+ * @param density           Density in kg/m^3.
+ * @param thickness         Sheet thickness in inches, 0 if solid.
+ * @param dampening         Velocity dampening.
+ * @param maxSpeedFactor    Player max speed multiplier, 1.0 is normal.
+ * @param jumpFactor        Player jump height multiplier, 1.0 is normal.
+ * @param material          Material code (surfacegameprops_t).
+ * @param climbable         Whether it's a ladder surface.
+ * @return                  False if the index is invalid.
+ */
+native bool BSP_SurfacePropData(int surfacePropIdx, float &friction, float &elasticity,
+                                float &density, float &thickness,
+                                float &dampening, float &maxSpeedFactor,
+                                float &jumpFactor, int &material,
+                                bool &climbable);
+
+/** Address of a surfaceprop's surfacedata_t, what a player's m_pSurfaceData points to. Address_Null if unavailable. */
 native Address BSP_SurfacePropAddress(int surfacePropIdx);

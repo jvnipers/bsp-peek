@@ -3,11 +3,46 @@
 #endif
 #define _bsppeek_included
 
-// BSP-Peek: the engine's collision BSP (bsppeek/data), seam, texturebug and pixelwalk tests (bsppeek/seam), displacements (bsppeek/disp),
-// the BSP file's lumps (bsppeek/lumps), and runtime static props, world traces and surface properties (bsppeek/props).
-// Without REQUIRE_EXTENSIONS natives are optional. Calling one while the ext isn't loaded throws, so check BSPPeek_Available() first.
+// BSP-Peek: a map's collision data as the engine has it, and the lumps of its BSP file.
+//
+//   bsppeek/data     brushes, leaves, nodes, planes, visibility, areas, submodels
+//   bsppeek/disp     displacements
+//   bsppeek/props    static props as the engine collides them, world hull traces, surface properties
+//   bsppeek/seam     seam, texturebug and pixelwalk tests, wall edges, whole-map passes
+//   bsppeek/lumps    the BSP file: entities, textures, faces, lights, prop placements, water
+//
+// Without REQUIRE_EXTENSIONS the natives are optional.
+// Calling one while the extension isn't loaded throws, so check BSPPeek_Available() first.
 
-// Source-engine CONTENTS_* constants commonly checked:
+// ---------------------------------------------------------------------------
+// Conventions
+// They hold for every native. Its own doc says where it differs.
+//
+// Invalid index, or no data to read:
+// - bool natives return false, with float and bool outputs 0 and false, int outputs -1 (bitmasks 0).
+// - int natives return -1 for an index, count or enum, 0 for a bitmask (contents, flags).
+// - float natives return 0.0.
+// - string natives return 0 and write "".
+// - counts of a whole table are 0.
+//
+// Searches return -1 for "nothing found". A maxDist <= 0 means no limit.
+// Traces return -1 when unavailable and 0 without a hit. Both fill the outputs as for a miss (fraction 1.0, endpos the end).
+//
+// Arrays are filled up to the size given. The native returns how many values there are, which can be more.
+// Strings are filled up to maxlen - 1 bytes, cut on a UTF-8 boundary. The native returns the whole length, which can be more.
+// A maxlen of 0 gets the length alone.
+//
+// Native errors: a negative array or string size, and a position, coordinate, height or box that isn't finite.
+// ---------------------------------------------------------------------------
+
+// Returned for "no height" (BSP_DispHeightAt, BSP_WaterSurfaceZAt).
+#define BSPP_NO_HEIGHT            -1.0e30
+
+// ---------------------------------------------------------------------------
+// Contents
+// ---------------------------------------------------------------------------
+
+// The engine's CONTENTS_* flags most often checked.
 #define BSPP_CONTENTS_SOLID       0x1
 #define BSPP_CONTENTS_WINDOW      0x2
 #define BSPP_CONTENTS_GRATE       0x8
@@ -19,45 +54,44 @@
 #define BSPP_CONTENTS_MONSTERCLIP 0x20000
 #define BSPP_CONTENTS_MONSTER     0x2000000
 #define BSPP_CONTENTS_LADDER      0x20000000
-// Engine MASK_PLAYERSOLID.
+
+// The engine's MASK_PLAYERSOLID, and what it becomes for a Terrorist (TEAM1) and a CT (TEAM2).
 #define BSPP_MASK_PLAYERSOLID     (BSPP_CONTENTS_SOLID | BSPP_CONTENTS_WINDOW | BSPP_CONTENTS_GRATE | BSPP_CONTENTS_MOVEABLE | BSPP_CONTENTS_PLAYERCLIP | BSPP_CONTENTS_MONSTER)
-// Per-team variants: the player mask can also carry TEAM1 (Terrorists) or TEAM2 (CTs).
 #define BSPP_MASK_PLAYERSOLID_T   (BSPP_MASK_PLAYERSOLID | BSPP_CONTENTS_TEAM1)
 #define BSPP_MASK_PLAYERSOLID_CT  (BSPP_MASK_PLAYERSOLID | BSPP_CONTENTS_TEAM2)
 
-// Bits returned by BSP_SelfTest.
-#define BSPP_SELFTEST_BRUSHES     0x01    // BSPData base + brush, side and plane tables sane
-#define BSPP_SELFTEST_TREE        0x02    // node, leaf, leaf brush and submodel tables sane
-#define BSPP_SELFTEST_BOXBRUSHES  0x04    // cboxbrush_t SIMD table sane
-#define BSPP_SELFTEST_VIS         0x08    // visibility blob sane
-#define BSPP_SELFTEST_DISP        0x10    // displacement engine reader
-#define BSPP_SELFTEST_PROPS       0x20    // the static-prop natives' engine interfaces (surfaceprops: BSP_SurfacePropsReady;
-                                          // a missing gamedata offset they use is logged at load)
-#define BSPP_SELFTEST_LUMPS       0x40    // disk BSP lumps loaded
+// ---------------------------------------------------------------------------
+// Health check
+// ---------------------------------------------------------------------------
 
-// Health check: BSPP_SELFTEST_* bits of the subsystems that resolved + sanity-checked OK.
-// A clear bit on a loaded map means a signature or offset broke, not that the map has no such data.
-// No BSPP_SELFTEST_BRUSHES when g_BSPData is unresolved or pointing at garbage.
+// Bits of BSP_SelfTest.
+#define BSPP_SELFTEST_BRUSHES     0x01    // brush, side and plane tables
+#define BSPP_SELFTEST_TREE        0x02    // node, leaf, leaf brush and submodel tables
+#define BSPP_SELFTEST_BOXBRUSHES  0x04    // box brush table
+#define BSPP_SELFTEST_VIS         0x08    // visibility data
+#define BSPP_SELFTEST_DISP        0x10    // the engine's displacements
+#define BSPP_SELFTEST_PROPS       0x20    // engine interfaces of the static prop natives (surfaceprops: BSP_SurfacePropsReady)
+#define BSPP_SELFTEST_LUMPS       0x40    // the BSP file's lumps
+
+/**
+ * Which parts of BSP-Peek were found in the engine and look sane.
+ * A clear bit on a loaded map means a signature or offset broke, not that the map has no such data.
+ * A gamedata offset missing for the static prop natives is logged at load.
+ *
+ * @return    BSPP_SELFTEST_* bits.
+ */
 native int BSP_SelfTest();
 
-// Engine build / patch version from the game dir's steam.inf: "ServerVersion=N PatchVersion=X ProductName=Y" into buf,
-// returning its length; serverVersion N (0 if unreadable).
-// steam.inf bumps every update, so diff it against known-good build (with BSP_SelfTest) when a signature breaks.
+/**
+ * The game's version, from steam.inf. It changes with every update,
+ * so when a signature breaks compare it with the last version that worked.
+ *
+ * @param buf              Filled with "ServerVersion=N PatchVersion=X ProductName=Y".
+ * @param maxlen           Size of buf.
+ * @param serverVersion    ServerVersion alone, 0 if unreadable.
+ * @return                 Length of the string.
+ */
 native int BSP_EngineBuild(char[] buf, int maxlen, int &serverVersion = 0);
-
-// Conventions:
-// - Given an invalid index, or without the data it reads: a bool native returns false, its float and bool outputs 0 and false,
-//   its int outputs -1 (bitmasks 0); an int native returns -1 for an index, count or enum, 0 for a bitmask (contents, flags);
-//   a float native 0.0 (BSP_StaticPropScale 1.0). Heights and distances say otherwise where they do. Table counts are 0 without data.
-//   Traces return -1 when unavailable, 0 for no hit, and then fill their outputs as for a miss (fraction 1.0, endpos the end).
-// - Searches return -1 for "nothing found", and their maxDist <= 0 means no limit.
-// - Natives filling an array copy up to its given size and return how many values there are, which can be more.
-// - Natives filling a string copy up to maxlen - 1 bytes (cut on a UTF-8 boundary) and return the string's whole length,
-//   which can be more: maxlen 0 returns only the length. Given an invalid index they write "" and return 0.
-// - A negative buffer or array size is a native error, as is a non-finite position, coordinate, height or box.
-
-// Returned for "no height" (BSP_DispHeightAt and its kin, BSP_WaterSurfaceZAt).
-#define BSPP_NO_HEIGHT -1.0e30
 
 #include <bsppeek/data>
 #include <bsppeek/seam>
@@ -65,6 +99,7 @@ native int BSP_EngineBuild(char[] buf, int maxlen, int &serverVersion = 0);
 #include <bsppeek/lumps>
 #include <bsppeek/props>
 
+/** Whether the extension is loaded. */
 stock bool BSPPeek_Available()
 {
     return LibraryExists("bsppeek");

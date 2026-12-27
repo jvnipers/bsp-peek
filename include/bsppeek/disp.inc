@@ -6,69 +6,108 @@
 #endif
 #define _bsppeek_disp_included
 
-// Displacement surfaces: engine collision trees, BSP file fallback.
+// Displacements.
+// dispIdx is the index in the engine's collision tree array, which is also the index in the BSP file.
 
-// Displacements
-// Primary path: reads the CDispCollTree array from engine memory (canonical post-stitching verts).
-// Fallback: meshes built from the BSP file's lumps (DISPINFO/DISP_VERTS/FACES) on first use.
-// Unified queries use the engine reader when BSP_DispReady(), else fall back to disk automatically.
-// dispIdx is a displacement's engine tree index, which is also its disk index.
+// ---------------------------------------------------------------------------
+// Queries
+// From the engine's collision trees when BSP_DispReady(), else from meshes built from the BSP file.
+// ---------------------------------------------------------------------------
 
-// - Unified queries (engine-first, disk fallback) -
-
-// Highest world-space Z at (x, y) across all displacements that contain the XY query point,
-// that displacement in dispIdx and its triangle's plane normal, out of the surface (down on a ceiling displacement).
-// Returns BSPP_NO_HEIGHT (dispIdx -1, a zero normal) if none.
+/**
+ * Highest displacement surface at x, y.
+ *
+ * @param x          World x.
+ * @param y          World y.
+ * @param dispIdx    The displacement, -1 if none.
+ * @param normal     Normal of its triangle, out of the surface (down on a ceiling). Zero if none.
+ * @return           World z, BSPP_NO_HEIGHT if none.
+ */
 native float BSP_DispHeightAt(float x, float y, int &dispIdx = 0, float normal[3] = NULL_VECTOR);
 
-// True if a displacement triangle contains (x, y).
-stock bool   BSP_IsOnDisp(float x, float y)
+/** Whether any displacement covers x, y. */
+stock bool BSP_IsOnDisp(float x, float y)
 {
     return BSP_DispHeightAt(x, y) != BSPP_NO_HEIGHT;
 }
 
-// Every distinct Z at (x,y) (not just the highest). Useful for stacked disps (e.g., underground shell + ground surface).
-native int   BSP_DispHeightAtMulti(float x, float y, float[] heights, int maxHeights);
+/**
+ * Every distinct displacement height at x, y, for stacked displacements.
+ *
+ * @param x             World x.
+ * @param y             World y.
+ * @param heights       Filled with world z values.
+ * @param maxHeights    Size of heights.
+ * @return              Number of heights.
+ */
+native int BSP_DispHeightAtMulti(float x, float y, float[] heights, int maxHeights);
 
-// Nearest displacement triangle to pos within maxDist (<= 0: no limit), as BSP_RtStaticPropNearestTri for props.
-// Returns the distance (-1.0 if none), and fills its displacement (-1 if none), the tri's plane normal and 3 world-space verts.
-// Reveals the true collision-mesh orientation at a seam (the hull-contact normal is coarse). Works on near-vertical disp walls.
+/**
+ * Displacement triangle nearest to a point. Works on near-vertical walls too.
+ * Gives the collision mesh's real orientation at a seam, where a hull trace's normal is coarse.
+ * For props: BSP_RtStaticPropNearestTri.
+ *
+ * @param pos        Point to search from.
+ * @param maxDist    Search radius, no limit if <= 0.
+ * @param dispIdx    The triangle's displacement, -1 if none.
+ * @param normal     The triangle's plane normal.
+ * @param v0         First vertex, world space.
+ * @param v1         Second vertex.
+ * @param v2         Third vertex.
+ * @return           Distance to the triangle, -1.0 if none.
+ */
 native float BSP_DispNearestTri(const float pos[3], float maxDist = 0.0, int &dispIdx = 0, float normal[3] = NULL_VECTOR,
                                 float v0[3] = NULL_VECTOR, float v1[3] = NULL_VECTOR, float v2[3] = NULL_VECTOR);
 
-// - Engine accessors (no fallback, check BSP_DispReady first) -
+// ---------------------------------------------------------------------------
+// Engine data (CDispCollTree)
+// No fallback to the file: check BSP_DispReady() first.
+// ---------------------------------------------------------------------------
 
-// True once engine globals have been resolved AND tree count > 0.
-native bool  BSP_DispReady();
+/** Whether the engine's displacement trees were found and the map has any. */
+native bool BSP_DispReady();
 
-// Number of CDispCollTree entries (canonical engine count).
-native int   BSP_DispCount();
+/** Number of displacements. */
+native int BSP_DispCount();
 
-// Engine AABB for disp tree[dispIdx].
-native bool  BSP_DispBounds(int dispIdx, float mins[3], float maxs[3]);
+/** Bounds of a displacement. */
+native bool BSP_DispBounds(int dispIdx, float mins[3], float maxs[3]);
 
-// m_nPower from engine tree[dispIdx].
-native int   BSP_DispPower(int dispIdx);
+/** Power of a displacement (m_nPower). */
+native int BSP_DispPower(int dispIdx);
 
-// m_nContents from engine tree[dispIdx] (CONTENTS_* flags).
-native int   BSP_DispContents(int dispIdx);
+/** Contents flags of a displacement. */
+native int BSP_DispContents(int dispIdx);
 
-// Physics surfaceprop indices of engine tree[dispIdx]: $surfaceprop..$surfaceprop4.
-// alphaProp = $surfacepropalpha: garbage unless the material sets it.
-native bool  BSP_DispSurfaceProps(int dispIdx, int props[4], int &alphaProp = 0);
+/**
+ * Surfaceprop indices of a displacement's material (see BSP_SurfacePropData).
+ *
+ * @param dispIdx      Displacement index.
+ * @param props        $surfaceprop to $surfaceprop4.
+ * @param alphaProp    $surfacepropalpha. Garbage unless the material sets it.
+ * @return             False if the index is invalid.
+ */
+native bool BSP_DispSurfaceProps(int dispIdx, int props[4], int &alphaProp = 0);
 
-// Vertex/triangle counts from engine tree[dispIdx].
-native int   BSP_DispVertCount(int dispIdx);
-native int   BSP_DispTriCount(int dispIdx);
+/** Number of vertices of a displacement. */
+native int BSP_DispVertCount(int dispIdx);
 
-// One vertex position from engine tree's m_aVerts buffer.
-native bool  BSP_DispVert(int dispIdx, int vertIdx, float pos[3]);
-// One collision triangle's 3 world-space vertices, triIdx in [0, BSP_DispTriCount(dispIdx)) (as BSP_RtStaticPropTri for props).
-native bool  BSP_DispTri(int dispIdx, int triIdx, float v0[3], float v1[3], float v2[3]);
+/** Number of collision triangles of a displacement. */
+native int BSP_DispTriCount(int dispIdx);
 
-// - Disk-only explicit access -
-// Disk-parsed disp data, separate from engine reader.
-// Unparsed entries keep their slot (BSP_DispDiskBounds returns false).
+/** World position of a vertex, vertIdx in [0, BSP_DispVertCount(dispIdx)). */
+native bool BSP_DispVert(int dispIdx, int vertIdx, float pos[3]);
 
-native int   BSP_DispDiskCount();
-native bool  BSP_DispDiskBounds(int dispIdx, float mins[3], float maxs[3]);
+/** World-space vertices of a collision triangle, triIdx in [0, BSP_DispTriCount(dispIdx)). */
+native bool BSP_DispTri(int dispIdx, int triIdx, float v0[3], float v1[3], float v2[3]);
+
+// ---------------------------------------------------------------------------
+// File data
+// The meshes built from the BSP file, whether or not the engine's are available.
+// ---------------------------------------------------------------------------
+
+/** Number of displacements in the BSP file, those that couldn't be parsed included. */
+native int BSP_DispDiskCount();
+
+/** Bounds of a displacement from the BSP file. False too if it couldn't be parsed. */
+native bool BSP_DispDiskBounds(int dispIdx, float mins[3], float maxs[3]);
