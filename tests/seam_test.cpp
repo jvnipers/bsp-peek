@@ -234,10 +234,13 @@ namespace
 			fs::last_write_time(path, fs::file_time_type::clock::now() - std::chrono::hours(hours));
 			return path;
 		};
+		std::string current = fs::directory_iterator(mapDir)->path().filename().string().substr(0, 18);
 		fs::path stale = file("00000000_00000000_00000000_00000000.bin", 24 * 40), used = file("00000000_00000001_00000000_00000000.bin", 24);
+		// This version's never go stale.
+		fs::path kept = file((current + "00000000_00000000.bin").c_str(), 24 * 400);
 		fs::path crashed = file("a.bin.0.tmp", 2), writing = file("b.bin.0.tmp", 0), foreign = file("readme.txt", 24 * 40);
 		CHECK(BSPOverlay::Step(10.0f) == 0 && Kinds() == want && g_tests < all);
-		CHECK(!fs::exists(stale) && fs::exists(used) && !fs::exists(crashed) && fs::exists(writing) && fs::exists(foreign));
+		CHECK(!fs::exists(stale) && fs::exists(used) && fs::exists(kept) && !fs::exists(crashed) && fs::exists(writing) && fs::exists(foreign));
 
 		NextMap(dir);
 		CHECK(BSPOverlay::Start(kValues, 16.0f, nullptr, true) == 1 && Kinds() == want && g_tests == 0);
@@ -272,7 +275,7 @@ namespace
 	}
 } // namespace
 
-void Seams(const char *gamedata, const char *self)
+void Seams(const char *gamedata)
 {
 	GameConfig gc(gamedata);
 	char err[256];
@@ -300,7 +303,6 @@ void Seams(const char *gamedata, const char *self)
 	gc.addresses["g_BSPData"] = map.bsp.data();
 	CHECK(BSPData::Init(&gc, err, sizeof(err)) && BSPData::Ready());
 	Edges(Build(16.0f));
-	BSPOverlay::OnLoad(self);
 	Overlay();
 	BSPData::Clear();
 }

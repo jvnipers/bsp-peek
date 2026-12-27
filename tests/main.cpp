@@ -480,7 +480,7 @@ int main(int argc, char **argv)
 	EngineData(gamedata);
 	EngineDisplacement(gamedata);
 	WriteMap({});
-	Seams(gamedata, argv[0]);
+	Seams(gamedata);
 	std::printf("%d failed\n", g_failed);
 	return g_failed ? 1 : 0;
 }

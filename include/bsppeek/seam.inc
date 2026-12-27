@@ -120,9 +120,9 @@ native int BSP_WallEdgePoints(float spacing, int first, float[] points, int maxP
 // A pass runs in BSP_OverlayStep calls, and while the game server hibernates (the engine's flag) in the engine's Think,
 // which runs once per frame, hibernating too.
 // Passes run only for the values a plugin starts or queues. All plugins share one started pass.
-// Passes stay for the map and are saved, when finished or at map end, under data/bsppeek/overlay/<map>, per BSP-Peek build, spacing, values
+// Passes stay for the map and are saved, when finished or at map end, under data/bsppeek/overlay/<map>, per version of the tests, spacing, values
 // and edge points:
-// a finished one's save deletes the map's files of other BSP versions, BSP-Peek builds and edge points unused for 30 days (a load marks a file used:
+// a finished one's save deletes the map's files of other BSP versions, test versions and edge points unused for 30 days (a load marks a file used:
 // servers on other builds can share the folder), and crashed saves' temporary files after an hour.
 // BSP_OverlayStart and BSP_OverlayQueue raise a native error unless the values are finite, the tick interval is above 0, maxspeed isn't negative,
 // (6062 + maxspeed) * tick interval is at most 512 units and the spacing at least 1, as do BSP_SeamCatch,

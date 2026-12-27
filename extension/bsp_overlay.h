@@ -7,8 +7,8 @@
 
 // The seam tests at every BSPSeam::WallEdgePoints point, for a set of movement values:
 // in steps from the natives, and from Work while the game server hibernates (no game frame runs then).
-// Passes are saved per map, extension build, spacing, values and edge points, when finished or at map end;
-// a finished one's save drops the map's files of other BSP versions, builds and edge points that went unused for 30 days.
+// Passes are saved per map, kVersion, spacing, values and edge points, when finished or at map end;
+// a finished one's save drops the map's files of other BSP versions, kVersions and edge points that went unused for 30 days.
 namespace BSPOverlay
 {
 	enum
@@ -38,7 +38,6 @@ namespace BSPOverlay
 	// The active pass, then the queued values, until the deadline or nothing is left. Run while the server hibernates.
 	void Work(std::chrono::steady_clock::time_point until);
 
-	void OnLoad(const char *extensionPath);
 	// The map and the cache folder. The cache key is read from the map's BSP on the first save or load.
 	void OnMapStart(const char *mapname, const char *cacheDir);
 	// Saves unfinished passes. Before BSPLumps::Clear: the cache key needs the lumps.

@@ -28,7 +28,8 @@ namespace BSPOverlay
 	namespace
 	{
 		constexpr float kSlide = 16.0f; // half a hull: how far a point is tested toward its neighbour at a side wall
-		constexpr uint32_t kFormat = 2;
+		// Raise it when the files' layout or the kinds found at a point change (seam tests, traces, collision): older files aren't loaded.
+		constexpr uint32_t kVersion = 2;
 		constexpr int kAllKinds = KIND_PIXELSURF | KIND_HEADSEAM | KIND_TEXTUREBUG | KIND_PIXELWALK | KIND_PIXELWALK_EXACT | KIND_PIXELSURF_WALK_IN;
 
 		using BSPSeam::EdgePoint;
@@ -227,7 +228,7 @@ namespace BSPOverlay
 		bool g_mapReady = false;
 		// g_map: the name in file names (no slashes).
 		std::string g_mapName, g_map, g_cacheDir;
-		uint32_t g_bspKey = 0, g_buildKey = 0;
+		uint32_t g_bspKey = 0;
 		// The map's key, worked out on the first save or load: it reads the BSP file, which a map no plugin tests needn't.
 		bool g_keyTried = false, g_cacheOk = false;
 		// Each warning once per process: they'd repeat every map.
@@ -428,17 +429,17 @@ namespace BSPOverlay
 
 		bool CacheOk();
 
-		// <cacheDir>/<map>/: one file per BSP version, extension build, pass and point set.
+		// <cacheDir>/<map>/: one file per BSP version, kVersion, pass and point set.
 		std::string MapDir()
 		{
 			return g_cacheDir + "/" + g_map;
 		}
 
-		// <BSP key>_<build key>_: the start of every current file's name in MapDir.
+		// <BSP key>_<kVersion>_: the start of every current file's name in MapDir.
 		std::string CurrentPrefix()
 		{
 			char prefix[32];
-			std::snprintf(prefix, sizeof(prefix), "%08x_%08x_", g_bspKey, g_buildKey);
+			std::snprintf(prefix, sizeof(prefix), "%08x_%08x_", g_bspKey, kVersion);
 			return prefix;
 		}
 
@@ -451,7 +452,6 @@ namespace BSPOverlay
 		std::string PassPrefix(const Pass &p)
 		{
 			Crc key;
-			key.Add(&kFormat, sizeof(kFormat));
 			key.Add(&p.spacing, sizeof(p.spacing));
 			std::array<float, 5> values = FileValues(p.values);
 			key.Add(values.data(), sizeof(values));
@@ -472,7 +472,7 @@ namespace BSPOverlay
 			return MapDir() + "/" + FileName(p);
 		}
 
-		// Unused for this long, another BSP version's, extension build's or point set's file is stale.
+		// Unused for this long, another BSP version's, kVersion's or point set's file is stale.
 		// Servers on other builds can share the folder: a load marks a file used.
 		constexpr auto kStaleAfter = std::chrono::hours(24 * 30);
 
@@ -515,16 +515,15 @@ namespace BSPOverlay
 			}
 		}
 
-		// "BSPO", format, BSP key, build key, spacing, values, point count, points' CRC; a kind per point follows it.
+		// "BSPO", kVersion, BSP key, spacing, values, point count, points' CRC; a kind per point follows it.
 		std::string Header(const Pass &p)
 		{
 			std::string h("BSPO", 4);
 			auto put = [&h](const void *v, size_t n) { h.append(static_cast<const char *>(v), n); };
 			std::array<float, 5> values = FileValues(p.values);
 			uint32_t count = (uint32_t)p.points->Count(), crc = p.points->Crc();
-			put(&kFormat, 4);
+			put(&kVersion, 4);
 			put(&g_bspKey, 4);
-			put(&g_buildKey, 4);
 			put(&p.spacing, 4);
 			put(values.data(), sizeof(values));
 			put(&count, 4);
@@ -695,26 +694,6 @@ namespace BSPOverlay
 			return false;
 		}
 
-		bool FileCrc(const char *path, uint32_t &out)
-		{
-			FILE *f = std::fopen(path, "rb");
-			if (!f)
-			{
-				return false;
-			}
-			Crc crc;
-			std::vector<char> buf(1 << 16);
-			size_t n;
-			while ((n = std::fread(buf.data(), 1, buf.size(), f)) > 0)
-			{
-				crc.Add(buf.data(), n);
-			}
-			bool read = !std::ferror(f);
-			std::fclose(f);
-			out = crc.Value();
-			return read;
-		}
-
 		// The lump directory, the size and the entity lump: a recompile moves lumps, an entity edit changes the entity lump.
 		bool BspKey(uint32_t &out)
 		{
@@ -739,11 +718,11 @@ namespace BSPOverlay
 			{
 				g_keyTried = true;
 				const char *loaded = BSPLumps::LoadedMap();
-				g_cacheOk = g_buildKey != 0 && loaded && g_mapName == loaded && BspKey(g_bspKey);
+				g_cacheOk = loaded && g_mapName == loaded && BspKey(g_bspKey);
 				if (!g_cacheOk && !g_warnedKey)
 				{
 					g_warnedKey = true;
-					SMHost::LogError("Seam overlay passes of %s not saved: its BSP lumps didn't load, or no extension build key", g_mapName.c_str());
+					SMHost::LogError("Seam overlay passes of %s not saved: its BSP lumps didn't load", g_mapName.c_str());
 				}
 			}
 			return g_cacheOk;
@@ -845,14 +824,6 @@ namespace BSPOverlay
 			}
 		}
 		g_queue.push_back({values, spacing});
-	}
-
-	void OnLoad(const char *extensionPath)
-	{
-		if (!FileCrc(extensionPath, g_buildKey))
-		{
-			g_buildKey = 0;
-		}
 	}
 
 	void Work(std::chrono::steady_clock::time_point until)

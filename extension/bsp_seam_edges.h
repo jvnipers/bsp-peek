@@ -69,7 +69,7 @@ namespace BSPSeam
 		BSPUtil::Crc m_crc;
 	};
 
-	// Edges of world brushes, static brush entities, displacements and props (bsppeek/seam.inc has which).
+	// Edges of world brushes, static brush entities, displacements and props (docs/seams-in-depth.md has which).
 	// The first call per map and spacing starts a build that EdgeBuildStep runs in steps (a spacing asked for during another's build waits its turn);
 	// until it's done, nullptr. The points stay, at that address, until ClearEdges.
 	const EdgePoints *WallEdgePoints(float spacing);

@@ -141,7 +141,6 @@ struct FakeMap
 	FakeMap(const GameConfig &gc, const std::vector<Box> &all);
 };
 
-// self: a file for the build key.
-void Seams(const char *gamedata, const char *self);
+void Seams(const char *gamedata);
 
 #endif

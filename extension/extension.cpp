@@ -129,9 +129,6 @@ bool BSPPeek::SDK_OnLoad(char *error, size_t maxlen, bool late)
 	sharesys->AddNatives(myself, g_SeamNatives);
 	sharesys->RegisterLibrary(myself, "bsppeek");
 
-	char self[PLATFORM_MAX_PATH];
-	smutils->BuildPath(Path_SM, self, sizeof(self), "extensions/%s", myself->GetFilename());
-	BSPOverlay::OnLoad(self);
 	SH_ADD_HOOK(IServerGameDLL, LevelInit, gamedll, SH_STATIC(OnLevelInit), false);
 	SH_ADD_HOOK(IServerGameDLL, Think, gamedll, SH_STATIC(OnThink), false);
 	// A late load misses SourceMod's OnCoreMapStart for the running map.
