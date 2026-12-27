@@ -1,22 +1,12 @@
-// The wall edges on a fake engine trace, and overlay passes with the seam tests faked.
-#include "bsp_brush_geom.h"
+// The wall edges on the fake engine, and overlay passes with the seam tests faked.
 #include "bsp_data.h"
 #include "bsp_overlay.h"
 #include "bsp_seam.h"
 #include "bsp_seam_edges.h"
 #include "bsp_util.h"
-#include "engine_ifaces.h"
 #include "fakes.h"
-#include "sm_host.h"
-
-#include "bspflags.h"
-#include "const.h"
-#include "mathlib/mathlib.h"
-#include "engine/IEngineTrace.h"
-#include "gametrace.h"
 
 #include <chrono>
-#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <thread>
@@ -26,176 +16,6 @@ namespace fs = std::filesystem;
 
 namespace
 {
-	struct Box
-	{
-		float mn[3], mx[3];
-	};
-
-	// Every other box a box brush, the rest with six sides, in one leaf.
-	struct FakeMap
-	{
-		std::vector<uint8_t> bsp = std::vector<uint8_t>(1024);
-		Bytes planes, sides, brushes, boxes, nodes, leafs, leafBrushes, models;
-
-		FakeMap(const GameConfig &gc, const std::vector<Box> &all)
-		{
-			for (const Box &b : all)
-			{
-				for (int i = 0; i < 6; ++i)
-				{
-					float n[3] = {};
-					n[i % 3] = i < 3 ? 1.0f : -1.0f;
-					planes.Put<float>({n[0], n[1], n[2], i < 3 ? b.mx[i] : -b.mn[i - 3]}).Put<int32_t>({i % 3});
-				}
-			}
-			for (size_t i = 0; i < all.size(); ++i)
-			{
-				const Box &b = all[i];
-				leafBrushes.Put<uint16_t>({(uint16_t)i});
-				if (i % 2)
-				{
-					brushes.Put<int32_t>({CONTENTS_SOLID}).Put<uint16_t>({0xFFFF, (uint16_t)(boxes.data.size() / 48)});
-					boxes.Put<float>({b.mn[0], b.mn[1], b.mn[2], 0, b.mx[0], b.mx[1], b.mx[2], 0}).Pad(48 * (boxes.data.size() / 48 + 1));
-					continue;
-				}
-				brushes.Put<int32_t>({CONTENTS_SOLID}).Put<uint16_t>({6, (uint16_t)(sides.data.size() / 8)});
-				for (size_t p = i * 6; p < i * 6 + 6; ++p)
-				{
-					sides.Put<const char *>({&planes.data[p * 20]}).Put<uint32_t>({0});
-				}
-			}
-			nodes.Put<const char *>({&planes.data[0]}).Put<int32_t>({-1, -1});
-			leafs.Put<int32_t>({0, 0}).Put<uint16_t>({0, (uint16_t)all.size(), 0, 0});
-			models.Put<float>({-4096, -4096, -4096, 4096, 4096, 4096, 0, 0, 0}).Pad(56);
-			auto table = [&](const char *count, const char *ptr, size_t n, std::string &data)
-			{
-				int num = (int)n;
-				const char *at = &data[0];
-				std::memcpy(&bsp[gc.Off(count)], &num, 4);
-				std::memcpy(&bsp[gc.Off(ptr)], &at, 4);
-			};
-			table("off_numplanes", "off_map_planes", all.size() * 6, planes.data);
-			table("off_numbrushsides", "off_map_brushsides", sides.data.size() / 8, sides.data);
-			table("off_numbrushes", "off_map_brushes", all.size(), brushes.data);
-			table("off_numboxbrushes", "off_map_boxbrushes", boxes.data.size() / 48, boxes.data);
-			table("off_numnodes", "off_map_nodes", 1, nodes.data);
-			table("off_numleafs", "off_map_leafs", 1, leafs.data);
-			table("off_numleafbrushes", "off_map_leafbrushes", all.size(), leafBrushes.data);
-			table("off_numcmodels", "off_map_cmodels", 1, models.data);
-			const char *root = &nodes.data[0];
-			std::memcpy(&bsp[gc.Off("off_map_rootnode")], &root, 4);
-		}
-	};
-
-	class FakeTrace : public IEngineTrace
-	{
-	public:
-		int GetPointContents(const Vector &p, int mask, IHandleEntity **) override
-		{
-			return BSPGeom::PointContentsBrushes(p.Base()) & mask;
-		}
-
-		void TraceRay(const Ray_t &ray, unsigned int, ITraceFilter *, trace_t *tr) override
-		{
-			std::memset(static_cast<void *>(tr), 0, sizeof(*tr));
-			tr->fraction = 1.0f;
-			const Vector end = ray.m_Start + ray.m_Delta, mins = -ray.m_Extents;
-			for (int b = 0; b < BSPData::BrushCount(); ++b)
-			{
-				float fraction, normal[3];
-				bool startSolid;
-				if (BSPGeom::BrushClipBox(b, ray.m_Start.Base(), end.Base(), mins.Base(), ray.m_Extents.Base(), fraction, normal, startSolid) != 1)
-				{
-					continue;
-				}
-				tr->startsolid |= startSolid;
-				if (!startSolid && fraction < tr->fraction)
-				{
-					tr->fraction = fraction;
-					tr->plane.normal.Init(normal[0], normal[1], normal[2]);
-				}
-			}
-			tr->endpos = ray.m_Start + ray.m_StartOffset + ray.m_Delta * tr->fraction;
-		}
-
-		void EnumerateEntities(const Vector &, const Vector &, IEntityEnumerator *) override {}
-
-		int GetPointContents_WorldOnly(const Vector &, int) override
-		{
-			return 0;
-		}
-
-		int GetPointContents_Collideable(ICollideable *, const Vector &) override
-		{
-			return 0;
-		}
-
-		void ClipRayToEntity(const Ray_t &, unsigned int, IHandleEntity *, trace_t *) override {}
-
-		void ClipRayToCollideable(const Ray_t &, unsigned int, ICollideable *, trace_t *) override {}
-
-		void SetupLeafAndEntityListRay(const Ray_t &, ITraceListData *) override {}
-
-		void SetupLeafAndEntityListBox(const Vector &, const Vector &, ITraceListData *) override {}
-
-		void TraceRayAgainstLeafAndEntityList(const Ray_t &, ITraceListData *, unsigned int, ITraceFilter *, trace_t *) override {}
-
-		void SweepCollideable(ICollideable *, const Vector &, const Vector &, const QAngle &, unsigned int, ITraceFilter *, trace_t *) override {}
-
-		void EnumerateEntities(const Ray_t &, bool, IEntityEnumerator *) override {}
-
-		ICollideable *GetCollideable(IHandleEntity *) override
-		{
-			return nullptr;
-		}
-
-		int GetStatByIndex(int, bool) override
-		{
-			return 0;
-		}
-
-		void GetBrushesInAABB(const Vector &, const Vector &, CBrushQuery *, int, int) override {}
-
-		CPhysCollide *GetCollidableFromDisplacementsInAABB(const Vector &, const Vector &) override
-		{
-			return nullptr;
-		}
-
-		int GetNumDisplacements() override
-		{
-			return 0;
-		}
-
-		void GetDisplacementMesh(int, virtualmeshlist_t *) override {}
-
-		int GetBrushInfo(int, int *, BrushSideInfo_t *, int) override
-		{
-			return 0;
-		}
-
-		bool PointOutsideWorld(const Vector &) override
-		{
-			return false;
-		}
-
-		int GetLeafContainingPoint(const Vector &) override
-		{
-			return 0;
-		}
-
-		ITraceListData *AllocTraceListData() override
-		{
-			return nullptr;
-		}
-
-		void FreeTraceListData(ITraceListData *) override {}
-
-		int GetSetDebugTraceCounter(int, DebugTraceCounterBehavior_t) override
-		{
-			return 0;
-		}
-	} g_trace;
-
 	int g_tests = 0;
 	float g_first[3];
 	std::function<void()> g_onSideWall;
@@ -208,62 +28,6 @@ namespace
 		}
 	}
 } // namespace
-
-namespace EngineIfaces
-{
-	IVModelInfo *ModelInfo()
-	{
-		return nullptr;
-	}
-
-	IPhysicsCollision *PhysCollision()
-	{
-		return nullptr;
-	}
-
-	IEngineTrace *EngineTrace()
-	{
-		return &g_trace;
-	}
-
-	IStaticPropMgrServer *StaticPropMgr()
-	{
-		return nullptr;
-	}
-
-	const model_t *FindOrLoadModel(const char *)
-	{
-		return nullptr;
-	}
-
-	float CollisionScale(ICollideable *)
-	{
-		return 1.0f;
-	}
-
-	bool IsStaticProp(IHandleEntity *)
-	{
-		return false;
-	}
-
-	int BrushModelIndex(const model_t *)
-	{
-		return -1;
-	}
-} // namespace EngineIfaces
-
-namespace SMHost
-{
-	int32_t EntityRef(IHandleEntity *)
-	{
-		return -1;
-	}
-
-	ICollideable *RefCollideable(int32_t)
-	{
-		return nullptr;
-	}
-} // namespace SMHost
 
 namespace BSPSeam
 {
@@ -438,10 +202,14 @@ namespace
 		{
 			if (++sideWalls == 2)
 			{
-				std::this_thread::sleep_for(std::chrono::milliseconds(600));
+				// Past the step's end.
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
 			}
 		};
-		CHECK(BSPOverlay::Step(0.5f) > 0 && sideWalls == 2);
+		while (sideWalls < 2 && BSPOverlay::Step(1e-4f) > 0)
+		{
+		}
+		CHECK(sideWalls == 2);
 		g_onSideWall = nullptr;
 		std::vector<int> cut = Kinds();
 		int at40 = -1, at56 = -1;
@@ -482,6 +250,13 @@ namespace
 		NextMap(dir);
 		CHECK(BSPOverlay::Start(queued, 16.0f, nullptr, true) == 1 && Kinds() == want);
 
+		// A done one started over, then left for other values, is finished again.
+		BSPOverlay::Queue(queued, 16.0f);
+		BSPOverlay::Work(BSPUtil::Deadline(10.0));
+		CHECK(BSPOverlay::Start(queued, 16.0f, nullptr, false) == 0 && BSPOverlay::Start(kValues, 16.0f, nullptr, true) == 1);
+		BSPOverlay::Work(BSPUtil::Deadline(10.0));
+		CHECK(BSPOverlay::Start(queued, 16.0f, nullptr, true) == 1 && Kinds() == want);
+
 		// Cut files aren't loaded.
 		for (const fs::directory_entry &e : fs::directory_iterator(mapDir))
 		{
@@ -500,13 +275,29 @@ namespace
 void Seams(const char *gamedata, const char *self)
 {
 	GameConfig gc(gamedata);
+	char err[256];
+	{
+		// Two tops meeting at y 10.03, their ends either side of a corner bucket's boundary: the top goes on.
+		FakeMap split(gc, {{{0, -128, 0}, {64, 10.03124f, 64}}, {{0, 10.03125f, 0}, {64, 128, 64}}, {{0, -128, 64}, {64, 128, 128}}});
+		gc.addresses["g_BSPData"] = split.bsp.data();
+		CHECK(BSPData::Init(&gc, err, sizeof(err)) && BSPData::Ready());
+		const EdgePoints &pts = Build(16.0f);
+		int ends = 0;
+		for (int i = 0; i < pts.Count(); ++i)
+		{
+			ends += (pts.At(i).Bits() & BSPSeam::EDGE_END) != 0;
+			CHECK(!(pts.At(i).Bits() & BSPSeam::EDGE_END) || std::fabs(pts.At(i).pos[1]) == 128.0f);
+		}
+		CHECK(ends == 8);
+		BSPSeam::ClearEdges();
+		BSPData::Clear();
+	}
 	FakeMap map(gc, {{{-1024, -1024, -16}, {1024, 1024, 0}},
 					 {{0, -128, 0}, {64, 128, 64}},
 					 {{0, -128, 64}, {64, 128, 128}},
 					 {{512, -64, 0}, {576, 64, 64}},
 					 {{512.5f, -63.5f, 64}, {575.5f, 63.5f, 128}}});
-	gc.bsp = map.bsp.data();
-	char err[256];
+	gc.addresses["g_BSPData"] = map.bsp.data();
 	CHECK(BSPData::Init(&gc, err, sizeof(err)) && BSPData::Ready());
 	Edges(Build(16.0f));
 	BSPOverlay::OnLoad(self);

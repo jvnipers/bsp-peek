@@ -8,12 +8,10 @@
 #include "collide.h"
 #include "fakes.h"
 #include "selftest.h"
-#include "sm_host.h"
 
 #include <algorithm>
 #include <climits>
 #include <cmath>
-#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -21,46 +19,6 @@
 #include <random>
 #include <string>
 #include <vector>
-
-namespace
-{
-	int g_logged = 0;
-	std::string g_lastLog;
-
-	const char kMapFile[] = "bsppeek_test.bsp";
-} // namespace
-
-void WriteMap(const std::map<int, MapLump> &lumps, size_t cut)
-{
-	std::string head("VBSP", 4), body;
-	auto put = [&head](int v) { head.append(reinterpret_cast<const char *>(&v), 4); };
-	put(21);
-	for (int id = 0; id < BSPFile::kNumLumps; ++id)
-	{
-		auto it = lumps.find(id);
-		MapLump l = it != lumps.end() ? it->second : MapLump();
-		int at = BSPFile::kHeaderSize + (int)body.size();
-		if (id == BSPFile::LUMP_GAME_LUMP && l.data.size() >= 20)
-		{
-			// Its directory holds absolute offsets.
-			int data = at + 20;
-			std::memcpy(&l.data[12], &data, 4);
-		}
-		for (int v : {at, (int)l.data.size(), l.version, l.uncompressed})
-		{
-			put(v);
-		}
-		body += l.data;
-	}
-	put(7);
-	std::string file = (head + body).substr(0, cut);
-	FILE *f = std::fopen(kMapFile, "wb");
-	std::fwrite(file.data(), 1, file.size(), f);
-	std::fclose(f);
-	BSPLumps::Clear();
-	BSPDisp::Clear();
-	g_logged = 0;
-}
 
 namespace
 {
@@ -101,6 +59,8 @@ namespace
 			  && BSPLumps::FindEntityByKeyValue("classname", "func_brush", 2) == -1);
 		CHECK(BSPLumps::TriggerPushVelocity(2, v) && Near(v[0], 0.0f) && Near(v[1], 100.0f) && !BSPLumps::TriggerPushVelocity(1, v));
 		CHECK(BSPLumps::EntityTargetOrigin(2, v) && v[2] == 6.0f);
+		WriteMap({{BSPFile::LUMP_ENTITIES, {"// a { comment\n{\n\"classname\" \"worldspawn\"\n}\n// {\n{\n\"classname\" \"light\"\n}\n// end"}}});
+		CHECK(BSPLumps::EntityCount() == 2 && Value(1, "classname") == "light");
 	}
 
 	// An entity spawns with the last of a repeated key.
@@ -356,7 +316,7 @@ namespace
 		table("off_numvisibility", "off_map_visibility", (int)vis.data.size(), vis.data);
 		put(&bsp[gc.Off("off_map_rootnode")], &nodes.data[0]);
 		std::strcpy(reinterpret_cast<char *>(&bsp[gc.Off("off_map_pathname")]), "maps/test.bsp");
-		gc.bsp = bsp.data();
+		gc.addresses["g_BSPData"] = bsp.data();
 
 		char err[256];
 		g_logged = 0;
@@ -399,6 +359,10 @@ namespace
 		const BSPUtil::Vec3 tri[3] = {{w[0], w[1], w[2]}, {w[3], w[4], w[5]}, {w[6], w[7], w[8]}};
 		CHECK(Near(BSPUtil::TriNormal(tri[0], tri[1], tri[2]).y, -1.0f) && Near(w[1], 0.0f));
 		CHECK(BSPGeom::BrushSideWinding(1, 0, w) == -1);
+		// Side 4 without its plane.
+		put(reinterpret_cast<uint8_t *>(&sides.data[4 * 8]), (const char *)nullptr);
+		CHECK(BSPGeom::BrushSideWinding(0, 4, w) == -1);
+		put(reinterpret_cast<uint8_t *>(&sides.data[4 * 8]), (const char *)&planes.data[5 * 20]);
 		std::vector<BSPGeom::Face> faces;
 		BSPGeom::BrushFaces(0, faces);
 		CHECK(faces.size() == 5);
@@ -436,8 +400,9 @@ namespace
 		std::string rootKey = gc.keys["off_map_cmodels"];
 		gc.keys.erase("off_map_cmodels");
 		gc.keys["off_numdisplist"] = "x";
+		gc.keys["off_numareas"] = "99999999999";
 		CHECK(BSPData::Init(&gc, err, sizeof(err)) && g_logged == 1 && g_lastLog.find("off_map_cmodels") != std::string::npos
-			  && g_lastLog.find("off_numdisplist") != std::string::npos);
+			  && g_lastLog.find("off_numdisplist") != std::string::npos && g_lastLog.find("off_numareas") != std::string::npos);
 		CHECK(BSPData::ModelBrushes(0).empty() && BSPData::BrushBounds(0, mn, mx));
 		CHECK(BSPData::SelfTest() == (BRUSHES | BOXBRUSHES | VIS));
 		gc.keys["off_map_cmodels"] = rootKey;
@@ -445,31 +410,62 @@ namespace
 		CHECK(!BSPData::Init(&gc, err, sizeof(err)) && std::strstr(err, "cplane_dist") && BSPData::SelfTest() == 0);
 		BSPData::Clear();
 	}
+
+	// One tree of the engine's, a 4 x 4 grid of 16u cells at z 8.
+	void EngineDisplacement(const char *gamedata)
+	{
+		GameConfig gc(gamedata);
+		Bytes verts, tris;
+		for (int i = 0; i < 25; ++i)
+		{
+			verts.Put<float>({(i / 5) * 16.0f, (i % 5) * 16.0f, 8.0f});
+		}
+		for (int i = 0; i < 16; ++i)
+		{
+			int v = i / 4 * 5 + i % 4;
+			for (int half = 0; half < 2; ++half)
+			{
+				// The bits over the vertex index are flags.
+				const int c[3] = {v, half ? v + 6 : v + 5, half ? v + 1 : v + 6};
+				tris.Put<uint16_t>({(uint16_t)(c[0] | 0x200), (uint16_t)c[1], (uint16_t)c[2], 0}).Put<float>({0, 0, 1, 8});
+			}
+		}
+		std::vector<uint8_t> tree((size_t)gc.Off("dispcoll_tree_sizeof"));
+		auto put = [&](const char *key, auto value) { std::memcpy(&tree[gc.Off(key)], &value, sizeof(value)); };
+		const float mn[3] = {0, 0, 8}, mx[3] = {64, 64, 8};
+		std::memcpy(&tree[gc.Off("dispcoll_tree_mins")], mn, 12);
+		std::memcpy(&tree[gc.Off("dispcoll_tree_maxs")], mx, 12);
+		put("dispcoll_tree_power", 2);
+		put("dispcoll_tree_contents", 1);
+		put("dispcoll_tree_verts_ptr", &verts.data[0]);
+		put("dispcoll_tree_verts_cnt", 25);
+		put("dispcoll_tree_tris_ptr", &tris.data[0]);
+		put("dispcoll_tree_tris_cnt", 32);
+		int count = 1;
+		uint8_t *base = tree.data();
+		gc.addresses["g_DispCollTreeCount"] = &count;
+		gc.addresses["g_pDispCollTrees"] = &base;
+		char err[256];
+		CHECK(!BSPDisp::EngineReady() && BSPDisp::Init(&gc, err, sizeof(err)) && BSPDisp::EngineReady() && BSPDisp::EngineResolved());
+		CHECK(BSPDisp::EnginePower(0) == 2 && BSPDisp::EngineContents(0) == 1 && BSPDisp::EngineTriCount(0) == 32 && BSPDisp::EnginePower(1) == -1);
+		int idx;
+		float normal[3], v0[3], v1[3], v2[3];
+		CHECK(BSPDisp::HeightAt(20, 50, idx, normal) == 8.0f && idx == 0 && normal[2] == 1.0f
+			  && BSPDisp::HeightAt(65, 50, idx, normal) == BSPUtil::kNoHit);
+		const float over[3] = {20, 50, 18};
+		CHECK(BSPDisp::NearestTri(over, 64, idx, normal, v0, v1, v2) == 10.0f && idx == 0);
+		CHECK(BSPDisp::EngineTri(0, 1, v0, v1, v2) && v1[0] == 16.0f && v1[1] == 16.0f && !BSPDisp::EngineTri(0, 32, v0, v1, v2));
+		std::vector<float> out;
+		std::vector<int> corners;
+		CHECK(BSPDisp::EngineTriangles(0, out, &corners) && out.size() == 32 * 12 && corners[0] == 0 && corners[1] == 5);
+		put("dispcoll_tree_power", 9);
+		CHECK(BSPDisp::EnginePower(0) == -1 && BSPDisp::EngineContents(0) == 0 && BSPDisp::HeightAt(20, 50, idx, normal) == BSPUtil::kNoHit);
+		count = 0;
+		CHECK(!BSPDisp::EngineReady() && BSPDisp::EngineResolved());
+		gc.addresses.clear();
+		CHECK(!BSPDisp::Init(&gc, err, sizeof(err)) && !BSPDisp::EngineResolved());
+	}
 } // namespace
-
-namespace SMHost
-{
-	const char *CurrentMap()
-	{
-		return "test";
-	}
-
-	void BspPath(const char *, char *buf, size_t maxlen)
-	{
-		std::snprintf(buf, maxlen, "%s", kMapFile);
-	}
-
-	void LogError(const char *fmt, ...)
-	{
-		char msg[1024];
-		va_list ap;
-		va_start(ap, fmt);
-		std::vsnprintf(msg, sizeof(msg), fmt, ap);
-		va_end(ap);
-		g_lastLog = msg;
-		++g_logged;
-	}
-} // namespace SMHost
 
 // Argument: gamedata/bsppeek.games.txt.
 int main(int argc, char **argv)
@@ -482,6 +478,7 @@ int main(int argc, char **argv)
 	Displacements();
 	const char *gamedata = argc > 1 ? argv[1] : "";
 	EngineData(gamedata);
+	EngineDisplacement(gamedata);
 	WriteMap({});
 	Seams(gamedata, argv[0]);
 	std::printf("%d failed\n", g_failed);

@@ -1,7 +1,6 @@
 // bsppeek_test - minimal consumer plugin exercising every bsppeek.ext native.
 //
-// Build: copy include/bsppeek.inc and include/bsppeek/ into your sourcemod/scripting/include, then:
-//        spcomp bsppeek_test.sp
+// Build: make plugin (build/bsppeek_test.smx)
 //
 // Usage (in-game / server console):
 //   sm_bsp            - run the whole suite at your aim/origin (all but sm_bsp_seams)
@@ -93,12 +92,6 @@ public void OnPluginStart()
     RegAdminCmd("sm_bsp_ents", Cmd_Ents, ADMFLAG_ROOT);
     RegAdminCmd("sm_bsp_surf", Cmd_Surf, ADMFLAG_ROOT);
     RegAdminCmd("sm_bsp_seams", Cmd_Seams, ADMFLAG_ROOT);
-}
-
-public void OnMapStart()
-{
-    if (BSPPeek_Available())
-        BSP_RebuildCache();
 }
 
 public Action Cmd_All(int client, int args)
@@ -529,6 +522,17 @@ void Section_Disp()
     }
 }
 
+// A standing hull's sweep down through origin.
+void HullOver(const float origin[3], float start[3], float end[3], float mins[3], float maxs[3])
+{
+    start = origin;
+    start[2] += 128.0;
+    end = origin;
+    end[2] -= 128.0;
+    mins = view_as<float>({ -16.0, -16.0, 0.0 });
+    maxs = view_as<float>({ 16.0, 16.0, 72.0 });
+}
+
 void Section_Props()
 {
     Hdr("STATIC PROPS");
@@ -555,6 +559,11 @@ void Section_Props()
           fmin, fmax, BSP_StaticPropForcedFadeScale(0), BSP_StaticPropFlagsEx(0), lo[0], lo[1], lo[2]);
         int leaves[32];
         P("Prop[0] leaves     : %d  scale=%.2f", BSP_StaticPropLeaves(0, leaves, sizeof leaves), BSP_StaticPropScale(0));
+
+        float st[3], en[3], hmin[3], hmax[3], frac, ep[3], hn[3];
+        bool  ss;
+        HullOver(o, st, en, hmin, hmax);
+        P("StaticPropTraceHull: %d", BSP_StaticPropTraceHull(0, st, en, hmin, hmax, frac, ep, hn, ss));
     }
 
     // Runtime props
@@ -578,16 +587,9 @@ void Section_Props()
                 P("Prop[0] tri0       : (%.1f %.1f %.1f)", a[0], a[1], a[2]);
         }
 
-        // Hull sweep against this prop's model
         float st[3], en[3], hmin[3], hmax[3], frac, ep[3], hn[3];
         bool  ss;
-        st = ro;
-        st[2] += 128.0;
-        en = ro;
-        en[2] -= 128.0;
-        hmin = view_as<float>({ -16.0, -16.0, 0.0 });
-        hmax = view_as<float>({ 16.0, 16.0, 72.0 });
-        P("StaticPropTraceHull: %d", BSP_StaticPropTraceHull(0, st, en, hmin, hmax, frac, ep, hn, ss));
+        HullOver(ro, st, en, hmin, hmax);
         P("RtStaticPropTraceHull: %d", BSP_RtStaticPropTraceHull(st, en, hmin, hmax, ro[2], frac, ep, hn, ss));
     }
 
@@ -787,7 +789,7 @@ void Section_Seams()
     BSP_OverlayQueue(values, 32.0);
     int nearest = BSP_OverlayNearest(at), left = BSP_OverlayStep(0.05), kinds[64];
     int points2 = BSP_OverlayKinds(0, kinds, sizeof kinds), tested;
-    for (int i = 0; i < shown; i++)
+    for (int i = 0; i < shown && i < points2; i++)
         if (kinds[i] != -1) tested++;
     P("Overlay pass       : start=%d, %d left, %d after a step, %d points, %d of the first %d tested", started, nearest, left, points2, tested, shown);
 }

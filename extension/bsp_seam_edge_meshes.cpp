@@ -351,6 +351,7 @@ namespace BSPSeam
 				Ray_t ray;
 				CGameTrace tr;
 				ray.Init(q + n * (2.0f * s), q - n * (2.0f * s));
+				BSPTrace::ClearTrace(tr);
 				m_et->ClipRayToCollideable(ray, MASK_PLAYERSOLID, c, &tr);
 				// This face: not another one of the prop in front of it.
 				bool onFace = std::fabs(n.Dot(tr.endpos - Vector(a[0], a[1], a[2]))) < 0.1f;

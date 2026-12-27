@@ -282,9 +282,35 @@ namespace BSPSeam
 
 	namespace
 	{
-		std::array<int, 3> EndKey(const float q[2], float z)
+		std::array<int, 3> EndKey(const float q[2], float z, float off = 0.0f)
 		{
-			return {(int)std::lround(q[0] * 16.0f), (int)std::lround(q[1] * 16.0f), (int)std::lround(z * 16.0f)};
+			return {(int)std::lround((q[0] + off) * 16.0f), (int)std::lround((q[1] + off) * 16.0f), (int)std::lround((z + off) * 16.0f)};
+		}
+
+		template<typename Map>
+		void FindKey(const Map &map, const typename Map::key_type &key, std::vector<int> &found)
+		{
+			auto it = map.find(key);
+			if (it != map.end())
+			{
+				found.insert(found.end(), it->second.begin(), it->second.end());
+			}
+		}
+
+		// Under every key from lo to hi.
+		void FindKeys(const std::map<std::array<int, 3>, std::vector<int>> &map, const std::array<int, 3> &lo, const std::array<int, 3> &hi,
+					  std::vector<int> &found)
+		{
+			for (int x = lo[0]; x <= hi[0]; ++x)
+			{
+				for (int y = lo[1]; y <= hi[1]; ++y)
+				{
+					for (int z = lo[2]; z <= hi[2]; ++z)
+					{
+						FindKey(map, {x, y, z}, found);
+					}
+				}
+			}
 		}
 	} // namespace
 
@@ -310,12 +336,11 @@ namespace BSPSeam
 		int ends = 3;
 		for (int end = 0; end < 2 && e.Is(EK_TOP); ++end)
 		{
-			auto at = m_topEnds.find(EndKey(end ? e.c : e.a, e.z));
-			if (at == m_topEnds.end())
-			{
-				continue;
-			}
-			for (int j : at->second)
+			// A corner on a bucket boundary splits on vertex noise.
+			const float *corner = end ? e.c : e.a;
+			std::vector<int> there;
+			FindKeys(m_topEnds, EndKey(corner, e.z, -0.01f), EndKey(corner, e.z, 0.01f), there);
+			for (int j : there)
 			{
 				const WallEdge &t = m_edges[j];
 				if (j == i || t.fn[0] * e.fn[0] + t.fn[1] * e.fn[1] <= 0.999f)
@@ -340,14 +365,6 @@ namespace BSPSeam
 	std::vector<int> EdgeBuilder::FacesAt(const WallEdge &e) const
 	{
 		std::vector<int> found;
-		auto add = [&found](const auto &map, const auto &key)
-		{
-			auto it = map.find(key);
-			if (it != map.end())
-			{
-				found.insert(found.end(), it->second.begin(), it->second.end());
-			}
-		};
 		if (e.shrunk)
 		{
 			// 0.49 to 1.01u above it: on a leaning plane, under the keys of that whole stretch.
@@ -356,21 +373,11 @@ namespace BSPSeam
 			// One bucket either side: a distance on a bucket boundary splits on vertex noise.
 			for (int d = (std::min)(d0, d1) - 1; d <= (std::max)(d0, d1) + 1; ++d)
 			{
-				add(m_onPlane, std::make_tuple(std::get<0>(lo), std::get<1>(lo), d));
+				FindKey(m_onPlane, std::make_tuple(std::get<0>(lo), std::get<1>(lo), d), found);
 			}
 			return found;
 		}
-		auto k0 = NearKey(e.z - 0.01f, e.fn[0] - 0.002f, e.fn[1] - 0.002f), k1 = NearKey(e.z + 0.01f, e.fn[0] + 0.002f, e.fn[1] + 0.002f);
-		for (int z = k0[0]; z <= k1[0]; ++z)
-		{
-			for (int x = k0[1]; x <= k1[1]; ++x)
-			{
-				for (int y = k0[2]; y <= k1[2]; ++y)
-				{
-					add(m_nearBy, std::array<int, 3> {z, x, y});
-				}
-			}
-		}
+		FindKeys(m_nearBy, NearKey(e.z - 0.01f, e.fn[0] - 0.002f, e.fn[1] - 0.002f), NearKey(e.z + 0.01f, e.fn[0] + 0.002f, e.fn[1] + 0.002f), found);
 		return found;
 	}
 

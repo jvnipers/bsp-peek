@@ -41,13 +41,15 @@ static bool FlatUnit(IPluginContext *pCtx, cell_t addr, const char *what, float 
 	return true;
 }
 
+// The trailing surfFix argument, which a plugin built against the 2.0 include doesn't pass.
+static bool SurfFixArg(const cell_t *params, int param)
+{
+	return params[0] >= param && params[param] != 0;
+}
+
 // The values array, spacing and surfFix param of an overlay pass: native errors unless valid.
 static bool PassArgs(IPluginContext *pCtx, const cell_t *params, int surfFixParam, BSPSeam::MoveValues &values, float &spacing)
 {
-	if (!ArgCount(pCtx, params, surfFixParam))
-	{
-		return false;
-	}
 	spacing = sp_ctof(params[2]);
 	if (!(spacing >= 1.0f))
 	{
@@ -55,7 +57,7 @@ static bool PassArgs(IPluginContext *pCtx, const cell_t *params, int surfFixPara
 		return false;
 	}
 	cell_t *v = Phys(pCtx, params[1]);
-	values = {sp_ctof(v[0]), sp_ctof(v[1]), sp_ctof(v[2]), sp_ctof(v[3]), params[surfFixParam] != 0};
+	values = {sp_ctof(v[0]), sp_ctof(v[1]), sp_ctof(v[2]), sp_ctof(v[3]), SurfFixArg(params, surfFixParam)};
 	return ValidValues(pCtx, values);
 }
 
@@ -72,11 +74,7 @@ static void FloatsToCells(IPluginContext *pCtx, cell_t addr, const float (&v)[N]
 static cell_t SeamCatch(IPluginContext *pCtx, const cell_t *params, bool head)
 {
 	float wall[3], normal[3], speed[2], start[6], seamZ;
-	if (!ArgCount(pCtx, params, 10))
-	{
-		return 0;
-	}
-	const BSPSeam::MoveValues values = {sp_ctof(params[4]), sp_ctof(params[5]), sp_ctof(params[6]), sp_ctof(params[7]), params[10] != 0};
+	const BSPSeam::MoveValues values = {sp_ctof(params[4]), sp_ctof(params[5]), sp_ctof(params[6]), sp_ctof(params[7]), SurfFixArg(params, 10)};
 	if (!ValidValues(pCtx, values))
 	{
 		return 0;
@@ -299,8 +297,11 @@ static cell_t N_SeamOrder(IPluginContext *pCtx, const cell_t *params)
 	}
 	int brushes = BSPData::BrushCount();
 	const collide::Bsp *bsp = brushes > 0 ? BSPData::CollideBsp() : nullptr;
+	collide::SeamOrderRanges ranges;
 	if (!bsp)
 	{
+		FloatsToCells(pCtx, params[10], ranges.lowerFirst);
+		FloatsToCells(pCtx, params[11], ranges.upperFirst);
 		return -1;
 	}
 	if (lower >= brushes || upper >= brushes)
@@ -309,7 +310,7 @@ static cell_t N_SeamOrder(IPluginContext *pCtx, const cell_t *params)
 	}
 	std::vector<collide::SeamOrderCell> cells;
 	collide::SeamOrders(*bsp, q, cells);
-	const collide::SeamOrderRanges ranges = collide::RangesOf(cells);
+	ranges = collide::RangesOf(cells);
 	FloatsToCells(pCtx, params[10], ranges.lowerFirst);
 	FloatsToCells(pCtx, params[11], ranges.upperFirst);
 	return ranges.orders;

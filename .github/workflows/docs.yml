@@ -9,6 +9,7 @@ on:
       - "extension/**"
       - "include/**"
       - "tools/doccheck.py"
+      - "Makefile"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
@@ -17,6 +18,7 @@ on:
       - "extension/**"
       - "include/**"
       - "tools/doccheck.py"
+      - "Makefile"
       - ".github/workflows/docs.yml"
 
 jobs:

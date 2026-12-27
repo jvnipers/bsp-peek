@@ -99,7 +99,7 @@ bool BSPPeek::SDK_OnLoad(char *error, size_t maxlen, bool late)
 	err[0] = '\0';
 	if (!BSPDisp::Init(gameconf, err, sizeof(err)))
 	{
-		SMHost::LogError("Engine displacement reader disabled: %s", err);
+		SMHost::LogError("Engine displacement reader disabled, wall edges and overlay passes leave displacements out: %s", err);
 	}
 	if (g_factoryErr[0])
 	{

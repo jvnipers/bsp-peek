@@ -8,8 +8,22 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <map>
 #include <string>
+#include <vector>
+
+class IPhysicsSurfaceProps;
+
+// A method of a fake no test calls.
+#define UNUSED(ret, ...) \
+	ret __VA_ARGS__ override \
+	{ \
+		std::abort(); \
+	}
+
+// The fake engine's.
+extern IPhysicsSurfaceProps *g_surfaceProps;
 
 struct Bytes
 {
@@ -38,6 +52,13 @@ struct MapLump
 	int version = 0, uncompressed = 0;
 };
 
+// What SMHost::LogError got.
+extern int g_logged;
+extern std::string g_lastLog;
+
+// The fake engine's rays starting this high meet nothing.
+extern float g_nothingFrom;
+
 // The map SMHost names.
 void WriteMap(const std::map<int, MapLump> &lumps, size_t cut = SIZE_MAX);
 
@@ -46,7 +67,7 @@ class GameConfig : public SourceMod::IGameConfig
 {
 public:
 	std::map<std::string, std::string> keys;
-	void *bsp = nullptr;
+	std::map<std::string, void *> addresses;
 
 	explicit GameConfig(const char *file)
 	{
@@ -98,11 +119,26 @@ public:
 		return false;
 	}
 
-	bool GetAddress(const char *, void **addr) override
+	bool GetAddress(const char *key, void **addr) override
 	{
-		*addr = bsp;
-		return bsp != nullptr;
+		auto it = addresses.find(key);
+		*addr = it != addresses.end() ? it->second : nullptr;
+		return *addr != nullptr;
 	}
+};
+
+struct Box
+{
+	float mn[3], mx[3];
+};
+
+// Every other box a box brush, the rest with six sides, in one leaf.
+struct FakeMap
+{
+	std::vector<uint8_t> bsp = std::vector<uint8_t>(1024);
+	Bytes planes, sides, brushes, boxes, nodes, leafs, leafBrushes, models;
+
+	FakeMap(const GameConfig &gc, const std::vector<Box> &all);
 };
 
 // self: a file for the build key.

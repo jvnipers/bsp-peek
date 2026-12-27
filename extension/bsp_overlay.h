@@ -7,8 +7,8 @@
 
 // The seam tests at every BSPSeam::WallEdgePoints point, for a set of movement values:
 // in steps from the natives, and from Work while the game server hibernates (no game frame runs then).
-// Passes are saved per map, extension build, spacing and values, when finished or at map end;
-// a finished one's save drops the map's files of other BSP versions and builds that went unused for 30 days.
+// Passes are saved per map, extension build, spacing, values and edge points, when finished or at map end;
+// a finished one's save drops the map's files of other BSP versions, builds and edge points that went unused for 30 days.
 namespace BSPOverlay
 {
 	enum

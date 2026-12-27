@@ -25,7 +25,6 @@ def SetArchFlags(compiler):
 
 class ExtensionConfig(object):
     def __init__(self):
-        self.extensions = []
         self.sm_root = None
         self.all_targets = []
         self.target_archs = set()

@@ -47,7 +47,7 @@ namespace BSPData
 		std::vector<int> g_brushToBoxIdx;
 		// cboxbrush_t index -> owning cbrush index (-1 if none).
 		std::vector<int> g_boxToBrushIdx;
-		int g_boxBrushAuthBuiltFor = -1; // box count these were built for
+		int g_boxBrushMapsBuiltFor = -1; // box count these were built for
 
 		// Rebuilt per map.
 		std::vector<collide::Plane> g_collidePlanes;
@@ -69,7 +69,7 @@ namespace BSPData
 		g_modelBrushes.clear();
 		g_brushToBoxIdx.clear();
 		g_boxToBrushIdx.clear();
-		g_boxBrushAuthBuiltFor = -1;
+		g_boxBrushMapsBuiltFor = -1;
 		g_collideBuilt = false;
 		g_collideFailed = false;
 	}
@@ -80,10 +80,10 @@ namespace BSPData
 		// A box-optimized cbrush is marked numsides == 0xFFFF and its firstbrushside field is repurposed as the cboxbrush_t index
 		// (NOT a brushside index), that is the cbrush -> box link.
 		// cboxbrush_t has no link back, so the box -> cbrush map is inverted here.
-		void EnsureBoxBrushAuthSet()
+		void EnsureBoxBrushMaps()
 		{
 			int nbox = BoxBrushCount();
-			if (g_boxBrushAuthBuiltFor == nbox)
+			if (g_boxBrushMapsBuiltFor == nbox)
 			{
 				return;
 			}
@@ -99,7 +99,7 @@ namespace BSPData
 					g_boxToBrushIdx[boxIdx] = i;
 				}
 			}
-			g_boxBrushAuthBuiltFor = nbox;
+			g_boxBrushMapsBuiltFor = nbox;
 		}
 	} // namespace
 
@@ -109,7 +109,7 @@ namespace BSPData
 		{
 			return -1;
 		}
-		EnsureBoxBrushAuthSet();
+		EnsureBoxBrushMaps();
 		if (brushIdx >= (int)g_brushToBoxIdx.size())
 		{
 			return -1;
@@ -128,7 +128,7 @@ namespace BSPData
 		{
 			return -1;
 		}
-		EnsureBoxBrushAuthSet();
+		EnsureBoxBrushMaps();
 		if (idx >= (int)g_boxToBrushIdx.size())
 		{
 			return -1;

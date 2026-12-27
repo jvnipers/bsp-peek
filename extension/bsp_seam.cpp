@@ -39,8 +39,9 @@ namespace BSPSeam
 		const float kTbPushes[] = {1e-6f, 3e-6f, 1e-5f, 3e-5f, 1e-4f, 2e-4f, 4e-4f};
 		const float kTbOverLow[] = {1.05f, 1.3f, 2.0f, 4.0f};
 
-		// The axis of an axial wall normal (box brushes are axial), -1 for another. A plugin's normal is taken within 0.001;
-		// an engine plane's normal of an axial face is exact (the tests on hits compare with 1.0).
+		// The axis of an axial wall normal (box brushes are axial), -1 for another.
+		// A plugin's normal is taken within 0.001, and so is the face it leads to.
+		// FaceGaps wants exactly 1.0: an engine plane's normal of an axial face is.
 		int AxisOf(const float normal[3])
 		{
 			return std::fabs(normal[0]) > 0.999f ? 0 : (std::fabs(normal[1]) > 0.999f ? 1 : -1);
@@ -836,9 +837,6 @@ namespace BSPSeam
 		return creep ? creep : (exact ? exact | CATCH_EXACT : 0);
 	}
 
-	// Clear of the end's corner.
-	constexpr float kEndSlide = kHullHalf + 1.0f;
-
 	int PixelwalkEnd(const float endPos[3], const float normal[3], const float along[2], float edgeZ, float outInfo[4])
 	{
 		outInfo[0] = outInfo[1] = outInfo[2] = outInfo[3] = 0.0f;
@@ -852,6 +850,8 @@ namespace BSPSeam
 		{
 			return 0;
 		}
+		// Clear of the end's corner.
+		constexpr float kEndSlide = kHullHalf + 1.0f;
 		float sign = normal[axis] > 0.0f ? 1.0f : -1.0f, z = edgeZ + collide::DIST_EPSILON;
 		HullTests ht {mt};
 		int flags = 0;

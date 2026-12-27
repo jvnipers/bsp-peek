@@ -96,6 +96,7 @@ namespace BSPSeam
 			Ray_t ray;
 			CGameTrace tr;
 			ray.Init(mid + fn * 2.0f, mid - fn * 2.0f, -half, half);
+			BSPTrace::ClearTrace(tr);
 			et->ClipRayToEntity(ray, MASK_PLAYERSOLID, ent, &tr);
 			if (tr.fraction < 1.0f && !tr.startsolid)
 			{
@@ -112,6 +113,7 @@ namespace BSPSeam
 			Vector q = mid - fn * 0.75f;
 			float sign = e.Is(EK_TOP) ? 1.0f : -1.0f;
 			ray.Init(Vector(q.x, q.y, e.z + sign), Vector(q.x, q.y, e.z - sign), -half, half);
+			BSPTrace::ClearTrace(tr);
 			et->ClipRayToEntity(ray, MASK_PLAYERSOLID, ent, &tr);
 			if (tr.fraction < 1.0f && !tr.startsolid)
 			{

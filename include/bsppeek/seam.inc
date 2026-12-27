@@ -89,7 +89,8 @@ native int BSP_PixelwalkEnd(const float endPos[3], const float wallNorm[3], cons
 //   which has the seam;
 // - vphysics brush entities collide 0.5u inside some faces: their edges are where movement meets them; a top edge moved down carries the seam
 //   (bits TOP | CONTINUES when a face flush with it goes on above), a bottom edge moved up gets no CONTINUES;
-// - displacements: top edges with a face flush above, unless a world brush's bottom edge is on the same plane there;
+// - displacements (from the engine's reader only: none while BSPP_SELFTEST_DISP is clear):
+//   top edges with a face flush above, unless a world brush's bottom edge is on the same plane there;
 //   rows inside a wall (ROW), within 0.3 of level, as bottom edges (the triangles above and below meet there), a row's end
 //   facing along it (a hull meets the sheet edge-on); the sheet's bottom border as a bottom edge;
 //   wall edges also facing back where a hull fits behind; and 2u of a wall the sheet meets, at each row and bottom border reaching it (ROW);

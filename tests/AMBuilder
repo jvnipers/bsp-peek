@@ -3,9 +3,9 @@ import os
 
 ext = os.path.join(builder.sourcePath, "extension")
 
-# Linux only: the SDK has no tier0.dll.
-project = builder.ProgramProject("bsppeek_test")
-project.sources += ["main.cpp", "seam_test.cpp"] + [
+# All but bsppeek_collide_test on Linux only: the SDK has no tier0.dll.
+# bsppeek_test fakes the seam tests its overlay passes run, bsppeek_catch_test runs the real ones.
+engineFakes = ["fakes.cpp"] + [
     os.path.join(ext, name)
     for name in (
         "bsp_brush_geom.cpp",
@@ -15,14 +15,53 @@ project.sources += ["main.cpp", "seam_test.cpp"] + [
         "bsp_disp.cpp",
         "bsp_lump_props.cpp",
         "bsp_lumps.cpp",
+        "bsp_trace.cpp",
+        "collide.cpp",
+    )
+]
+project = builder.ProgramProject("bsppeek_test")
+project.sources += ["main.cpp", "seam_test.cpp"] + engineFakes
+project.sources += [
+    os.path.join(ext, name)
+    for name in (
         "bsp_overlay.cpp",
         "bsp_props.cpp",
         "bsp_seam_edge_brushes.cpp",
         "bsp_seam_edge_meshes.cpp",
         "bsp_seam_edges.cpp",
-        "bsp_trace.cpp",
-        "collide.cpp",
     )
+]
+catches = builder.ProgramProject("bsppeek_catch_test")
+catches.sources += ["catch_test.cpp"] + engineFakes
+catches.sources += [
+    os.path.join(ext, name)
+    for name in (
+        "bsp_seam.cpp",
+        "bsp_seam_brushes.cpp",
+        "bsp_seam_heights.cpp",
+        "bsp_seam_move.cpp",
+    )
+]
+natives = builder.ProgramProject("bsppeek_native_test")
+natives.sources += ["native_test.cpp"] + engineFakes
+natives.sources += [
+    os.path.join(ext, name)
+    for name in (
+        "bsp_overlay.cpp",
+        "bsp_props.cpp",
+        "bsp_seam.cpp",
+        "bsp_seam_brushes.cpp",
+        "bsp_seam_edge_brushes.cpp",
+        "bsp_seam_edge_meshes.cpp",
+        "bsp_seam_edges.cpp",
+        "bsp_seam_heights.cpp",
+        "bsp_seam_move.cpp",
+        "bsp_surfprops.cpp",
+    )
+]
+natives.sources += [
+    os.path.join(ext, "natives", name + ".cpp")
+    for name in ("core", "data", "disp", "lumps", "props", "seam")
 ]
 port = builder.ProgramProject("bsppeek_collide_test")
 port.sources += ["collide_test.cpp", os.path.join(ext, "collide.cpp")]
@@ -32,17 +71,24 @@ for cxx in builder.targets:
     binary.compiler.cxxincludes += [ext]
     if cxx.target.platform != "linux":
         continue
-    binary = Extension.HL2Config(builder, project, "bsppeek_test", cxx)
-    binary.compiler.cxxincludes += [ext]
     sdklib = os.path.join(Extension.hl2sdk_root, "lib", "linux")
-    binary.compiler.linkflags += [
-        os.path.join(sdklib, "tier1_i486.a"),
-        os.path.join(sdklib, "mathlib_i486.a"),
-        "-L" + sdklib,
-        "-ltier0",
-        # libtier0.so names pthread_yield, which newer glibc dropped.
-        "-Wl,--allow-shlib-undefined",
-    ]
-    builder.Add(project)
+    for program, name in (
+        (project, "bsppeek_test"),
+        (catches, "bsppeek_catch_test"),
+        (natives, "bsppeek_native_test"),
+    ):
+        binary = Extension.HL2Config(builder, program, name, cxx)
+        binary.compiler.cxxincludes += [ext]
+        binary.compiler.linkflags += [
+            os.path.join(sdklib, "tier1_i486.a"),
+            os.path.join(sdklib, "mathlib_i486.a"),
+            # tier1's convars, which only an unoptimized build pulls in.
+            os.path.join(sdklib, "interfaces_i486.a"),
+            "-L" + sdklib,
+            "-ltier0",
+            # libtier0.so names pthread_yield, which newer glibc dropped.
+            "-Wl,--allow-shlib-undefined",
+        ]
+        builder.Add(program)
 
 builder.Add(port)

@@ -9,6 +9,7 @@ cd "$dir"
 	--enable-optimize --enable-tests "$@"
 ambuild
 tests/bsppeek_collide_test/*-x86/bsppeek_collide_test
-if [ -d tests/bsppeek_test ]; then
-	LD_LIBRARY_PATH="$root/hl2sdk-csgo/lib/linux" tests/bsppeek_test/linux-x86/bsppeek_test "$root/gamedata/bsppeek.games.txt"
-fi
+[ "$(uname -s)" = Linux ] || exit 0
+for name in bsppeek_test bsppeek_catch_test bsppeek_native_test; do
+	LD_LIBRARY_PATH="$root/hl2sdk-csgo/lib/linux" tests/$name/linux-x86/$name "$root/gamedata/bsppeek.games.txt"
+done

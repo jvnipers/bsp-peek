@@ -176,7 +176,7 @@ namespace BSPGeom
 		float n[3], d;
 		if (!BSPData::BrushSidePlane(brushIdx, sideIdx, n, d))
 		{
-			return 0;
+			return -1;
 		}
 
 		// Seed a huge quad on the side's plane, oriented by an axis least parallel to the normal,

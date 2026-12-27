@@ -4,6 +4,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 
 namespace SMHost
 {
@@ -16,6 +17,38 @@ namespace SMHost
 	void BspPath(const char *mapname, char *buf, size_t maxlen)
 	{
 		smutils->BuildPath(Path_Game, buf, maxlen, "maps/%s.bsp", mapname);
+	}
+
+	int EngineBuild(char *buf, int maxlen, int &serverVersion)
+	{
+		char path[PLATFORM_MAX_PATH];
+		smutils->BuildPath(Path_Game, path, sizeof(path), "steam.inf");
+		serverVersion = 0;
+		char patch[64] = {0}, product[64] = {0};
+		FILE *f = std::fopen(path, "rb");
+		if (f)
+		{
+			char line[256];
+			while (std::fgets(line, sizeof(line), f))
+			{
+				int v;
+				if (std::sscanf(line, "ServerVersion=%d", &v) == 1)
+				{
+					serverVersion = v;
+				}
+				else if (!std::strncmp(line, "PatchVersion=", 13))
+				{
+					std::sscanf(line + 13, "%63[^\r\n]", patch);
+				}
+				else if (!std::strncmp(line, "ProductName=", 12))
+				{
+					std::sscanf(line + 12, "%63[^\r\n]", product);
+				}
+			}
+			std::fclose(f);
+		}
+		return std::snprintf(buf, maxlen, "ServerVersion=%d PatchVersion=%s ProductName=%s", serverVersion, patch[0] ? patch : "?",
+							 product[0] ? product : "?");
 	}
 
 	void LogError(const char *fmt, ...)

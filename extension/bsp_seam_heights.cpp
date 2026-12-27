@@ -134,12 +134,13 @@ namespace BSPSeam
 				return WallSample {tr.fraction < 1.0f, tr.m_pEnt, tr.surface.name, tr.endpos.x * normal[0] + tr.endpos.y * normal[1]};
 			};
 			WallSample last = probe(zMin);
-			for (float z = zMin + 1.0f; z <= zMax; z += 1.0f)
+			for (float from = zMin, z; from < zMax; from = z)
 			{
+				z = (std::min)(from + 1.0f, zMax);
 				WallSample now = probe(z);
 				if (!(last == now))
 				{
-					float lo = z - 1.0f, hi = z;
+					float lo = from, hi = z;
 					// Down to neighbouring floats: the scan tests the height as found.
 					for (int i = 0; i < 40; ++i)
 					{

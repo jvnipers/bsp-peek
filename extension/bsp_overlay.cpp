@@ -222,7 +222,6 @@ namespace BSPOverlay
 		{
 			MoveValues values;
 			float spacing;
-			bool done; // on this map: loaded or finished
 		};
 
 		bool g_mapReady = false;
@@ -664,12 +663,8 @@ namespace BSPOverlay
 				}
 				return true;
 			}
-			for (QueueEntry &q : g_queue)
+			for (const QueueEntry &q : g_queue)
 			{
-				if (q.done)
-				{
-					continue;
-				}
 				const Points *pts = BSPSeam::WallEdgePoints(q.spacing);
 				if (!pts)
 				{
@@ -677,7 +672,6 @@ namespace BSPOverlay
 				}
 				if (!pts->Count())
 				{
-					q.done = true;
 					continue;
 				}
 				Pass *p = FindPass(q.values, q.spacing);
@@ -689,14 +683,12 @@ namespace BSPOverlay
 				}
 				if (p->Done())
 				{
-					q.done = true;
 					continue;
 				}
 				RunSome(*p);
 				if (p->Done())
 				{
 					Save(*p);
-					q.done = true;
 				}
 				return true;
 			}
@@ -852,7 +844,7 @@ namespace BSPOverlay
 				return;
 			}
 		}
-		g_queue.push_back({values, spacing, false});
+		g_queue.push_back({values, spacing});
 	}
 
 	void OnLoad(const char *extensionPath)

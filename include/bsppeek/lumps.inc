@@ -26,12 +26,12 @@ native bool  BSP_HasLighting();
 native int   BSP_EntityLump(char[] buf, int maxlen);
 // Number of parsed entity blocks.
 native int   BSP_EntityCount();
-// "classname" key of entity entIdx. Returns its length.
+// "classname" key of entity entIdx, the first if it repeats (as the engine reads it). Returns its length.
 native int   BSP_EntityClassname(int entIdx, char[] buf, int maxlen);
 // Parsed "origin" key. false if missing.
 native bool  BSP_EntityOrigin(int entIdx, float origin[3]);
 // Value of key (case-insensitive) on entity entIdx. Returns its length, 0 if missing.
-// Keys can repeat (outputs): nth picks among them in file order. The natives that read a key themselves take the last, as the engine does.
+// Keys can repeat (outputs): nth picks among them in file order. The natives that read another key themselves take the last, as the engine does.
 native int   BSP_EntityKeyValue(int entIdx, const char[] key, char[] buf, int maxlen, int nth = 0);
 // Brush-model index of entity entIdx: if its "model" key is "*N", returns N (usable as the modelIdx of BSP_CModel*).
 // Ties a moving brush ent (func_door, func_brush, triggers) to its collision submodel.

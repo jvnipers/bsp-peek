@@ -2,6 +2,6 @@
 set -e
 
 git config --global --add safe.directory /app
-cd build
+mkdir -p output && cd output
 python3 ../configure.py --enable-optimize --targets=x86
 ambuild

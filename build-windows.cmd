@@ -18,6 +18,7 @@ call "%VSDIR%\VC\Auxiliary\Build\vcvars32.bat" >nul || exit /b 1
 cd /d "%~dp0"
 if not exist build mkdir build
 cd build
+if not defined PYTHON set "PYTHON=python"
 rem Every time, as the docker build does: a build folder from an older configure.py can't be reparsed.
-python ..\configure.py --enable-optimize --targets=x86 || exit /b 1
+"%PYTHON%" ..\configure.py --enable-optimize --targets=x86 || exit /b 1
 ambuild || exit /b 1

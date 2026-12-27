@@ -49,6 +49,10 @@ static cell_t N_EntityOrigin(IPluginContext *pCtx, const cell_t *params)
 
 static cell_t N_EntityKeyValue(IPluginContext *pCtx, const cell_t *params)
 {
+	if (!ArgCount(pCtx, params, 5))
+	{
+		return 0;
+	}
 	char *key = nullptr;
 	pCtx->LocalToString(params[2], &key);
 	return StringNative(pCtx, params, 3, 4, [&](char *buf, int maxlen) { return BSPLumps::EntityKeyValue(params[1], key, buf, maxlen, params[5]); });

@@ -59,4 +59,4 @@ for cxx in builder.targets:
             "-ltier0",
         ]
 
-Extension.extensions = builder.Add(project)
+builder.Add(project)

@@ -15,6 +15,8 @@ namespace SMHost
 	// The current map, null between maps; its .bsp's path into buf.
 	const char *CurrentMap();
 	void BspPath(const char *mapname, char *buf, size_t maxlen);
+	// The game dir's steam.inf: "ServerVersion=N PatchVersion=X ProductName=Y" into buf (snprintf's return), serverVersion N (0 unreadable).
+	int EngineBuild(char *buf, int maxlen, int &serverVersion);
 	// The error log, as this extension's.
 	void LogError(const char *fmt, ...);
 	// An entity's reference that goes stale when it's removed, and its collideable while it lives.

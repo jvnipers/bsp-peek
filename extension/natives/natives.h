@@ -22,7 +22,7 @@ static inline bool SizeArg(IPluginContext *pCtx, cell_t n, const char *what, int
 }
 
 // For natives that gained arguments: a plugin built against an older include passes fewer,
-// and reading past them would write through whatever is next on its stack.
+// and reading past them would write through whatever is next on its stack. (A missing surfFix is false: SurfFixArg.)
 // BSP_BrushSideWinding and BSP_SeamOrder slip through: their arguments changed, not the number.
 static inline bool ArgCount(IPluginContext *pCtx, const cell_t *params, int n)
 {
@@ -101,7 +101,7 @@ static inline void Float3ToCellOk(IPluginContext *pCtx, cell_t addr, const float
 	Float3ToCell(pCtx, addr, ok ? v : zero);
 }
 
-// produce(buf, size) into a buffer of maxlen chars (1 for maxlen 0, which writes nothing),
+// produce(buf, size) into a buffer of maxlen + 1 chars (maxlen 0 writes nothing),
 // copied to the plugin's buf cut on a UTF-8 boundary.
 // False after the native error for a negative maxlen, before produce runs.
 template<typename Produce>
@@ -112,7 +112,8 @@ static inline bool StringOut(IPluginContext *pCtx, cell_t bufAddr, cell_t maxlen
 	{
 		return false;
 	}
-	std::vector<char> tmp(maxlen > 0 ? maxlen : 1);
+	// A char more than the buffer: SourceMod looks for the boundary only when what it's given doesn't fit.
+	std::vector<char> tmp(maxlen + 1);
 	tmp[0] = '\0';
 	produce(tmp.data(), (int)tmp.size());
 	if (maxlen > 0)

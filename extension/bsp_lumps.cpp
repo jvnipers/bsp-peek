@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cctype>
 #include <climits>
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -173,9 +172,11 @@ namespace BSPLumps
 			};
 			while (i < src.size())
 			{
+				skipSpace();
 				while (i < src.size() && src[i] != '{')
 				{
 					++i;
+					skipSpace();
 				}
 				if (i >= src.size())
 				{

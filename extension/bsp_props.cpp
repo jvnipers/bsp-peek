@@ -2,8 +2,8 @@
 #include "bsp_collideable.h"
 #include "bsp_lumps.h"
 #include "bsp_trace.h"
-#include "engine_ifaces.h"
 #include "bsp_util.h"
+#include "engine_ifaces.h"
 
 #include "bspflags.h"        // MASK_SOLID, MASK_PLAYERSOLID
 #include "const.h"           // SolidType_t

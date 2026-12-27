@@ -74,7 +74,7 @@ jobs:
       - uses: actions/setup-python@v7
         name: Setup Python
         with:
-          python-version: "3.14"
+          python-version: "3.15"
 
       - name: Install AMBuild
         run: pip install git+https://github.com/alliedmodders/ambuild@01212cb57c96561f664b6dfb2ee10e66de6f81e4
@@ -191,6 +191,32 @@ jobs:
           name: bsp-peek-linux--sm-${{ matrix.version.sm_label }}
           path: staging/*
 
+  gcc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+
+      - name: Install g++ and AMBuild
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-multilib
+          pip install git+https://github.com/alliedmodders/ambuild@01212cb57c96561f664b6dfb2ee10e66de6f81e4
+
+      - name: Build and test
+        env:
+          CC: gcc
+          CXX: g++
+        run: |
+          make setup
+          mkdir -p build && cd build
+          python3 ../configure.py --enable-optimize
+          ambuild
+          bash ../tests/run.sh
+
   plugin:
     strategy:
       matrix:
@@ -220,7 +246,7 @@ jobs:
           make format FORMAT_ARGS="--dry-run -Werror"
 
   release:
-    needs: [build, build-docker, plugin, format]
+    needs: [build, build-docker, gcc, plugin, format]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:

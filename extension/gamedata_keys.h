@@ -24,7 +24,8 @@ namespace GameDataKeys
 		{
 			const char *s = gc->GetKeyValue(k.name);
 			char *end = nullptr;
-			long v = s && *s ? std::strtol(s, &end, s[0] == '0' && (s[1] == 'x' || s[1] == 'X') ? 16 : 10) : -1;
+			// 64-bit: a long, 32-bit here, clamps a larger number to a valid one.
+			long long v = s && *s ? std::strtoll(s, &end, s[0] == '0' && (s[1] == 'x' || s[1] == 'X') ? 16 : 10) : -1;
 			*k.out = end && *end == '\0' && v >= 0 && v <= 0x7FFFFFFF ? (int)v : -1;
 			if (*k.out < 0)
 			{

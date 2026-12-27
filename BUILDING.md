@@ -17,16 +17,17 @@ make
 
 `make` runs `setup`, `build` and `release`:
 
-| Target         | Does                                                                                                               |
-| -------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `make setup`   | hl2sdk-csgo submodule, SourceMod and Metamod:Source (`SM_BRANCH` / `MMS_BRANCH`, default `1.12-dev`)               |
-| `make update`  | SourceMod and Metamod:Source to the head of their branch (submodules stay on their pins)                           |
-| `make build`   | Linux in Docker if it runs, else natively on Linux (`output/` / `build/`); Windows with MSVC on Windows (`build/`) |
-| `make release` | `dist/bsp-peek-{linux,windows}--sm-<SourceMod version>.zip` from the builds that exist                             |
-| `make format`  | clang-format over `extension/` and `tests/` (`CLANG_FORMAT`, else PATH, else Visual Studio's); CI has 22.1.3       |
-| `make plugin`  | `include/` against the extension and `scripting/bsppeek_test.sp` (`SPCOMP`, else `spcomp64`), as CI                |
-| `make test`    | the tests that need no server, in Docker if it runs, else natively on Linux                                        |
-| `make docs`    | broken links and anchors in the Markdown files: the docs check CI runs                                             |
+| Target          | Does                                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `make setup`    | hl2sdk-csgo submodule, SourceMod and Metamod:Source (`SM_BRANCH` / `MMS_BRANCH`, default `1.12-dev`)               |
+| `make update`   | SourceMod and Metamod:Source to the head of their branch (submodules stay on their pins)                           |
+| `make build`    | Linux in Docker if it runs, else natively on Linux (`output/` / `build/`); Windows with MSVC on Windows (`build/`) |
+| `make release`  | `dist/bsp-peek-{linux,windows}--sm-<SourceMod version>.zip` from the builds that exist                             |
+| `make format`   | clang-format over `extension/` and `tests/` (`CLANG_FORMAT`, else PATH, else Visual Studio's); CI has 22.1.3       |
+| `make plugin`   | `include/` against the extension and `scripting/bsppeek_test.sp` (`SPCOMP`, else `spcomp64`), as CI                |
+| `make test`     | the tests that need no server, in Docker if it runs, else natively (on Windows one of the four)                    |
+| `make sigcheck` | the gamedata's signatures and addresses against CS:GO's engine binaries, fetched from Steam: after a gamedata edit |
+| `make docs`     | broken links and anchors in the Markdown files: the docs check CI runs                                             |
 
 A release's version is its git tag.
 

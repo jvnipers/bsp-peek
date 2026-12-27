@@ -5,7 +5,8 @@
 # make update     SourceMod and Metamod:Source pulled to the head of their branch (the submodules stay on their pins)
 # make format     clang-format -i on extension/ and tests/ (CLANG_FORMAT, else PATH, else Visual Studio's C++ Clang tools), in CI with FORMAT_ARGS="--dry-run -Werror"
 # make plugin     tools/inccheck.py, then scripting/bsppeek_test.sp against include/ into build/ (SPCOMP, else spcomp64), as CI
-# make test       tests/run.sh in docker if it runs, else natively on a Linux host
+# make test       tests/run.sh in docker if it runs, else natively (on a Windows host only the test that needs no tier0)
+# make sigcheck   tools/sigcheck.sh (the gamedata against CS:GO's engine binaries, fetched from Steam) in docker if it runs, else natively on a Linux host
 # make docs       broken links and anchors in the Markdown files (CI's docs check)
 # Recipes are POSIX sh and GNU make 3.81 (GnuWin32's make on Windows runs them in Git Bash's sh).
 
@@ -39,7 +40,7 @@ else
 PYTHON ?= python3
 endif
 
-.PHONY: all setup update build build-linux build-windows plugin test release clean-dist format docs
+.PHONY: all setup update build build-linux build-windows plugin test sigcheck release clean-dist format docs
 
 all: setup build release
 
@@ -92,7 +93,7 @@ build-linux:
 
 build-windows:
 ifeq ($(OS),Windows_NT)
-	MSYS_NO_PATHCONV=1 cmd.exe /c "$(CURDIR)/build-windows.cmd"
+	PYTHON="$(PYTHON)" MSYS_NO_PATHCONV=1 cmd.exe /c "$(CURDIR)/build-windows.cmd"
 else
 	@echo "build-windows: skipped, not a Windows host"
 endif
@@ -102,11 +103,11 @@ release: clean-dist
 	@found=0; smver=$$(cut -d. -f1,2 sourcemod/product.version); \
 	for plat in linux windows; do \
 		if [ $$plat = linux ]; then \
-			bin=$(LINUX_DOCKER_SO); [ -f $$bin ] || bin=$(LINUX_NATIVE_SO); \
+			bin=$$(ls -t $(LINUX_DOCKER_SO) $(LINUX_NATIVE_SO) 2>/dev/null | head -n 1); \
 		else \
 			bin=$(WINDOWS_DLL); \
 		fi; \
-		[ -f $$bin ] || continue; \
+		[ -f "$$bin" ] || continue; \
 		found=1; \
 		if [ -n "$$(find extension -newer $$bin -type f | head -n 1)" ]; then \
 			echo "release: warning, $$bin is older than the sources: run make build"; \
@@ -126,10 +127,17 @@ plugin:
 test:
 	@if docker info >/dev/null 2>&1; then \
 		docker compose run --rm build bash tests/run.sh; \
-	elif [ "$$(uname -s)" = Linux ]; then \
-		bash tests/run.sh; \
 	else \
-		echo "test: docker isn't running and this isn't a Linux host"; exit 1; \
+		PYTHON="$(PYTHON)" bash tests/run.sh; \
+	fi
+
+sigcheck:
+	@if docker info >/dev/null 2>&1; then \
+		docker compose run --rm build bash tools/sigcheck.sh; \
+	elif [ "$$(uname -s)" = Linux ]; then \
+		bash tools/sigcheck.sh; \
+	else \
+		echo "sigcheck: docker isn't running and this isn't a Linux host"; exit 1; \
 	fi
 
 clean-dist:
