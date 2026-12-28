@@ -38,10 +38,7 @@ native bool BSP_HasLighting();
 // entIdx is an index in the entity lump, not an edict.
 // ---------------------------------------------------------------------------
 
-/** The whole entity lump as text. */
 native int BSP_EntityLump(char[] buf, int maxlen);
-
-/** Number of entities. */
 native int BSP_EntityCount();
 
 /** An entity's classname. If the key repeats, the first one, as the engine reads it. */
@@ -104,32 +101,24 @@ native bool BSP_EntityTargetOrigin(int entIdx, float origin[3]);
 // Textures (LUMP_TEXINFO, LUMP_TEXDATA)
 // ---------------------------------------------------------------------------
 
-/** Number of texinfos. */
 native int BSP_TexInfoCount();
 
 /** SURF_* flags of a texinfo. */
 native int BSP_TexInfoFlags(int texinfoIdx);
 
-/** Texdata index of a texinfo. */
 native int BSP_TexInfoTexData(int texinfoIdx);
-
-/** Number of texdatas. */
 native int BSP_TexDataCount();
 
 /** Material name of a texdata, such as "concrete/concrete_01". */
 native int BSP_TexDataMaterialName(int texdataIdx, char[] buf, int maxlen);
 
-/** Reflectivity of a texdata. */
 native bool BSP_TexDataReflectivity(int texdataIdx, float refl[3]);
 
 // ---------------------------------------------------------------------------
 // Cubemaps
 // ---------------------------------------------------------------------------
 
-/** Number of env_cubemap placements. */
 native int BSP_CubemapCount();
-
-/** World origin of a cubemap. */
 native bool BSP_CubemapOrigin(int cubemapIdx, float origin[3]);
 
 /** Raw size of a cubemap: a face is 2^(size - 1) px wide. 0 is the default, which the engine takes as 6 (32 px). */
@@ -142,13 +131,8 @@ native int BSP_NearestCubemap(const float pos[3], float maxDist = 0.0);
 // Edges and vertices (LUMP_EDGES, LUMP_SURFEDGES, LUMP_VERTEXES)
 // ---------------------------------------------------------------------------
 
-/** Number of edges. */
 native int BSP_EdgeCount();
-
-/** Vertex indices of an edge. */
 native bool BSP_EdgeVertices(int edgeIdx, int &v0, int &v1);
-
-/** Number of surfedges. */
 native int BSP_SurfedgeCount();
 
 /**
@@ -168,10 +152,7 @@ native int BSP_Surfedge(int surfedgeIdx);
  */
 native int BSP_SurfedgeVertex(int surfedgeIdx);
 
-/** Number of vertices. */
 native int BSP_VertexCount();
-
-/** World position of a vertex. */
 native bool BSP_VertexPos(int vertIdx, float pos[3]);
 
 // ---------------------------------------------------------------------------
@@ -179,10 +160,7 @@ native bool BSP_VertexPos(int vertIdx, float pos[3]);
 // The renderer's split faces. Those split from one editor face share their BSP_FaceOrigFace.
 // ---------------------------------------------------------------------------
 
-/** Number of faces. */
 native int BSP_FaceCount();
-
-/** Plane index of a face (see BSP_PlaneAt). */
 native int BSP_FacePlaneIndex(int faceIdx);
 
 /** First surfedge of a face. */
@@ -247,28 +225,16 @@ native int BSP_LeafFaces(int leafIdx, int[] faces, int maxFaces);
 // The LDR ones, HDR if the map has no LDR ones.
 // ---------------------------------------------------------------------------
 
-/** Number of worldlights. */
 native int BSP_WorldlightCount();
-
-/** Origin of a light. */
 native bool BSP_WorldlightOrigin(int lightIdx, float origin[3]);
-
-/** Intensity of a light. */
 native bool BSP_WorldlightIntensity(int lightIdx, float intensity[3]);
-
-/** Normal of a light. */
 native bool BSP_WorldlightNormal(int lightIdx, float normal[3]);
 
 /** Type of a light: 0 surface, 1 point, 2 spotlight, 3 skylight, 4 quakelight, 5 skyambient. */
 native int BSP_WorldlightType(int lightIdx);
 
-/** Style of an animated light. */
 native int BSP_WorldlightStyle(int lightIdx);
-
-/** PVS cluster of a light. */
 native int BSP_WorldlightCluster(int lightIdx);
-
-/** Shadow cast offset of a light. */
 native bool BSP_WorldlightShadowCastOffset(int lightIdx, float offset[3]);
 
 /** Cosine of a spotlight's inner cone angle. */
@@ -283,13 +249,8 @@ native float BSP_WorldlightExponent(int lightIdx);
 /** Largest radius a light reaches, 0 for no limit. */
 native float BSP_WorldlightRadius(int lightIdx);
 
-/** Constant attenuation of a light. */
 native float BSP_WorldlightConstantAttn(int lightIdx);
-
-/** Linear attenuation of a light. */
 native float BSP_WorldlightLinearAttn(int lightIdx);
-
-/** Quadratic attenuation of a light. */
 native float BSP_WorldlightQuadraticAttn(int lightIdx);
 
 /** DWL_FLAGS_* bits of a light. */
@@ -307,16 +268,12 @@ native int BSP_WorldlightOwner(int lightIdx);
 // propIdx is the lump's index. The BSP_RtStaticProp natives (bsppeek/props) take another one, the engine's.
 // ---------------------------------------------------------------------------
 
-/** Number of static props. */
 native int BSP_StaticPropCount();
 
 /** Version of the static prop lump, commonly 10 or 11. 0 without static props. */
 native int BSP_StaticPropVersion();
 
-/** World origin of a prop. */
 native bool BSP_StaticPropOrigin(int propIdx, float origin[3]);
-
-/** Angles of a prop. */
 native bool BSP_StaticPropAngles(int propIdx, float angles[3]);
 
 /** SOLID_* type of a prop: 6 vphysics, 2 box, 0 not solid. */
@@ -366,7 +323,6 @@ native float BSP_StaticPropScale(int propIdx);
 // One entry per body of water.
 // ---------------------------------------------------------------------------
 
-/** Number of bodies of water. */
 native int BSP_LeafWaterCount();
 
 /**

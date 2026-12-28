@@ -25,7 +25,6 @@
  */
 native float BSP_DispHeightAt(float x, float y, int &dispIdx = 0, float normal[3] = NULL_VECTOR);
 
-/** Whether any displacement covers x, y. */
 stock bool BSP_IsOnDisp(float x, float y)
 {
     return BSP_DispHeightAt(x, y) != BSPP_NO_HEIGHT;
@@ -67,16 +66,9 @@ native float BSP_DispNearestTri(const float pos[3], float maxDist = 0.0, int &di
 /** Whether the engine's displacement trees were found and the map has any. */
 native bool BSP_DispReady();
 
-/** Number of displacements. */
 native int BSP_DispCount();
-
-/** Bounds of a displacement. */
 native bool BSP_DispBounds(int dispIdx, float mins[3], float maxs[3]);
-
-/** Power of a displacement (m_nPower). */
 native int BSP_DispPower(int dispIdx);
-
-/** Contents flags of a displacement. */
 native int BSP_DispContents(int dispIdx);
 
 /**
@@ -89,10 +81,7 @@ native int BSP_DispContents(int dispIdx);
  */
 native bool BSP_DispSurfaceProps(int dispIdx, int props[4], int &alphaProp = 0);
 
-/** Number of vertices of a displacement. */
 native int BSP_DispVertCount(int dispIdx);
-
-/** Number of collision triangles of a displacement. */
 native int BSP_DispTriCount(int dispIdx);
 
 /** World position of a vertex, vertIdx in [0, BSP_DispVertCount(dispIdx)). */

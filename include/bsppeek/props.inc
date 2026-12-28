@@ -13,16 +13,12 @@
 // The engine's props, after prop combine. propIdx is the static prop manager's index, not the lump's (bsppeek/lumps).
 // ---------------------------------------------------------------------------
 
-/** Number of runtime props. */
 native int BSP_RtStaticPropCount();
 
 /** World bounds of a prop. */
 native bool BSP_RtStaticPropBounds(int propIdx, float mins[3], float maxs[3]);
 
-/** World origin of a prop. */
 native bool BSP_RtStaticPropOrigin(int propIdx, float origin[3]);
-
-/** Angles of a prop. */
 native bool BSP_RtStaticPropAngles(int propIdx, float angles[3]);
 
 /** SOLID_* type of a prop. */
@@ -31,7 +27,6 @@ native int BSP_RtStaticPropSolid(int propIdx);
 /** FSOLID_* bits of a prop. */
 native int BSP_RtStaticPropSolidFlags(int propIdx);
 
-/** Model path of a prop. */
 native int BSP_RtStaticPropModelName(int propIdx, char[] buf, int maxlen);
 
 /** Prop a ray from start to end hits. -1 if it hits something else first, or nothing. */
@@ -46,7 +41,6 @@ native int BSP_RtStaticPropAtRay(const float start[3], const float end[3]);
 // - anything else: its rotated box, 12 triangles.
 // ---------------------------------------------------------------------------
 
-/** Number of collision triangles of a prop. */
 native int BSP_RtStaticPropTriCount(int propIdx);
 
 /** Vertices of a collision triangle, triIdx in [0, BSP_RtStaticPropTriCount(propIdx)). */
@@ -175,10 +169,7 @@ native int BSP_TraceHull(const float start[3], const float end[3],
 /** Whether the surfaceprop database was found. */
 native bool BSP_SurfacePropsReady();
 
-/** Number of surfaceprops. */
 native int BSP_SurfacePropCount();
-
-/** Name of a surfaceprop, such as "concrete" or "ice". */
 native int BSP_SurfacePropName(int surfacePropIdx, char[] buf, int maxlen);
 
 /** Index of a surfaceprop by name. -1 if unknown or unavailable. */

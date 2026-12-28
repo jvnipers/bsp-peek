@@ -99,7 +99,6 @@ native int BSP_EngineBuild(char[] buf, int maxlen, int &serverVersion = 0);
 #include <bsppeek/lumps>
 #include <bsppeek/props>
 
-/** Whether the extension is loaded. */
 stock bool BSPPeek_Available()
 {
     return LibraryExists("bsppeek");

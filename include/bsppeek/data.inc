@@ -15,31 +15,20 @@
 /** The engine's internal map path. */
 native int  BSP_MapPathName(char[] buf, int maxlen);
 
-/** Number of brushes (cbrush_t). */
 native int  BSP_BrushCount();
 
 /** Size of the whole brush side table (cbrushside_t). One brush's sides: BSP_BrushSideCount. */
 native int  BSP_BrushSideTableCount();
 
-/** Number of leaves. */
 native int  BSP_LeafCount();
-
-/** Number of nodes. */
 native int  BSP_NodeCount();
-
-/** Number of planes. */
 native int  BSP_PlaneCount();
-
-/** Number of box brushes (cboxbrush_t, CS:GO's SIMD table). */
 native int  BSP_BoxBrushCount();
 
 /** Number of submodels (func_brush, doors, breakables...), the world included. */
 native int  BSP_CModelCount();
 
-/** Number of areas (darea_t). */
 native int  BSP_AreaCount();
-
-/** Number of area portals (dareaportal_t). */
 native int  BSP_AreaPortalCount();
 
 /** Number of PVS clusters, 0 without vis data. */
@@ -52,7 +41,6 @@ native int  BSP_ClusterCount();
 /** Whether cluster1 can see cluster2. A valid cluster always sees itself. */
 native bool BSP_ClustersVisible(int cluster1, int cluster2);
 
-/** Whether the first leaf's cluster can see the second's. */
 stock bool  BSP_LeavesVisible(int leafIdx1, int leafIdx2)
 {
     return BSP_ClustersVisible(BSP_LeafCluster(leafIdx1), BSP_LeafCluster(leafIdx2));
@@ -100,7 +88,6 @@ native bool BSP_AreaPortalInfo(int portalIdx, int &portalKey, int &otherArea,
 // Points
 // ---------------------------------------------------------------------------
 
-/** The leaf at a point, by walking the tree. -1 on failure. */
 native int  BSP_LeafAtPoint(const float pos[3]);
 
 /**
@@ -126,10 +113,7 @@ stock bool  BSP_IsLadder(const float pos[3])
 // Brushes
 // ---------------------------------------------------------------------------
 
-/** Contents flags of a brush. */
 native int  BSP_BrushContents(int brushIdx);
-
-/** Bounds of a brush. */
 native bool BSP_BrushBounds(int brushIdx, float mins[3], float maxs[3]);
 
 /** Whether a brush is box-optimized: its solid is a cboxbrush_t (see BSP_BoxBrushBounds) and it has no sides. */
@@ -173,7 +157,6 @@ native bool BSP_BrushRaw(int brushIdx, int &rawNumSides, int &firstSide, int &co
 /** Number of sides of a brush, 0 for a box-optimized one. */
 native int  BSP_BrushSideCount(int brushIdx);
 
-/** A side's plane: its normal and signed distance. */
 native bool BSP_BrushSidePlane(int brushIdx, int sideIdx, float normal[3], float &dist);
 
 /** A side's index in the plane table (see BSP_PlaneAt). -1 too if its plane pointer isn't an entry of the table. */
@@ -226,7 +209,6 @@ native bool BSP_PointInBrush(int brushIdx, const float pos[3]);
  */
 native bool BSP_BrushColumnSpan(int brushIdx, float x, float y, float &zMin, float &zMax);
 
-/** BSP_BrushColumnSpan's top alone. */
 stock bool  BSP_BrushTopZAt(int brushIdx, float x, float y, float &z)
 {
     float zMin;
@@ -257,10 +239,7 @@ native int  BSP_BrushClipBox(int brushIdx, const float start[3], const float end
 // Axis-aligned brushes in a table of their own. boxIdx is in [0, BSP_BoxBrushCount()).
 // ---------------------------------------------------------------------------
 
-/** Bounds of a box brush. */
 native bool BSP_BoxBrushBounds(int boxIdx, float mins[3], float maxs[3]);
-
-/** Index of the brush a box brush was made from. */
 native int  BSP_BoxBrushOriginalBrush(int boxIdx);
 
 /**
@@ -272,7 +251,6 @@ native int  BSP_BoxBrushOriginalBrush(int boxIdx);
  */
 native bool BSP_BoxBrushTexData(int boxIdx, int texData[6]);
 
-/** Contents flags of a box brush. */
 stock int   BSP_BoxBrushContents(int boxIdx)
 {
     return BSP_BrushContents(BSP_BoxBrushOriginalBrush(boxIdx));
@@ -288,10 +266,7 @@ native int  BSP_EmptyLeaf();
 /** The fully solid leaf's index. */
 native int  BSP_SolidLeaf();
 
-/** Contents flags of a leaf. */
 native int  BSP_LeafContents(int leafIdx);
-
-/** PVS cluster of a leaf. */
 native int  BSP_LeafCluster(int leafIdx);
 
 /** Area of a leaf (the low 9 bits of the short it shares with the flags). */
@@ -331,7 +306,6 @@ native int  BSP_LeafDisps(int leafIdx, int[] disps, int maxDisps);
 // For walking the tree yourself. BSP_LeafAtPoint usually does.
 // ---------------------------------------------------------------------------
 
-/** Plane that splits a node. */
 native bool BSP_NodePlane(int nodeIdx, float normal[3], float &dist);
 
 /** Children of a node. A negative child is a leaf: leafIdx = -1 - child. */
@@ -348,7 +322,6 @@ native bool BSP_NodeBounds(int nodeIdx, float mins[3], float maxs[3]);
 // planeIdx is in [0, BSP_PlaneCount()).
 // ---------------------------------------------------------------------------
 
-/** A plane's normal and distance. */
 native bool BSP_PlaneAt(int planeIdx, float normal[3], float &dist);
 
 /** A plane's type: PLANE_X 0, PLANE_Y 1, PLANE_Z 2, PLANE_ANYX 3, PLANE_ANYY 4, PLANE_ANYZ 5. */
@@ -362,7 +335,6 @@ native int  BSP_PlaneType(int planeIdx);
 /** Bounds of a submodel in its own space, padded 1u per side by the engine. */
 native bool BSP_CModelBounds(int modelIdx, float mins[3], float maxs[3]);
 
-/** Origin of a submodel. */
 native bool BSP_CModelOrigin(int modelIdx, float origin[3]);
 
 /** Root node of a submodel's collision tree. */
