@@ -1,4 +1,5 @@
 #include "extension.h"
+#include "bsp_collideable.h"
 #include "bsp_data.h"
 #include "bsp_disp.h"
 #include "bsp_lumps.h"
@@ -27,6 +28,7 @@ namespace
 		BSPData::Clear();
 		BSPSeam::ClearEdges();
 		BSPProps::Clear();
+		BSPCollideable::Clear();
 		BSPDisp::Clear();
 		BSPLumps::Clear();
 	}

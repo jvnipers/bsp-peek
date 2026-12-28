@@ -11,6 +11,8 @@ struct model_t;
 namespace BSPCollideable
 {
 	bool Solid(ICollideable *c);
+	// False for a SOLID_VPHYSICS model without a .phy: no trace hits it, but the engine searches the disk for the file on each.
+	bool Hittable(ICollideable *c);
 	// The engine traces a vcollide's first solid only. nullptr without modelinfo, a model or a solid.
 	CPhysCollide *FirstSolid(const model_t *m);
 	// World-space collision triangles of c (9 floats each) as the engine traces it: nothing for SOLID_NONE;
@@ -19,6 +21,7 @@ namespace BSPCollideable
 	void Mesh(ICollideable *c, std::vector<float> &out);
 	// Around Mesh's triangles, without building them. False without any.
 	bool Bounds(ICollideable *c, float mins[3], float maxs[3]);
+	void Clear();
 } // namespace BSPCollideable
 
 #endif

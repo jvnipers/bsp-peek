@@ -9,6 +9,7 @@
 #include "vphysics_interface.h"
 
 #include <cmath>
+#include <unordered_map>
 #include <vector>
 
 namespace BSPCollideable
@@ -27,6 +28,8 @@ namespace BSPCollideable
 
 	namespace
 	{
+		std::unordered_map<const model_t *, bool> g_hittable;
+
 		// nullptr without the scale's offset too: a scaled shape would be wrong.
 		CPhysCollide *ScaledSolid(ICollideable *c, float &scale)
 		{
@@ -61,6 +64,27 @@ namespace BSPCollideable
 			out.insert(out.end(), {a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z});
 		}
 	} // namespace
+
+	bool Hittable(ICollideable *c)
+	{
+		const model_t *m = c->GetCollisionModel();
+		if (!m || c->GetSolid() != SOLID_VPHYSICS || (c->GetSolidFlags() & (FSOLID_CUSTOMRAYTEST | FSOLID_CUSTOMBOXTEST)))
+		{
+			return true;
+		}
+		auto [it, added] = g_hittable.try_emplace(m);
+		if (added)
+		{
+			// A brush model is traced as brushes then.
+			it->second = EngineIfaces::BrushModelIndex(m) >= 0 || FirstSolid(m);
+		}
+		return it->second;
+	}
+
+	void Clear()
+	{
+		g_hittable.clear();
+	}
 
 	void Mesh(ICollideable *c, std::vector<float> &mesh)
 	{

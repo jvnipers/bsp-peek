@@ -36,7 +36,7 @@ namespace BSPSeam
 		static bool Blocks(IHandleEntity *ent)
 		{
 			ICollideable *c = static_cast<IServerUnknown *>(ent)->GetCollideable();
-			if (!c || !BSPCollideable::Solid(c))
+			if (!c || !BSPCollideable::Solid(c) || !BSPCollideable::Hittable(c))
 			{
 				return false;
 			}
