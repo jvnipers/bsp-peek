@@ -112,12 +112,12 @@ namespace BSPSeam
 			bool hit;
 			const void *ent;
 			const char *surface;
-			float depth;
+			Vector normal, end;
 
 			bool operator==(const WallSample &o) const
 			{
 				return hit == o.hit && ent == o.ent && (surface == o.surface || (surface && o.surface && !std::strcmp(surface, o.surface)))
-					   && std::fabs(depth - o.depth) < 0.01f;
+					   && normal.DistToSqr(o.normal) < 1e-4f && std::fabs(DotProduct(normal, o.end - end)) < 0.01f;
 			}
 		};
 
@@ -131,7 +131,9 @@ namespace BSPSeam
 						 Vector(wallPos[0] - normal[0] * 2.0f, wallPos[1] - normal[1] * 2.0f, z));
 				CGameTrace tr;
 				TraceMovement(ray, tr);
-				return WallSample {tr.fraction < 1.0f, tr.m_pEnt, tr.surface.name, tr.endpos.x * normal[0] + tr.endpos.y * normal[1]};
+				// A ray starting solid can carry the plane of a brush it met before.
+				const bool face = tr.fraction > 0.0f && tr.fraction < 1.0f;
+				return WallSample {tr.fraction < 1.0f, tr.m_pEnt, tr.surface.name, face ? tr.plane.normal : vec3_origin, tr.endpos};
 			};
 			WallSample last = probe(zMin);
 			for (float from = zMin, z; from < zMax; from = z)

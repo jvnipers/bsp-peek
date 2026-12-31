@@ -19,7 +19,7 @@ With `surfFix` the seam tests run the traces gokz-momsurffix's `TryPlayerMove` w
 - displacement vertices;
 - prop and entity bounds, and collision mesh corners;
 - the brushes of brush entities, where the entity stands;
-- wherever a ray into the wall meets another surface, entity or depth, found down to neighbouring floats.
+- wherever a ray into the wall meets another surface, entity or face, found down to neighbouring floats.
 
 ## Pixelsurf
 

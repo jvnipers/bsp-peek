@@ -203,7 +203,7 @@ void WriteMap(const std::map<int, MapLump> &lumps, size_t cut)
 	g_logged = 0;
 }
 
-FakeMap::FakeMap(const GameConfig &gc, const std::vector<Box> &all)
+FakeMap::FakeMap(const GameConfig &gc, const std::vector<Box> &all, const float *cut)
 {
 	for (const Box &b : all)
 	{
@@ -213,6 +213,10 @@ FakeMap::FakeMap(const GameConfig &gc, const std::vector<Box> &all)
 			n[i % 3] = i < 3 ? 1.0f : -1.0f;
 			planes.Put<float>({n[0], n[1], n[2], i < 3 ? b.mx[i] : -b.mn[i - 3]}).Put<int32_t>({i % 3});
 		}
+	}
+	if (cut)
+	{
+		planes.Put<float>({cut[0], cut[1], cut[2], cut[3]}).Put<int32_t>({3});
 	}
 	for (size_t i = 0; i < all.size(); ++i)
 	{
@@ -224,10 +228,15 @@ FakeMap::FakeMap(const GameConfig &gc, const std::vector<Box> &all)
 			boxes.Put<float>({b.mn[0], b.mn[1], b.mn[2], 0, b.mx[0], b.mx[1], b.mx[2], 0}).Pad(48 * (boxes.data.size() / 48 + 1));
 			continue;
 		}
-		brushes.Put<int32_t>({CONTENTS_SOLID}).Put<uint16_t>({6, (uint16_t)(sides.data.size() / 8)});
+		const bool isCut = cut && i == 0;
+		brushes.Put<int32_t>({CONTENTS_SOLID}).Put<uint16_t>({(uint16_t)(isCut ? 7 : 6), (uint16_t)(sides.data.size() / 8)});
 		for (size_t p = i * 6; p < i * 6 + 6; ++p)
 		{
 			sides.Put<const char *>({&planes.data[p * 20]}).Put<uint32_t>({0});
+		}
+		if (isCut)
+		{
+			sides.Put<const char *>({&planes.data[all.size() * 6 * 20]}).Put<uint32_t>({0});
 		}
 	}
 	nodes.Put<const char *>({&planes.data[0]}).Put<int32_t>({-1, -1});
@@ -240,7 +249,7 @@ FakeMap::FakeMap(const GameConfig &gc, const std::vector<Box> &all)
 		std::memcpy(&bsp[gc.Off(count)], &num, 4);
 		std::memcpy(&bsp[gc.Off(ptr)], &at, 4);
 	};
-	table("off_numplanes", "off_map_planes", all.size() * 6, planes.data);
+	table("off_numplanes", "off_map_planes", planes.data.size() / 20, planes.data);
 	table("off_numbrushsides", "off_map_brushsides", sides.data.size() / 8, sides.data);
 	table("off_numbrushes", "off_map_brushes", all.size(), brushes.data);
 	table("off_numboxbrushes", "off_map_boxbrushes", boxes.data.size() / 48, boxes.data);

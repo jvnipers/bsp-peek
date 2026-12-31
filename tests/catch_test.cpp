@@ -26,7 +26,7 @@ namespace
 	{
 		FakeMap map;
 
-		World(GameConfig &gc, const std::vector<Box> &boxes) : map(gc, boxes)
+		World(GameConfig &gc, const std::vector<Box> &boxes, const float *cut = nullptr) : map(gc, boxes, cut)
 		{
 			BSPData::Clear();
 			gc.addresses["g_BSPData"] = map.bsp.data();
@@ -143,6 +143,22 @@ namespace
 		g_nothingFrom = 1e9f;
 		Candidates(wall, kWest, 20, 20, zs);
 		CHECK(zs.empty());
+
+		// Up to 34: the leaning brush's column ends at 34.9.
+		const float plane[4] = {-0.9961947f, 0, 0.0871557f, 0}, on[3] = {2.7996f, 0, 32};
+		World lean(gc, {{{0, -128, 0}, {64, 128, 128}}}, plane);
+		Candidates(on, plane, 12, 34, zs);
+		CHECK(zs.empty());
+		g_nothingFrom = 29.25f;
+		Candidates(on, plane, 12, 34, zs);
+		CHECK((zs == std::vector<float> {29.25f}));
+		g_nothingFrom = 1e9f;
+
+		// The faces cross at 30, where neither brush has an edge.
+		const float out[4] = {plane[0], plane[1], plane[2], 2.614671f}, cross[3] = {0, 0, 30};
+		World bend(gc, {{{-16, -128, 0}, {64, 128, 128}}, {{0, -128, 0}, {64, 128, 128}}}, out);
+		Candidates(cross, kWest, 12, 32, zs);
+		CHECK(zs.size() == 1 && Near(zs[0], 30.0f, 0.01f));
 	}
 } // namespace
 

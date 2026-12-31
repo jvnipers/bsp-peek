@@ -53,7 +53,7 @@ Counts when a hull stands at the closest distance a player can get to the wall, 
 | leaning back    | just past the first distance that stands                                                                            |
 | any other       | two float steps                                                                                                     |
 
-- **`BSPP_CATCH_EXACT`:** it only stands exactly on the wall's plane, so only a teleport gets there.
+- **`BSPP_CATCH_EXACT`:** it only stands exactly on the wall's plane, or closer to a prop than a creep stops, so only a teleport gets there.
 - **`BSP_PixelwalkEnd`** finds those at the end of an edge another brush covers.
 - A spot that only holds you because you're stuck doesn't count.
 

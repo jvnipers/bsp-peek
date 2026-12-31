@@ -138,7 +138,8 @@ struct FakeMap
 	std::vector<uint8_t> bsp = std::vector<uint8_t>(1024);
 	Bytes planes, sides, brushes, boxes, nodes, leafs, leafBrushes, models;
 
-	FakeMap(const GameConfig &gc, const std::vector<Box> &all);
+	// cut: a plane (normal, distance) cutting the first box.
+	FakeMap(const GameConfig &gc, const std::vector<Box> &all, const float *cut = nullptr);
 };
 
 void Seams(const char *gamedata);
