@@ -36,7 +36,8 @@ With `surfFix` the seam tests run the traces gokz-momsurffix's `TryPlayerMove` w
 A hover resets the velocity, so a one-tick hover counts. Stance bits come from the same grid.
 
 - **Walk-in only** (`BSPP_CATCH_WALK_IN`): the arrival reaches the feet ε up with the hull ε off the wall, from any hull ε or
-  further out, only because it is aimed there: no fall ends a tick at that one height ([walking in](https://docs.femboykz.com/movement/in-depth/getting-on#walking-in)).
+  further out, only because it is aimed there: a fall all but never ends a tick at that one height. [Walking in](https://docs.femboykz.com/movement/in-depth/getting-on#walking-in)
+  does, and so do [planned hops](https://docs.femboykz.com/movement/in-depth/getting-on#exact-height).
   A seam that holds only from there gets this bit, most often a flat displacement's row.
 - **Slanted walls** (`BSPP_CATCH_WALL_NON_AXIAL`): the wall stopping the hull isn't axial. With gokz-momsurffix such a hover
   lasts a tick or two ([MomSurfFix](https://docs.femboykz.com/movement/in-depth/momsurffix)).

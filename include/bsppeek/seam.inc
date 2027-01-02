@@ -30,7 +30,7 @@
 #define BSPP_CATCH_DUCKED         2     // a ducked hull catches
 #define BSPP_CATCH_WALL_NON_AXIAL 4     // the wall stopping the hull doesn't face along an axis
 #define BSPP_CATCH_EXACT          8     // pixelwalk only a setpos or teleport gets to
-#define BSPP_CATCH_WALK_IN        16    // pixelsurf no fall gets to, only walking in at its height
+#define BSPP_CATCH_WALK_IN        16    // pixelsurf that needs one exact height: feet 1/32u up, hull 1/32u off the wall
 
 /**
  * Heights on a wall worth testing: where its column changes, and the tops of brush faces leaning back.

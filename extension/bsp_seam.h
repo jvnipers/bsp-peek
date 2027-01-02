@@ -26,7 +26,7 @@ namespace BSPSeam
 		CATCH_EXACT = 8,          // pixelwalk for a setpos or teleport:
 								  // PixelwalkCatch's hull stands only closer than a creep gets, PixelwalkEnd tests only on the face
 		CATCH_WALK_IN = 16,       // pixelsurf: holds only with the feet exactly 1/32u up and the hull 1/32u off the wall,
-								  // a state no fall's tick starts in (most often a flat displacement's row); a walk-in at that height reaches it
+								  // most often a flat displacement's row. A walk-in at that height reaches it, and a fall that ends a tick exactly there
 	};
 
 	// Runs movement's traces, through its trace list, over a grid of arrivals at the wall:

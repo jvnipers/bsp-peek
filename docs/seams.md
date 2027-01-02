@@ -31,7 +31,7 @@ Both try a grid of speeds, heights and distances to the wall. One tick that hold
 | `speed`                     | the slowest and fastest that caught, rounded outward to the grid. Some in between may not catch                               |
 | `BSPP_CATCH_STANDING`       | a standing hull catches. Without it, only a ducked one                                                                        |
 | `BSPP_CATCH_WALL_NON_AXIAL` | a slanted wall. With gokz-momsurffix the hover lasts [a tick or two](https://docs.femboykz.com/movement/pixelsurf#momsurffix) |
-| `BSPP_CATCH_WALK_IN`        | no fall catches here, only [walking in](https://docs.femboykz.com/movement/pixelsurf#walk-in-instead)                         |
+| `BSPP_CATCH_WALK_IN`        | catches at [one exact height](https://docs.femboykz.com/movement/pixelsurf#exact-height): walk in, or planned hops            |
 
 - One height can be both a pixelsurf and a head bounce, at different speeds.
 - An overhang isn't a head bounce: a plain ceiling doesn't count.

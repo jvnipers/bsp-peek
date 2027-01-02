@@ -515,7 +515,7 @@ namespace BSPSeam
 	} // namespace
 
 	// A catch counts when a tick arriving at its start (Arrive) ends where it holds.
-	// The exact state (feet 1/32u up, the hull 1/32u off the wall) is one height no fall lands on, though Arrive reaches it:
+	// The exact state (feet 1/32u up, the hull 1/32u off the wall) is one height a fall all but never lands on, though Arrive reaches it:
 	// a pixelsurf holding only from there is a walk-in.
 	struct CatchSearch::State
 	{
